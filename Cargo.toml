@@ -59,6 +59,9 @@ members = [
     "crates/horizon-perf",
     "crates/horizon-perf-share",
     "crates/horizon-friends",
+    # Shared worlds: a save its players keep in their own bucket and take turns hosting.
+    "crates/horizon-shared-worlds",
+    "crates/horizon-voice",
     "crates/horizon-relay",
     "crates/horizon-mod-package",
     "crates/horizon-mod-wasm",
@@ -88,7 +91,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-license = "MIT"
+license = "PolyForm-Shield-1.0.0"
 rust-version = "1.95"
 
 # Ports mirror vanilla's Java signatures, index loops and nested generic types

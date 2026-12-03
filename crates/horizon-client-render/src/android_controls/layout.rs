@@ -775,7 +775,7 @@ impl Default for Settings {
             mouse_buttons_pos: None,
             disable_game_animations: false,
             resolution_scale_percent: default_res_scale(),
-            virtual_mouse_sensitivity: 1.0,
+            virtual_mouse_sensitivity: 1.4,
             virtual_mouse_pointer_scale: default_pointer_scale(),
             crosshair_gestures: false,
             attack_button_look: true,

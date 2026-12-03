@@ -16,6 +16,11 @@ checked for the desktop (native-mods-check.yml), never for Android, so such a st
 compiled there either way: with its attribute it goes from the copy, and the function is plain
 again. Only whole one-line statements inside a body, only in files a mod of MODS targets; anything
 else stays, and horizon-mixins names it if a mod needs it.
+
+The same refusal covers an attribute on the hooked function itself. One that only quiets a lint
+(`#[cfg_attr(not(feature = "audio"), allow(dead_code))]` on the mixer's `mix_with`, which Sound
+Physics hooks) changes nothing that is compiled: right above a function a mod of MODS targets, it
+goes from the copy as well.
 """
 
 import pathlib
@@ -27,6 +32,7 @@ import native_mod_adapt as adapt  # noqa: E402
 
 ANDROID = '#[cfg(target_os = "android")]'
 TARGET = re.compile(r'^\s*target\s*=\s*"([^"]*)"', re.M)
+LINT_ONLY = re.compile(r'^\s*#\[cfg_attr\((?:[^()]|\([^()]*(?:\([^()]*\))?[^()]*\))*,\s*allow\([a-z_:, ]+\)\)\]\s*$')
 
 
 def statement(line: str) -> bool:
@@ -76,15 +82,34 @@ def without_android(text: str) -> tuple[str, int]:
     return "\n".join(out), gone
 
 
-def targeted_files(source: pathlib.Path, mods: pathlib.Path) -> list[str]:
+def without_lint_cfg(text: str, names: set[str]) -> tuple[str, int]:
+    """`text` without the lint-only `cfg_attr` lines right above a function named in `names`."""
+    lines = text.split("\n")
+    out, gone = [], 0
+    for i, line in enumerate(lines):
+        if LINT_ONLY.match(line) and i + 1 < len(lines):
+            m = re.match(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+|async\s+|unsafe\s+)*fn\s+([A-Za-z_][A-Za-z0-9_]*)", lines[i + 1])
+            if m and m.group(1) in names:
+                gone += 1
+                continue
+        out.append(line)
+    return "\n".join(out), gone
+
+
+def targeted(source: pathlib.Path, mods: pathlib.Path) -> dict[str, set[str]]:
+    """The files the mods of MODS target, each with the names of the functions targeted in it."""
     tree = adapt.module_tree(source)
-    files = set()
+    files: dict[str, set[str]] = {}
     for manifest in sorted(mods.glob("*/horizon-mixin.toml")):
         for target in TARGET.findall(manifest.read_text(encoding="utf-8")):
             split = adapt.split_target(target)
             if split and split[0] in tree and tree[split[0]].file:
-                files.add(tree[split[0]].file)
-    return sorted(files)
+                files.setdefault(tree[split[0]].file, set()).add(target.rsplit("::", 1)[-1])
+    return files
+
+
+def targeted_files(source: pathlib.Path, mods: pathlib.Path) -> list[str]:
+    return sorted(targeted(source, mods))
 
 
 def self_test() -> None:
@@ -119,6 +144,17 @@ def self_test() -> None:
     # A block, another condition and an item keep their attribute.
     assert new.count(ANDROID) == 2 and "self.d();" in new and "fn only" in new
     assert without_android(new) == (new, 0)
+    lint = "\n".join([
+        '#[cfg_attr(not(feature = "audio"), allow(dead_code))]',
+        "fn mix_with(mixer: &mut Mixer) {}",
+        '#[cfg_attr(not(feature = "audio"), allow(dead_code))]',
+        "fn other() {}",
+        '#[cfg_attr(test, derive(Debug))]',
+        "pub(crate) fn mix_with2() {}",
+    ])
+    new, gone = without_lint_cfg(lint, {"mix_with", "mix_with2"})
+    assert gone == 1, gone
+    assert new.startswith("fn mix_with(") and new.count("cfg_attr") == 2
     print("native_stage_cfg: ok")
 
 
@@ -128,12 +164,16 @@ def main() -> None:
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     source, mods = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-    for rel in targeted_files(source, mods):
+    for rel, names in sorted(targeted(source, mods).items()):
         path = source / rel
         new, gone = without_android(path.read_text(encoding="utf-8"))
-        if gone:
+        new, quiet = without_lint_cfg(new, names)
+        if gone or quiet:
             path.write_text(new, encoding="utf-8")
+        if gone:
             print(f"native_stage_cfg: {rel}: {gone} Android-only statement(s) left out of this build's copy")
+        if quiet:
+            print(f"native_stage_cfg: {rel}: {quiet} lint-only cfg_attr(s) off hooked functions in this build's copy")
 
 
 if __name__ == "__main__":

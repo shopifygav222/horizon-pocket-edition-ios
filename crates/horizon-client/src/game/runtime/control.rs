@@ -466,6 +466,12 @@ impl Game<'_> {
         if let Some(value) = self.friends_control(&words)? {
             return Ok(Some(value));
         }
+        if let Some(value) = self.shared_control(&words)? {
+            return Ok(Some(value));
+        }
+        if let Some(value) = self.voice_control(&words)? {
+            return Ok(Some(value));
+        }
         if let Some(value) = account_control(&words)? {
             return Ok(Some(value));
         }
@@ -1764,6 +1770,9 @@ impl Game<'_> {
                 .map(|e| self.shown_name_tags(glam::DVec3::from_array(e))),
         });
         status["lod"] = lod;
+        // A resource reload staging or waiting (tools/pack_probe.py waits it out).
+        status["pack_reload"] = (self.pack_reload.is_some() || self.pending_pack_reload).into();
+        status["resource_packs"] = json!(self.settings.resource_packs);
         // Parallel Tick: the setting, whether the next tick shares its work, and Auto's state.
         let (setting, on, auto) = horizon_client::parallel::status();
         status["parallel_tick"] = json!({ "setting": setting, "on": on, "auto": auto });

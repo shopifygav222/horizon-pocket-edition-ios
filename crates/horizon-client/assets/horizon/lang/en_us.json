@@ -1,4 +1,5 @@
 {
+  "horizon.packs.safe_mode": "The last start did not finish while these packs were on, so they were turned off: %s. They are still in their folders: turn one on again to try it, or try a lighter version of it.",
   "horizon.no_resources.title": "No prepared game files",
   "horizon.no_resources.prepare": "Prepare them with horizon-prepare --prepare, or pass --resources <folder>.",
   "horizon.no_resources.looked_in": "No prepared game files in %s",

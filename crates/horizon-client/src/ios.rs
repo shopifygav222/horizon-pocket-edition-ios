@@ -160,6 +160,46 @@ pub fn safe_insets() -> [u32; 4] {
     horizon_gamecontroller::safe_insets()
 }
 
+/// The launcher's controller (`ha_launcher`'s `android_runtime::gamepad_state`): the pad
+/// GameController reads, as Android's input hook keeps its own. iOS numbers no pads: 0.
+pub fn pad_state() -> Option<(i32, crate::gamepad::PadState)> {
+    use crate::gamepad::{Button, PadState};
+    let pad = horizon_gamecontroller::active()?;
+    let mut state = PadState {
+        buttons: 0,
+        left: pad.left_stick,
+        right: pad.right_stick,
+        triggers: pad.triggers,
+    };
+    for (button, down) in [
+        (Button::South, pad.a),
+        (Button::East, pad.b),
+        (Button::West, pad.x),
+        (Button::North, pad.y),
+        (Button::LeftBumper, pad.left_shoulder),
+        (Button::RightBumper, pad.right_shoulder),
+        (Button::Select, pad.options),
+        (Button::Start, pad.menu),
+        (Button::LeftStick, pad.left_stick_button),
+        (Button::RightStick, pad.right_stick_button),
+        (Button::DPadUp, pad.dpad_up),
+        (Button::DPadDown, pad.dpad_down),
+        (Button::DPadLeft, pad.dpad_left),
+        (Button::DPadRight, pad.dpad_right),
+    ] {
+        state.set(button, down);
+    }
+    Some((0, state))
+}
+
+/// The launcher's display choices (cutout, orientation, rotation, aspect) are the Android
+/// activity's: iOS keeps its window as the system lays it out.
+pub fn apply_display_settings(_settings: &crate::settings::Settings) {}
+
+/// The launcher's first frame: Android's activity holds its starting window back until then;
+/// iOS's launch screen goes by itself.
+pub fn first_frame_shown() {}
+
 /// The game the app's event loop ran has ended: the hooks hear it, as at the end of the
 /// desktop's `entry::start` (which returns here once the game is handed over).
 pub fn game_ended() {

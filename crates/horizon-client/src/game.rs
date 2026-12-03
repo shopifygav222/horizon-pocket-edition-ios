@@ -8,7 +8,9 @@ use key_codes::{
 pub(crate) use launch_options::Options;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use loading_screen::missing_resources;
-use loading_screen::{App, Loading, run_event_loop, unclean_start_recovery};
+use loading_screen::{
+    App, Loading, packs_safe_mode, run_event_loop, safe_mode_note, unclean_start_recovery,
+};
 // Horizon PE: on iOS the app owns the event loop and takes the game from the loader
 // (`resource_loader::take_game`), which so makes none of its own.
 #[cfg(not(target_os = "ios"))]
@@ -1872,6 +1874,14 @@ struct Game<'a> {
     /// The open world is shared behind an invite code (game/network/friends.rs).
     #[cfg(feature = "friends")]
     friends: Option<friends::Sharing>,
+    /// A shared world this window plays, hosts or waits on (game/shared_worlds.rs).
+    shared: Option<shared_worlds::Shared>,
+    /// Voice chat in a shared world (`game/voice.rs`).
+    voice: voice::Voice,
+    /// A shared world's server thread: its checkpoints and its freeze (game/shared_worlds.rs).
+    shared_host: Option<std::sync::Arc<horizon_shared_worlds::session::Hosting>>,
+    /// A shared world's server thread: guests' messages for the window.
+    shared_inbox: Option<shared_worlds::Inbox>,
     /// The Social Interactions screen and the players whose chat is hidden (game/network/social.rs).
     social: social::Social,
     world_options: Option<lan_screen::WorldOptions>,
@@ -4677,13 +4687,34 @@ impl Game<'_> {
         // MinecraftServer.tickServer's countdown, then autoSave: three
         // hundred seconds of ticks at the rate the server runs at now.
         self.ticks_until_autosave -= 1;
+        // A shared world's owner chose another pace for its backups: the wait under way is
+        // worked out again (never longer than what is left of the new one).
+        if self
+            .shared_host
+            .as_ref()
+            .is_some_and(|hosting| hosting.backup_every_changed())
+        {
+            self.ticks_until_autosave = self.next_autosave_interval();
+        }
         self.autosaving = self.ticks_until_autosave <= 0;
         if let Some(serving) = &self.serving {
             serving.set_saving(self.autosaving);
         }
         if self.autosaving {
-            span("autosave", || self.save_game_with(false))?;
-            self.ticks_until_autosave = self.next_autosave_interval();
+            // A shared world's host takes a checkpoint instead: saved, copied and uploaded.
+            let soon = match self.shared_host.clone() {
+                Some(hosting) => !self.shared_checkpoint(&hosting)?,
+                None => {
+                    span("autosave", || self.save_game_with(false))?;
+                    false
+                }
+            };
+            // A checkpoint put off is tried again in ten seconds.
+            self.ticks_until_autosave = if soon {
+                200
+            } else {
+                self.next_autosave_interval()
+            };
             if let Some(serving) = &self.serving {
                 serving.set_saving(false);
             }
@@ -9698,6 +9729,9 @@ impl Game<'_> {
                         if self.screen == Screen::WorldOptions {
                             self.world_options_drag();
                         }
+                        if self.screen == Screen::Friends {
+                            self.voice_page_drag();
+                        }
                         if self.screen == Screen::Creative {
                             let (_, oy) = Self::creative_origin(&b);
                             self.creative_screen.drag_scrollbar(self.cursor.1 - oy);
@@ -10147,6 +10181,8 @@ impl Game<'_> {
                         Screen::Friends if pressed && button == MouseButton::Left => {
                             self.friends_screen_click()
                         }
+                        // A slider of voice chat's page let go.
+                        Screen::Friends if button == MouseButton::Left => self.voice_page_release(),
                         Screen::Social if pressed && button == MouseButton::Left => {
                             self.social_click()
                         }
@@ -11392,6 +11428,10 @@ impl<'a> Game<'a> {
             game_tests: game_tests::GameTests::default(),
             #[cfg(feature = "friends")]
             friends: None,
+            shared: None,
+            voice: voice::Voice::new(),
+            shared_host: None,
+            shared_inbox: None,
             social: Default::default(),
             debug_keys: Default::default(),
             debug_charts: Default::default(),
@@ -11739,11 +11779,19 @@ pub(crate) fn run_with(
     mod_phase.advance(mod_api::__private::ModPhase::Setup)?;
     // Minecraft.<init>: read the last start's flag, then mark this one as not
     // finished until onGameLoadFinished. A dedicated server has no options.txt.
+    let mut safe_mode = None;
     if options.execution_role.is_client() {
         if unclean_start_recovery(&mut early_settings) {
             log::warn!(
                 "Detected unexpected shutdown during last game startup: resetting fullscreen mode"
             );
+            // Horizon PE: on a phone the packs that stopped it come off (`packs_safe_mode`).
+            if horizon_client::PHONE {
+                safe_mode = packs_safe_mode(&mut early_settings);
+                if let Some(why) = &safe_mode {
+                    log::warn!("Horizon PE: {why}");
+                }
+            }
         }
         early_settings.file.set(
             "startedCleanly",
@@ -11776,9 +11824,9 @@ pub(crate) fn run_with(
         && !options.headless
         && !options.offscreen;
     if !synchronous_startup(&options) || android_windowed {
-        return run_loading(options, early_settings, vanilla_root, None, started);
+        return run_loading(options, early_settings, vanilla_root, safe_mode, started);
     }
-    let mut pack_error = None;
+    let mut pack_error = safe_mode;
     let selected_root = packs::startup_root(
         &vanilla_root,
         &early_settings.resource_packs,
@@ -11821,7 +11869,7 @@ pub(crate) fn run_with(
         loaded.pack,
         gui,
         options,
-        loaded.pack_error.or(pack_error),
+        loaded.pack_error.or(pack_error).map(safe_mode_note),
         audio,
         vanilla_root,
         started,

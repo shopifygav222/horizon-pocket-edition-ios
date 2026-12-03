@@ -681,7 +681,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
             ..Facts::default()
         }),
         Kind::Shader => {
-            let pack = horizon_shader_api::Pack::read(path)?;
+            let pack = horizon_shader_api::Pack::read(path).map_err(newer_shader_pack)?;
             if let Err(problems) = horizon_shader_api::check(&pack) {
                 let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
                 return Err(format!(
@@ -715,6 +715,24 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
             ..Facts::default()
         }),
         Kind::Other(name) => Err(format!("this Horizon can't read a {name} yet")),
+    }
+}
+
+/// Horizon PE: a shader pack's manifest this Horizon can't read, said as what it is when a key
+/// is unknown: a pack made for a later Horizon, whose shader packs do what this one can't yet
+/// (Solis PBR's passes that read each other's targets).
+fn newer_shader_pack(why: impl ToString) -> String {
+    let why = why.to_string();
+    match why.find("unknown field") {
+        Some(at) => {
+            let key = why[at..].lines().next().unwrap_or_default();
+            let key = key.split(", expected").next().unwrap_or(key);
+            format!(
+                "it is made for a later Horizon, whose shader packs do more than this version \
+                 draws yet ({key})"
+            )
+        }
+        None => why,
     }
 }
 

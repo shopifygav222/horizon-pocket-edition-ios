@@ -366,7 +366,7 @@ pub fn call(home: &Path, op: &str, id: &str, arg: &str) -> io::Result<Value> {
 }
 
 fn rename_new(source: &Path, target: &Path) -> io::Result<()> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         // Android SELinux disallows hard links. renameat2 preserves no-overwrite
         // semantics even if the installer creates the target concurrently.
@@ -378,7 +378,7 @@ fn rename_new(source: &Path, target: &Path) -> io::Result<()> {
             rustix::fs::RenameFlags::NOREPLACE,
         )?;
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         fs::hard_link(source, target)?;
         if let Err(error) = fs::remove_file(source) {

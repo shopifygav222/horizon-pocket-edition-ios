@@ -189,6 +189,18 @@ fn add(
         });
     };
     for id in &version.required {
+        // Horizon PE: what a resource or shader pack needs that is not a pack itself (Entity
+        // Model Features, Entity Texture Features, CIT Resewn, Continuity, Iris...) is a Java mod
+        // for what the game reads from packs itself: the pack is installed without it.
+        if matches!(project.kind, Kind::ResourcePack | Kind::Shader) {
+            match source.project(id) {
+                Ok(needed) if needed.kind.folder().is_some() => {
+                    add(source, needed, everything, true, depth + 1, steps)?;
+                }
+                _ => {}
+            }
+            continue;
+        }
         let needed = source.project(id).map_err(|_| {
             format!(
                 "{} needs {id} on {}, which isn't a pack Horizon loads (a Java mod?).",

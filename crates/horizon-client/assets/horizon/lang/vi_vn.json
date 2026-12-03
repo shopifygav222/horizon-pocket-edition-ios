@@ -612,6 +612,7 @@
   "horizon.pack.optionsInfo": "Tùy chọn của gói này",
   "horizon.pack.search": "Tìm kiếm",
   "horizon.pack.searchHint": "Tìm kiếm Modrinth...",
+  "horizon.packs.safe_mode": "Lần khởi động trước không hoàn tất khi các gói này đang bật, nên chúng đã được tắt: %s. Chúng vẫn còn trong thư mục: bật lại từng gói để thử, hoặc dùng bản nhẹ hơn.",
   "horizon.pad.notice.connected.press": "Nhấn để dùng",
   "horizon.pages.agent": "Đặc vụ AI",
   "horizon.pages.agent.tooltip": "Hãy để tác nhân AI của riêng bạn chơi: máy khách Horizon-ctl và MCP trên máy tính này.",

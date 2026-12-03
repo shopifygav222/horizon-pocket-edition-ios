@@ -29,6 +29,11 @@ pub fn native_unsupported(project: &Project) -> bool {
 /// game module's `native_builds::loads_store_builds`, which the launcher, below it, can't call.
 /// Asked once: the list asks for every row of every frame.
 fn native_mods_load() -> bool {
+    // iOS: a native mod waits in `horizon-native-mods/` for the app's next build on GitHub, which
+    // compiles it in (Options > Mods > Build, game/pocket/native_builds_ios.rs).
+    if cfg!(target_os = "ios") {
+        return true;
+    }
     static LOADS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *LOADS.get_or_init(|| match std::env::var("STARLING_STORE_LOADER").as_deref() {
         Ok("1") => true,
@@ -37,10 +42,6 @@ fn native_mods_load() -> bool {
             .is_ok_and(|maps| maps.contains("/libhorizon_mod_host.so")),
     })
 }
-
-/// Temporary dev registration published as Minecraft Nintendo Switch by PrismarineJS.
-/// Account tokens and client secrets are never bundled.
-pub const MICROSOFT_CLIENT_ID: &str = "00000000441cc96b";
 
 /// Minecraft player names are at most 16 UTF-16 units; a longer name fails the
 /// integrated-server handshake with only a generic disconnect.
@@ -241,9 +242,9 @@ impl Config {
         if cfg!(target_pointer_width = "32") && value.get("renderer").is_none() {
             config.renderer = RendererMode::VulkanCompatibility;
         }
-        // Ignore saved app registrations while this dev build uses the fixed ID.
-        config.microsoft_client_id =
-            crate::ha_launcher::account::client_id().unwrap_or_else(|| MICROSOFT_CLIENT_ID.into());
+        // The build's Azure app, or none (sign-in then says it is not set up): never a saved one,
+        // and no borrowed registration (Horizon PE: Starling's terms, LICENSE 3e).
+        config.microsoft_client_id = crate::ha_launcher::account::client_id().unwrap_or_default();
         if value.get("renderer").is_none() && value["gpu_batching"].as_bool() == Some(true) {
             config.renderer = RendererMode::Vulkan;
         }
@@ -380,8 +381,8 @@ impl Config {
         if self.fast_chunk_upload {
             settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
         }
-        settings.horizon.cave_culling = true;
-        // Entity culling stays the player's choice in the game's Video Settings (three modes).
+        // Cave and entity culling are left as the player set them in Video Settings (Play used
+        // to force cave culling on at every start).
         // Starling's game reads the rest from its graphics settings (horizon-graphics.txt): the
         // workers' ceiling as their number, and the leaf culling as its Hidden mode, leaving a
         // mode the player chose in Video Settings as it is.
@@ -1791,7 +1792,8 @@ impl Catalog {
             } else {
                 // The native mods Compile v2 can't play on this build are left out (none where
                 // native mods don't load: those show as unsupported).
-                let hidden = if native_mods_load() {
+                // iOS builds its own (no Compile v2 store: Starling's service, not this app's).
+                let hidden = if native_mods_load() && !cfg!(target_os = "ios") {
                     crate::starling_store::catalog_hidden()
                 } else {
                     const NONE: &std::collections::BTreeSet<String> =
@@ -1950,7 +1952,12 @@ impl Catalog {
                 return Err("Download cancelled".into());
             }
             Ok(Reply::Done(
-                if native {
+                if native && cfg!(target_os = "ios") {
+                    format!(
+                        "Installed {count} item(s). In the game, Options > Mods > Build compiles \
+                         the native mod into the app."
+                    )
+                } else if native {
                     format!(
                         "Installed {count} item(s). In the game, Options > Mods > Compile plays \
                          the native mod."

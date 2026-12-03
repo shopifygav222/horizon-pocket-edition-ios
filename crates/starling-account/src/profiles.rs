@@ -32,7 +32,7 @@ pub fn activate_profile(
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .ok_or("starling.account.error.signin_again")?;
             let id = if account.provider == Provider::Microsoft {
-                client_id().ok_or("Microsoft sign-in has no app configured.")?
+                client_id().ok_or(crate::NOT_SET_UP)?
             } else {
                 String::new()
             };

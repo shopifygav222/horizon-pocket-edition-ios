@@ -1409,7 +1409,8 @@ impl Game<'_> {
             let (ox, oy) = Self::creative_origin(&batch);
             return self.creative_screen.inside_scrollbar(x - ox, y - oy);
         }
-        false
+        // A volume slider of voice chat's page is dragged, not scrolled past.
+        self.screen == Screen::Friends && self.voice_slider_under((x, y))
     }
 
     #[cfg(any(target_os = "android", target_os = "ios"))]

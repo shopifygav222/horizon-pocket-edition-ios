@@ -180,6 +180,7 @@ pub fn main() {
     let mut app = App {
         home,
         private,
+        launcher: None,
         game: None,
         started: false,
         closing: false,
@@ -193,6 +194,8 @@ pub fn main() {
 struct App {
     home: PathBuf,
     private: PathBuf,
+    /// Starling's launcher (ha_launcher), before the game: until its Play.
+    launcher: Option<horizon_client::ha_launcher::ios::Launcher>,
     /// The game Starling's start made, while it runs.
     game: Option<Box<dyn ApplicationHandler>>,
     /// The first start happened (at the first `resumed`).
@@ -203,6 +206,77 @@ struct App {
 }
 
 impl App {
+    /// The app's first start: the launcher, unless the chosen instance opens directly (then the
+    /// game in it).
+    fn first_start(&mut self, event_loop: &ActiveEventLoop) {
+        use horizon_client::ha_launcher::ios;
+        match ios::start(&self.private, &self.home) {
+            Some(instance) => self.start_game_in(event_loop, &instance),
+            None => {
+                // The launcher logs where the game will (the game's own start finds the log
+                // open and goes on in it), so a report has both.
+                horizon_client::logging::init(&self.home, "Render thread");
+                log::info!(
+                    "Horizon: iOS launcher, game folder {}, private files {}",
+                    self.home.display(),
+                    self.private.display()
+                );
+                let home = self.home.clone();
+                let launcher = on_game_stack(|| {
+                    let mut launcher = ios::Launcher::new(home);
+                    launcher.new_events(event_loop, StartCause::Init);
+                    launcher.resumed(event_loop);
+                    launcher
+                });
+                self.launcher = Some(launcher);
+                self.after_launcher(event_loop);
+            }
+        }
+    }
+
+    /// The game in `instance` (the game folder, or a launcher instance's folder in it).
+    fn start_game_in(&mut self, event_loop: &ActiveEventLoop, instance: &Path) {
+        let mut args = horizon_client::ios::args();
+        horizon_client::ha_launcher::ios::game_starting(&self.home, instance, &mut args);
+        horizon_client::ios::set_args(args);
+        self.start_game(event_loop);
+    }
+
+    /// After each of the launcher's callbacks: Play closes its window and starts the game in
+    /// the same event loop.
+    fn after_launcher(&mut self, event_loop: &ActiveEventLoop) {
+        // The launcher's own exit (its window could not open, or its Exit): no game to save.
+        if self.launcher.is_some() && winit::platform::ios::take_exit_request() {
+            log::info!("Horizon: the launcher closed the app");
+            log::logger().flush();
+            horizon_client::diagnostics::finish();
+            std::process::exit(0);
+        }
+        let Some(instance) = horizon_client::ha_launcher::ios::take_play() else {
+            return;
+        };
+        if let Some(mut launcher) = self.launcher.take() {
+            launcher.exiting(event_loop);
+            drop(launcher);
+        }
+        self.start_game_in(event_loop, &instance);
+        self.after_callback(event_loop);
+    }
+
+    /// `callback` with the launcher, while it runs; else with the game.
+    fn with_either(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        callback: impl FnOnce(&mut dyn ApplicationHandler),
+    ) {
+        if let Some(launcher) = self.launcher.as_mut() {
+            on_game_stack(|| callback(launcher));
+            self.after_launcher(event_loop);
+        } else {
+            self.with_game(event_loop, callback);
+        }
+    }
+
     /// Starling's start, as the desktop binary's `main` makes it, up to the game it hands over.
     fn start_game(&mut self, event_loop: &ActiveEventLoop) {
         let (home, private) = (self.home.clone(), self.private.clone());
@@ -214,6 +288,13 @@ impl App {
                     private.display(),
                     horizon_client::ios::args()
                 );
+                // The Simulator's check of voice chat's calls into the system
+                // (tools/ci/ios_simulator_smoke.sh sets this; no player's phone does).
+                if std::env::var_os("HORIZON_VOICE_SELFTEST").is_some() {
+                    for line in horizon_gamecontroller::voice::selftest() {
+                        log::info!("Horizon voice self-test: {line}");
+                    }
+                }
                 // Read from the app's bundle (`assets/`), as Android's from the APK.
                 horizon_client::preparer::put_shader_pack(&home);
                 // The saved Microsoft sign-in renews while the game loads.
@@ -248,7 +329,10 @@ impl App {
     /// the app with it.
     fn after_callback(&mut self, event_loop: &ActiveEventLoop) {
         let exit = winit::platform::ios::take_exit_request();
-        let restart = horizon_client::ios::take_restart();
+        // The Launcher button (title screen, pause menu): the game ends as Quit ends it, and the
+        // launcher comes at the app's next start, which only a new process makes.
+        let restart = horizon_client::ios::take_restart()
+            || (exit && horizon_client::ha_launcher::launcher_next());
         if !exit && !restart {
             return;
         }
@@ -313,7 +397,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
-        self.with_game(event_loop, |game| game.new_events(event_loop, cause));
+        self.with_either(event_loop, |handler| handler.new_events(event_loop, cause));
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -323,23 +407,27 @@ impl ApplicationHandler for App {
             if let Some(rate) = horizon_gamecontroller::request_high_frame_rate() {
                 log::info!("Horizon: asked iOS for {rate} frames a second");
             }
-            self.start_game(event_loop);
+            self.first_start(event_loop);
             self.after_callback(event_loop);
             return;
         }
-        self.with_game(event_loop, |game| game.resumed(event_loop));
+        self.with_either(event_loop, |handler| handler.resumed(event_loop));
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: ()) {
-        self.with_game(event_loop, |game| game.user_event(event_loop, event));
+        self.with_either(event_loop, |handler| handler.user_event(event_loop, event));
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        self.with_game(event_loop, |game| game.window_event(event_loop, id, event));
+        self.with_either(event_loop, |handler| {
+            handler.window_event(event_loop, id, event)
+        });
     }
 
     fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
-        self.with_game(event_loop, |game| game.device_event(event_loop, id, event));
+        self.with_either(event_loop, |handler| {
+            handler.device_event(event_loop, id, event)
+        });
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -358,14 +446,17 @@ impl ApplicationHandler for App {
             ));
             return;
         }
-        self.with_game(event_loop, |game| game.about_to_wait(event_loop));
+        self.with_either(event_loop, |handler| handler.about_to_wait(event_loop));
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-        self.with_game(event_loop, |game| game.suspended(event_loop));
+        self.with_either(event_loop, |handler| handler.suspended(event_loop));
     }
 
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(mut launcher) = self.launcher.take() {
+            launcher.exiting(event_loop);
+        }
         if let Some(mut game) = self.game.take() {
             on_game_stack(|| game.exiting(event_loop));
         }
@@ -376,6 +467,6 @@ impl ApplicationHandler for App {
     fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
         log::warn!("Horizon: iOS is short of memory: freeing what the game does not use");
         horizon_threads::release_free_memory();
-        self.with_game(event_loop, |game| game.memory_warning(event_loop));
+        self.with_either(event_loop, |handler| handler.memory_warning(event_loop));
     }
 }

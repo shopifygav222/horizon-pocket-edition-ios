@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Minecraft-Java%2026.3-5D9C3F" alt="Minecraft Java 26.3">
   <img src="https://img.shields.io/badge/iOS%20%26%20iPadOS-16%2B-1C1C1E?logo=apple&logoColor=white" alt="iOS and iPadOS 16 or newer">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B2F7E" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Shield%20%2B%20Starling%20terms-3B2F7E" alt="PolyForm Shield 1.0.0 with the Starling Additional Terms"></a>
 </p>
 
 <table>
@@ -50,6 +50,12 @@ Pick one. They are the same game; each adds to the one before it.
 | **Horizon PE** | You play alone, on servers, or with friends by invite code | [**1.1.4**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.4/HorizonPE-1.1.4.ipa) |
 | **Shared Worlds** | Your group wants one world any of you can open, and voice chat in it | [**1.1.4**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.4-shared-worlds/HorizonPE-1.1.4-SharedWorlds.ipa) |
 | **Shared Worlds + Mods** | You want that, plus 15 mods ready from the first start | [**1.1.4**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.4-shared-worlds-mods/HorizonPE-1.1.4-SharedWorlds-Mods.ipa) |
+
+**This fork** ([vetcuongje-boop](https://github.com/vetcuongje-boop/horizon-pocket-edition-ios))
+releases its own Shared Worlds + Mods with more built-in mods (Sound Physics with distant echo,
+Block Debris, Freecam, Freelook, Vein Miner, Footsteps, Lively Hands):
+[**its latest release**](https://github.com/vetcuongje-boop/horizon-pocket-edition-ios/releases/latest).
+An app installed from it is offered the fork's next release when it comes out.
 
 You can switch later: install another edition over the app and your worlds, settings and
 accounts stay.
@@ -278,5 +284,15 @@ GitHub builds the app; no Mac is needed. Run the [`ios`](.github/workflows/ios.y
 - **The built-in mods' authors:**
   [names, sources and licences](docs/shared-worlds-mods.md#the-mods-their-authors-and-licences).
 
-MIT licensed, as Horizon and Starling are: [LICENSE](LICENSE) and
+Horizon Pocket Edition is based on [Starling](https://github.com/starling-client/starling), and
+is under Starling's terms since its launcher came from Starling Preview: the PolyForm Shield
+License 1.0.0 with the Starling Additional Terms 1.0, in [LICENSE](LICENSE). It is free, with no
+ads or paid features, and its full source is here for every release. It uses no Starling logo or
+service (sign-in, updates, telemetry, signing).
+
+Required Notice: Copyright The Starling contributors (https://github.com/starling-client/starling)
+
+Code from before that change stays under the MIT licence:
+Horizon's and Starling's ([LICENSES/MIT-Horizon.txt](LICENSES/MIT-Horizon.txt)) and this port's
+([LICENSES/MIT-Horizon-PE.txt](LICENSES/MIT-Horizon-PE.txt)). Third-party parts:
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
