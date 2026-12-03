@@ -175,21 +175,62 @@ const EARLIER_1_1_5: Earlier = Earlier {
     fixed: FIXED_1_1_5,
 };
 
+const NEW_1_1_6: &[&str] = &[
+    "Packs made for Entity Texture Features, like Patrix, now look as meant.",
+    "Mob textures follow a pack's rules: name, biome, health, items, time and more.",
+    "Random mob models: a pack's numbered models are picked per mob.",
+    "New mods: Death Coordinates, Durability Notifier and Day Clock.",
+];
+const FIXED_1_1_6: &[&str] = &[
+    "Turning a broken resource pack on or off no longer closes the game.",
+    "Big resource packs fit on iPhones with less memory.",
+];
+
+/// 1.1.6's notes under a later release's: all of them.
+const EARLIER_1_1_6: Earlier = Earlier {
+    heading: "In 1.1.6, the release before",
+    version: "1.1.6",
+    controls: &[],
+    new: NEW_1_1_6,
+    fixed: FIXED_1_1_6,
+};
+const EARLIER_1_1_5_AGO: Earlier = Earlier {
+    heading: "In 1.1.5",
+    ..EARLIER_1_1_5
+};
+
 const NOTES: &[Notes] = &[
+    Notes {
+        version: "1.1.7",
+        // This fork's own release: big packs on iPhones, the Catalog's packs and mods.
+        controls: &[],
+        new: &[
+            "Search the Catalog's Mods for Modrinth's mods: what they add is carried over.",
+            "New mod: Item Counter, your arrows, totems, pearls and more in a corner.",
+            "Patrix 32x installs from the Catalog, and newer Horizon shader packs too.",
+        ],
+        fixed: &[
+            "Big resource packs like Patrix 32x load without stopping at the logo.",
+            "A start that stops with packs on turns them off next time, and says which.",
+        ],
+        // This fork's 1.1.6 and the releases before it: said again, the newest first.
+        earlier: &[
+            EARLIER_1_1_6,
+            EARLIER_1_1_5_AGO,
+            EARLIER_1_1_4_AGO,
+            EARLIER_1_1_3,
+            EARLIER_1_1_2,
+            EARLIER_1_1_1,
+            EARLIER_1_1_0,
+        ],
+        mods_list: true,
+    },
     Notes {
         version: "1.1.6",
         // This fork's own release: packs made for Entity Texture and Model Features, mods.
         controls: &[],
-        new: &[
-            "Packs made for Entity Texture Features, like Patrix, now look as meant.",
-            "Mob textures follow a pack's rules: name, biome, health, items, time and more.",
-            "Random mob models: a pack's numbered models are picked per mob.",
-            "New mods: Death Coordinates, Durability Notifier and Day Clock.",
-        ],
-        fixed: &[
-            "Turning a broken resource pack on or off no longer closes the game.",
-            "Big resource packs fit on iPhones with less memory.",
-        ],
+        new: NEW_1_1_6,
+        fixed: FIXED_1_1_6,
         // This fork's 1.1.5 and the releases before it: said again, the newest first.
         earlier: &[
             EARLIER_1_1_5,
@@ -593,6 +634,13 @@ mod tests {
             carried,
             ["1.1.5", "1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0"]
         );
+        // 1.1.7 carries 1.1.6, then the same six.
+        let newest = super::notes("1.1.7").expect("1.1.7's notes");
+        let carried: Vec<_> = newest.earlier.iter().map(|e| e.version).collect();
+        assert_eq!(
+            carried,
+            ["1.1.6", "1.1.5", "1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0"]
+        );
         // Its 1.1.2 part names the New mods button: the card has it.
         assert!(notes.mods_list);
         let older = super::notes("1.1.2").expect("1.1.2's notes");
@@ -631,8 +679,9 @@ mod tests {
             }
         }
         assert_eq!(
-            carried, 21,
-            "1.1.1 carries one release, 1.1.2 two, 1.1.3 three, 1.1.4 four, 1.1.5 five, 1.1.6 six"
+            carried, 28,
+            "1.1.1 carries one release, 1.1.2 two, 1.1.3 three, 1.1.4 four, 1.1.5 five, 1.1.6 six, \
+             1.1.7 seven"
         );
     }
 
