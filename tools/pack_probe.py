@@ -122,6 +122,14 @@ class Game:
         text = self.log_path.read_text(errors='replace').splitlines()
         return '\n'.join(text[-lines:])
 
+    def facts(self, limit=20):
+        """What the load says of the packs' sizes and its own times."""
+        keys = ('block sprites:', 'UI bundle ready', 'startup handoff', 'atlas', 'reduced',
+                'resource reload', 'Reload', 'textures:', 'CEM', 'random textures')
+        out = [line[:240] for line in self.log_path.read_text(errors='replace').splitlines()
+               if any(k in line for k in keys)]
+        return out[:limit]
+
     def notable(self, limit=25):
         """The log's panics, errors and the pack's warnings."""
         out = []
@@ -197,6 +205,7 @@ def cold(args, pack_set, home, report):
     finally:
         report['cold_peak_mib'] = game.peak_kib // 1024
         report['cold_notable'] = game.notable()
+        report['cold_facts'] = game.facts()
         game.stop()
 
 
@@ -233,13 +242,14 @@ def warm(args, pack_set, home, report):
     finally:
         report['warm_peak_mib'] = game.peak_kib // 1024
         report['warm_notable'] = game.notable()
+        report['warm_facts'] = game.facts()
         game.stop()
 
 
 def annotate(level, title, text):
-    text = text.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
-    for i in range(0, len(text), 3500):
-        print(f'::{level} title={title} part {i // 3500 + 1}::{text[i:i + 3500]}', flush=True)
+    """One annotation (a step keeps only ten of each level): the first 4000 characters."""
+    text = text[:4000].replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+    print(f'::{level} title={title}::{text}', flush=True)
 
 
 def main():
@@ -253,6 +263,7 @@ def main():
     parser.add_argument('--world-seconds', type=int, default=300)
     parser.add_argument('--reload-seconds', type=int, default=420)
     parser.add_argument('--no-warm', action='store_true')
+    parser.add_argument('--tag', default='', help='said in the names of this run\'s results')
     args = parser.parse_args()
     args.client, args.resources = args.client.resolve(), args.resources.resolve()
     sets = json.loads((args.packs / 'sets.json').read_text())
@@ -262,7 +273,8 @@ def main():
     shots = args.packs / 'shots'
     shots.mkdir(exist_ok=True)
     for pack_set in sets:
-        report = {'name': pack_set['name'], 'kind': pack_set['kind'], 'files': pack_set['files']}
+        report = {'name': pack_set['name'] + args.tag, 'kind': pack_set['kind'], 'files': pack_set['files'],
+                  'memory_mb': args.memory_mb}
         print(f'== {pack_set["name"]}', flush=True)
         with tempfile.TemporaryDirectory(prefix='probe-', dir='/tmp') as directory:
             home = Path(directory)
@@ -278,23 +290,24 @@ def main():
                 warm(args, pack_set, home, report)
             for shot in ('cold.png', 'warm.png'):
                 if (home / shot).exists():
-                    shutil.copy(home / shot, shots / f'{pack_set["name"]}-{shot}')
+                    shutil.copy(home / shot, shots / f'{report["name"]}-{shot}')
             for log in ('cold.log', 'warm.log'):
                 if (home / log).exists():
-                    shutil.copy(home / log, shots / f'{pack_set["name"]}-{log}')
+                    shutil.copy(home / log, shots / f'{report["name"]}-{log}')
         reports.append(report)
-        brief = {k: v for k, v in report.items() if not k.endswith(('_stacks', '_tail', '_notable'))}
+        brief = {k: v for k, v in report.items()
+                 if not k.endswith(('_stacks', '_tail', '_notable', '_facts', 'selected'))}
         print(json.dumps(brief), flush=True)
         failed = any(str(report.get(k, 'ok')) != 'ok' for k in ('cold', 'warm'))
-        detail = json.dumps(brief, indent=1)
-        for key in ('cold_stacks', 'cold_tail', 'warm_stacks', 'warm_tail'):
+        detail = json.dumps(brief)
+        for key in ('cold_stacks', 'warm_stacks', 'cold_tail', 'warm_tail'):
             if report.get(key):
                 detail += f'\n--- {key}\n{report[key]}'
-        for key in ('cold_notable', 'warm_notable'):
+        for key in ('cold_facts', 'warm_facts', 'cold_notable', 'warm_notable'):
             if report.get(key):
                 detail += f'\n--- {key}\n' + '\n'.join(report[key])
-        annotate('error' if failed else 'notice', pack_set['name'], detail)
-    (args.packs / 'report.json').write_text(json.dumps(reports, indent=1), encoding='utf-8')
+        annotate('error' if failed else 'notice', report['name'], detail)
+    (args.packs / f'report{args.tag}.json').write_text(json.dumps(reports, indent=1), encoding='utf-8')
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with open(summary, 'a') as out:

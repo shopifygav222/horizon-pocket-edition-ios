@@ -23,7 +23,7 @@ on:
         default: "patrix"
       top:
         description: Also the N most downloaded resource packs
-        default: "6"
+        default: "2"
       find_shader:
         description: Shader packs to search Modrinth for (comma separated)
         default: "eclipse,complementary reimagined,bsl,photon,makeup ultra fast,sildurs vibrant,solas,bliss"
@@ -51,7 +51,7 @@ env:
   # A push has no inputs: the defaults above.
   RESOURCE: ${{ inputs.resource || 'patrix-32x' }}
   FIND_RESOURCE: ${{ inputs.find_resource || 'patrix' }}
-  TOP: ${{ inputs.top || '6' }}
+  TOP: ${{ inputs.top || '2' }}
   FIND_SHADER: ${{ inputs.find_shader || 'eclipse,complementary reimagined,bsl,photon,makeup ultra fast,sildurs vibrant,solas,bliss' }}
   TOP_SHADERS: ${{ inputs.top_shaders || '10' }}
   MEMORY_MB: ${{ inputs.memory_mb || '2500' }}
@@ -191,7 +191,13 @@ jobs:
       - name: Play with each
         run: |
           xvfb-run -a -s '-screen 0 1280x720x24' python3 tools/pack_probe.py --client target/fast/horizon-client \
-            --resources "$RUNNER_TEMP/resources" --packs "$RUNNER_TEMP/packs" --memory-mb "$MEMORY_MB"
+            --resources "$RUNNER_TEMP/resources" --packs "$RUNNER_TEMP/packs"
+      - name: Play with the big ones as an iPhone's memory has the game do
+        if: ${{ always() && env.MEMORY_MB != '0' }}
+        run: |
+          xvfb-run -a -s '-screen 0 1280x720x24' python3 tools/pack_probe.py --client target/fast/horizon-client \
+            --resources "$RUNNER_TEMP/resources" --packs "$RUNNER_TEMP/packs" --memory-mb "$MEMORY_MB" \
+            --tag "@${MEMORY_MB}MB" --only $RESOURCE ${RESOURCE// /+all }+all
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:

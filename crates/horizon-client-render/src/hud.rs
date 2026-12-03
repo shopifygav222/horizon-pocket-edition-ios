@@ -151,15 +151,12 @@ fn atlas_limit() -> u32 {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
-    let cap = if cfg!(target_os = "ios") {
-        memory_atlas_cap(
-            std::env::var("HORIZON_MEMORY_LIMIT_MB")
-                .ok()
-                .and_then(|v| v.parse().ok()),
-        )
-    } else {
-        MAX_ATLAS_SIZE
-    };
+    // The iOS app sets the limit; elsewhere only a test does (tools/pack_probe.py).
+    let cap = memory_atlas_cap(
+        std::env::var("HORIZON_MEMORY_LIMIT_MB")
+            .ok()
+            .and_then(|v| v.parse().ok()),
+    );
     match side() {
         0 => cap,
         side => side.min(cap),
