@@ -982,3 +982,17 @@ file = \"s.wgsl\"
     let why = Manifest::parse(&sky).unwrap_err().to_string();
     assert!(why.contains("a [material] or an [entity]"), "{why}");
 }
+
+/// Horizon PE: `[frame] fog` of Horizon's later manifests: `"pack"` reads as a material stage
+/// that fogs itself, `"horizon"` as none said, anything else is refused.
+#[test]
+fn frame_fog_of_later_manifests_is_read() {
+    let with = |fog: &str| {
+        format!("{SMALLEST_0_2}[material]\nfile = \"m.wgsl\"\n[frame]\nfog = \"{fog}\"\n")
+    };
+    let pack = Manifest::parse(&with("pack")).unwrap();
+    assert_eq!(pack.material.as_ref().unwrap().fog, Some(false));
+    let horizon = Manifest::parse(&with("horizon")).unwrap();
+    assert_eq!(horizon.material.as_ref().unwrap().fog, None);
+    assert!(Manifest::parse(&with("sometimes")).is_err());
+}

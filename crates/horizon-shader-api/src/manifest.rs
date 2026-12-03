@@ -562,6 +562,10 @@ struct RawOption {
 struct RawFrame {
     blend: Option<String>,
     primaries: Option<String>,
+    /// Horizon PE: `fog` of Horizon's later manifests (`"horizon"` or `"pack"`): a pack that
+    /// fogs what it draws itself reads as `[material] fog = false`, so the catalog's newer packs
+    /// install instead of being refused for the key.
+    fog: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -687,6 +691,11 @@ impl Manifest {
                 ));
             }
             Some(p) => return Err(err(format!("frame.primaries {p:?}: bt709 or bt2020"))),
+        };
+        let pack_fogs = match raw.frame.as_ref().and_then(|f| f.fog.as_deref()) {
+            None | Some("horizon") | Some("game") => false,
+            Some("pack") => true,
+            Some(f) => return Err(err(format!("frame.fog {f:?}: horizon or pack"))),
         };
         let id_ok = (1..=64).contains(&raw.id.len())
             && raw
@@ -1088,7 +1097,12 @@ impl Manifest {
             license: raw.license,
             shared: raw.shared,
             sky: raw.sky,
-            material: raw.material,
+            material: raw.material.map(|mut m| {
+                if pack_fogs {
+                    m.fog.get_or_insert(false);
+                }
+                m
+            }),
             vertex: raw.vertex,
             weather: raw.weather,
             post: raw.post,
