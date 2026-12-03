@@ -1711,9 +1711,6 @@ impl Game<'_> {
             .collect();
         let mut status = json!({
             "screen": self.screen_name(),
-            // A resource reload staging or waiting (tools/pack_probe.py waits it out).
-            "pack_reload": self.pack_reload.is_some() || self.pending_pack_reload,
-            "resource_packs": &self.settings.resource_packs,
             "debug": {
                 "overlay": self.debug,
                 "hitboxes": self.debug_entry("entity_hitboxes"),
@@ -1773,6 +1770,9 @@ impl Game<'_> {
                 .map(|e| self.shown_name_tags(glam::DVec3::from_array(e))),
         });
         status["lod"] = lod;
+        // A resource reload staging or waiting (tools/pack_probe.py waits it out).
+        status["pack_reload"] = (self.pack_reload.is_some() || self.pending_pack_reload).into();
+        status["resource_packs"] = json!(self.settings.resource_packs);
         // Parallel Tick: the setting, whether the next tick shares its work, and Auto's state.
         let (setting, on, auto) = horizon_client::parallel::status();
         status["parallel_tick"] = json!({ "setting": setting, "on": on, "auto": auto });

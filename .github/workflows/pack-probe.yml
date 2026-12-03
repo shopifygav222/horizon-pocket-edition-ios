@@ -77,8 +77,10 @@ jobs:
           status=0
           cargo test -p starling-catalog --test online -- --ignored --nocapture > "$RUNNER_TEMP/catalog.txt" 2>&1 || status=$?
           cat "$RUNNER_TEMP/catalog.txt"
-          text=$(grep -v '^\s*Compiling\|^\s*Downloaded\|^\s*Downloading' "$RUNNER_TEMP/catalog.txt" | tail -n 60 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')
-          echo "::notice title=catalog::${text:0:3800}"
+          text=$(grep -v '^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\|^\s*Updating\|^\s*Locking\|^\s*Adding' "$RUNNER_TEMP/catalog.txt" | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')
+          for i in 0 3500 7000 10500 14000; do
+            [ -z "${text:$i:3500}" ] || echo "::notice title=catalog part $((i / 3500 + 1))::${text:$i:3500}"
+          done
           exit $status
 
   shaders:

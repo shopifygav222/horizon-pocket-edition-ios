@@ -54,8 +54,20 @@ fn packs_install_from_the_catalog() {
         std::env::var("HORIZON_TEST_CATALOG_SHADERS").unwrap_or_else(|_| "eclipse".into());
     let mut failed = Vec::new();
     let resource = (Done::ResourcePack, "resourcepacks");
-    try_shelf(Shelf::ResourcePacks, &packs, resource.0, resource.1, &mut failed);
+    try_shelf(
+        Shelf::ResourcePacks,
+        &packs,
+        resource.0,
+        resource.1,
+        &mut failed,
+    );
     let shader = (Done::ShaderPack, "shaderpacks");
-    try_shelf(Shelf::ShaderPacks, &shaders, shader.0, shader.1, &mut failed);
+    try_shelf(
+        Shelf::ShaderPacks,
+        &shaders,
+        shader.0,
+        shader.1,
+        &mut failed,
+    );
     assert!(failed.is_empty(), "{failed:#?}");
 }

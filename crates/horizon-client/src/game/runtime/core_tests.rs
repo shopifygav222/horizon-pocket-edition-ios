@@ -486,7 +486,10 @@ fn a_start_after_one_that_stopped_takes_the_players_packs_off() {
         ..Default::default()
     };
     let why = packs_safe_mode(&mut settings).unwrap();
-    assert!(why.contains("Patrix_32x_basic.zip, Patrix_32x_models.zip"), "{why}");
+    assert!(
+        why.contains("Patrix_32x_basic.zip, Patrix_32x_models.zip"),
+        "{why}"
+    );
     assert_eq!(settings.resource_packs, ["vanilla", "programmer_art"]);
     assert_eq!(packs_safe_mode(&mut settings), None);
     assert_eq!(settings.resource_packs, ["vanilla", "programmer_art"]);

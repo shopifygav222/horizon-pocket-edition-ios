@@ -454,9 +454,10 @@ impl Game<'_> {
     }
     /// `startedCleanly` in options.txt, saved.
     fn mark_started_cleanly(&mut self, clean: bool) {
-        self.settings
-            .file
-            .set("startedCleanly", horizon_client::options_file::V::Bool(clean));
+        self.settings.file.set(
+            "startedCleanly",
+            horizon_client::options_file::V::Bool(clean),
+        );
         self.settings.save(&Self::options_path());
     }
     /// `LoadingOverlay.tick` once the reload is done: the staged pack is
