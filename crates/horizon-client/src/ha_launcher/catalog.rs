@@ -43,10 +43,6 @@ fn native_mods_load() -> bool {
     })
 }
 
-/// Temporary dev registration published as Minecraft Nintendo Switch by PrismarineJS.
-/// Account tokens and client secrets are never bundled.
-pub const MICROSOFT_CLIENT_ID: &str = "00000000441cc96b";
-
 /// Minecraft player names are at most 16 UTF-16 units; a longer name fails the
 /// integrated-server handshake with only a generic disconnect.
 pub fn truncate_player_name(name: &str) -> String {
@@ -246,9 +242,9 @@ impl Config {
         if cfg!(target_pointer_width = "32") && value.get("renderer").is_none() {
             config.renderer = RendererMode::VulkanCompatibility;
         }
-        // Ignore saved app registrations while this dev build uses the fixed ID.
-        config.microsoft_client_id =
-            crate::ha_launcher::account::client_id().unwrap_or_else(|| MICROSOFT_CLIENT_ID.into());
+        // The build's Azure app, or none (sign-in then says it is not set up): never a saved one,
+        // and no borrowed registration (Horizon PE: Starling's terms, LICENSE 3e).
+        config.microsoft_client_id = crate::ha_launcher::account::client_id().unwrap_or_default();
         if value.get("renderer").is_none() && value["gpu_batching"].as_bool() == Some(true) {
             config.renderer = RendererMode::Vulkan;
         }

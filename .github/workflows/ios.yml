@@ -246,7 +246,7 @@ jobs:
         env:
           # A build for others: no developer launch arguments (main.rs PUBLIC_BUILD).
           HORIZON_IOS_PUBLIC: "1"
-          # The Microsoft sign-in app (shared/account.rs): a repository variable, else the built-in one.
+          # The Microsoft sign-in app (starling-account client_id): a repository variable, else none.
           HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
         run: |
           export HORIZON_IOS_BUILD_COMMIT="$GITHUB_SHA"
