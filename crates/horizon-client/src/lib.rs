@@ -9,7 +9,7 @@ pub use horizon_client_lib::*;
 #[cfg(target_os = "android")]
 pub mod android;
 // Horizon Android 0.7.8's launcher, before the game (ha_launcher/mod.rs); on iOS too, in the
-// app's one process (ios/launcher/).
+// app's one process (ha_launcher/ios.rs).
 #[doc(hidden)]
 pub mod entry;
 #[cfg(any(target_os = "android", target_os = "ios"))]

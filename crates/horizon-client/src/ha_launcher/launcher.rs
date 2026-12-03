@@ -720,7 +720,7 @@ impl ApplicationHandler for Launcher {
     fn exiting(&mut self, _events: &ActiveEventLoop) {}
 }
 
-/// iOS: the app's handler runs the launcher in its one process (ios/launcher/app.rs), and shows
+/// iOS: the app's handler runs the launcher in its one process (ha_launcher/ios.rs), and shows
 /// the keyboard on its window.
 #[cfg(target_os = "ios")]
 impl Launcher {

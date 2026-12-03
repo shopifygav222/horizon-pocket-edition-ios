@@ -82,10 +82,11 @@ Starling's source (Horizon with Starling's Android port) with the iOS layer on t
    `super::` is `game` wherever the file is.
 6. Starling's launcher (Horizon Android's, `ha_launcher`: instances, the mods, packs and shaders catalogs with
    Modrinth, the installed lists, the wardrobe, Play and back) is built for iOS too, and runs in the app's one
-   process before the game (`ios/launcher/app.rs`, driven by `horizon-ios-game`'s `app.rs`). Its JNI parts
-   (`platform`, `native_ime`, `gallery`, `device_runtime`, the document picker's result) have iOS counterparts in
-   `crates/horizon-client/src/ios/launcher/`, chosen with `#[cfg_attr(target_os = "ios", path = ...)]` in
-   `ha_launcher/mod.rs`; `document_bridge` and `device_gyro` stay Android's. The launcher uses none of Starling's
+   process before the game (`ha_launcher/ios.rs`, driven by `horizon-ios-game`'s `app.rs`). Its JNI parts
+   (`platform`, `native_ime`, `gallery`, `device_runtime`, the document picker's result) have iOS counterparts
+   next to them, `ha_launcher/<name>_ios.rs`, chosen by a `#[cfg(target_os = "ios")]` + `#[path = "<name>_ios.rs"]`
+   declaration beside the Android one (as `mobile_controls`' `mobile_platform_ios.rs`): no `..` and no
+   `cfg_attr(path)`, which horizon-mixins refuses when native mods are staged (`native_stage.sh`); `document_bridge` and `device_gyro` stay Android's. The launcher uses none of Starling's
    services on iOS: no Compile v2 store (`starling_store`), and its source link is this repository.
 
 ## Sync procedure

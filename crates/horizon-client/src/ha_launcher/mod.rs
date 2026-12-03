@@ -17,23 +17,35 @@
 pub(crate) mod catalog;
 pub(crate) mod device_preferences;
 // iOS: the Android activity's parts (JNI, libandroid) have iOS counterparts of this port's own
-// (ios/launcher/), and the launcher runs in the app's one process ([`ios`]).
-#[cfg_attr(target_os = "ios", path = "../ios/launcher/device_runtime.rs")]
+// (`*_ios.rs`, named without `..` as horizon-mixins needs), and the launcher runs in the app's
+// one process ([`ios`]).
+#[cfg(target_os = "android")]
+pub(crate) mod device_runtime;
+#[cfg(target_os = "ios")]
+#[path = "device_runtime_ios.rs"]
 pub(crate) mod device_runtime;
 pub(crate) mod display;
 #[cfg(target_os = "android")]
 pub(crate) mod document_bridge;
 pub(crate) mod document_store;
 pub(crate) mod documents;
-#[cfg_attr(target_os = "ios", path = "../ios/launcher/gallery.rs")]
+#[cfg(target_os = "android")]
 pub(crate) mod gallery;
 #[cfg(target_os = "ios")]
-#[path = "../ios/launcher/app.rs"]
+#[path = "gallery_ios.rs"]
+pub(crate) mod gallery;
+#[cfg(target_os = "ios")]
 pub mod ios;
 pub(crate) mod launcher;
-#[cfg_attr(target_os = "ios", path = "../ios/launcher/native_ime.rs")]
+#[cfg(target_os = "android")]
 pub(crate) mod native_ime;
-#[cfg_attr(target_os = "ios", path = "../ios/launcher/platform.rs")]
+#[cfg(target_os = "ios")]
+#[path = "native_ime_ios.rs"]
+pub(crate) mod native_ime;
+#[cfg(target_os = "android")]
+pub(crate) mod platform;
+#[cfg(target_os = "ios")]
+#[path = "platform_ios.rs"]
 pub(crate) mod platform;
 pub(crate) mod search_queue;
 pub(crate) mod shader_catalog;

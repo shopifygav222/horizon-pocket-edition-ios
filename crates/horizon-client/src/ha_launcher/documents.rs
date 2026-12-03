@@ -237,7 +237,7 @@ pub fn export_file(
 }
 /// iOS: the file Files' picker chose ([`ios::picked`]), staged as Android's document is.
 #[cfg(target_os = "ios")]
-#[path = "../ios/launcher/documents.rs"]
+#[path = "documents_ios.rs"]
 mod ios;
 #[cfg(target_os = "ios")]
 pub use ios::picked;
