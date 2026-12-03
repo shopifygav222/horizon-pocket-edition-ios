@@ -27,14 +27,14 @@ pub(crate) mod document_store;
 pub(crate) mod documents;
 #[cfg_attr(target_os = "ios", path = "../ios/launcher/gallery.rs")]
 pub(crate) mod gallery;
+#[cfg(target_os = "ios")]
+#[path = "../ios/launcher/app.rs"]
+pub mod ios;
 pub(crate) mod launcher;
 #[cfg_attr(target_os = "ios", path = "../ios/launcher/native_ime.rs")]
 pub(crate) mod native_ime;
 #[cfg_attr(target_os = "ios", path = "../ios/launcher/platform.rs")]
 pub(crate) mod platform;
-#[cfg(target_os = "ios")]
-#[path = "../ios/launcher/app.rs"]
-pub mod ios;
 pub(crate) mod search_queue;
 pub(crate) mod shader_catalog;
 // Horizon's desktop launcher's catalog search, downloads and skins, as Horizon Android shared them

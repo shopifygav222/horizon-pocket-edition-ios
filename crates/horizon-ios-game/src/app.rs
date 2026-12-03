@@ -419,11 +419,15 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        self.with_either(event_loop, |handler| handler.window_event(event_loop, id, event));
+        self.with_either(event_loop, |handler| {
+            handler.window_event(event_loop, id, event)
+        });
     }
 
     fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
-        self.with_either(event_loop, |handler| handler.device_event(event_loop, id, event));
+        self.with_either(event_loop, |handler| {
+            handler.device_event(event_loop, id, event)
+        });
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
