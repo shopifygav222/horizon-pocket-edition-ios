@@ -1711,6 +1711,9 @@ impl Game<'_> {
             .collect();
         let mut status = json!({
             "screen": self.screen_name(),
+            // A resource reload staging or waiting (tools/pack_probe.py waits it out).
+            "pack_reload": self.pack_reload.is_some() || self.pending_pack_reload,
+            "resource_packs": &self.settings.resource_packs,
             "debug": {
                 "overlay": self.debug,
                 "hitboxes": self.debug_entry("entity_hitboxes"),
