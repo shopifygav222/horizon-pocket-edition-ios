@@ -1,8 +1,8 @@
 # The native mods in this folder
 
 `wrench` is Starling's own example. `sound_physics`, `block_debris`, `freecam`, `freelook`,
-`vein_miner`, `footsteps`, `lively_hands`, `death_coords`, `durability_notifier` and `day_clock`
-are this fork's own (below).
+`vein_miner`, `footsteps`, `lively_hands`, `death_coords`, `durability_notifier`, `day_clock` and
+`item_counter` are this fork's own (below).
 The other fifteen are the mods Horizon PE: Shared Worlds + Mods
 is built with (`docs/shared-worlds-mods.md`): each folder is its author's bundle for Minecraft 26.3
 as published in Horizon's mod registry (https://horizon-rust.github.io/horizon-mods), unpacked.
@@ -42,6 +42,7 @@ edition is built from exactly these sources.
 | `death_coords` | Death Coordinates 1.0.0 | On dying, where it happened is kept for that world, told in the chat and shown in a corner (any of four) with the distance and compass direction, hidden again once the player is back there; in the spirit of Death Coordinates and Death Finder | MIT |
 | `durability_notifier` | Durability Notifier 1.0.0 | The held tools and the armour are watched: wearing down past a share (5 to 25%) and again when about to break, a line in the action bar and a sound say so; in the spirit of Durability Notifier and Durability Ping | MIT |
 | `day_clock` | Day Clock 1.0.0 | The world's day number and time of day (as a clock reads it; only the day outside the Overworld) in a corner, 24- or 12-hour, with the real time if wanted; in the spirit of Day Counter and Better Clock | MIT |
+| `item_counter` | Item Counter 1.0.0 | How many arrows, totems, ender pearls, golden apples, rockets and wind charges the player carries (inventory and off hand), and the held item's total, each with its icon in a corner, red when running low; each kind can be turned off; in the spirit of Inventory HUD+, Item Counter and Totem Counter | MIT |
 
 Each has a page in **Options > Mods** (on/off and its settings) and can be turned off there. The
 keys of Freecam and Freelook are listed on their pages and can be bound to a touch button.

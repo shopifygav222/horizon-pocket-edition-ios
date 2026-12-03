@@ -1,7 +1,7 @@
 # Horizon PE: Shared Worlds + Mods
 
 > **This page is about one edition.** Download it from the [README](../README.md#download). It is
-> Horizon PE: Shared Worlds ([shared worlds and voice chat](shared-worlds.md)) with fifteen native
+> Horizon PE: Shared Worlds ([shared worlds and voice chat](shared-worlds.md)) with twenty-six native
 > mods compiled in, buttons for them, and defaults chosen for a phone.
 
 **Contents:** [The mods](#the-mods-their-authors-and-licences) · [The buttons](#the-buttons) ·
@@ -12,7 +12,7 @@
 
 ## The mods, their authors and licences
 
-All fifteen are in the app from the first start. **Options > Mods** lists them: turn one off there,
+All twenty-six are in the app from the first start. **Options > Mods** lists them: turn one off there,
 or open it to change its settings and keys. Their sources, as built, are in the edition's branch:
 [`native-mods/`](https://github.com/shopifygav222/horizon-pocket-edition-ios/tree/shared-worlds-mods/native-mods).
 
@@ -43,6 +43,7 @@ or open it to change its settings and keys. Their sources, as built, are in the 
 | Death Coordinates | 1.0.0 | Remembers where you died (each world), tells it in the chat and shows it in a corner with the distance and direction | this fork | MIT | [`native-mods/death_coords`](../native-mods/death_coords) |
 | Durability Notifier | 1.0.0 | A line and a sound when a tool, weapon or armour piece wears down, and again before it breaks | this fork | MIT | [`native-mods/durability_notifier`](../native-mods/durability_notifier) |
 | Day Clock | 1.0.0 | The world's day number and time of day in a corner, with the real time if wanted | this fork | MIT | [`native-mods/day_clock`](../native-mods/day_clock) |
+| Item Counter | 1.0.0 | How many arrows, totems, ender pearls, golden apples, rockets and wind charges are carried, and the held item's total, with icons in a corner | this fork | MIT | [`native-mods/item_counter`](../native-mods/item_counter) |
 
 Nine of them differ from their authors' releases here, each marked "Horizon PE" in its source:
 Coordinates HUD, Armor Status and Enchantment Hints ([below](#what-was-changed-in-three-mods)), and
@@ -136,7 +137,7 @@ stays against the hotbar or its corner.
 ## In a shared world
 
 Friends on this edition and friends on Horizon PE: Shared Worlds play in the same shared world.
-None of the fifteen adds a block or an item of its own, so nothing is missing for anyone.
+None of the twenty-six adds a block or an item of its own, so nothing is missing for anyone.
 
 | Works for you wherever you are | Works only while the **host** has it |
 | --- | --- |
@@ -161,8 +162,8 @@ In a fork, **Actions > ios > Run workflow**, **Use workflow from** `shared-world
 and keep the unsigned .ipa**, and put this in **Native mods to build in**:
 
 ```
-appleskin armor_status biomecompass connected_textures coords_hud dynamiclights enchantmenthints jade rightharvest shulker_peek smartf3 status_effect_hud treefall waymap zoom block_debris sound_physics freecam freelook vein_miner footsteps lively_hands death_coords durability_notifier day_clock
+appleskin armor_status biomecompass connected_textures coords_hud dynamiclights enchantmenthints jade rightharvest shulker_peek smartf3 status_effect_hud treefall waymap zoom block_debris sound_physics freecam freelook vein_miner footsteps lively_hands death_coords durability_notifier day_clock item_counter
 ```
 
-A mod id that is a folder of `native-mods/` is built from that folder (these fifteen, as changed
+A mod id that is a folder of `native-mods/` is built from that folder (these twenty-six, as changed
 here); any other is fetched from Horizon's registry. Add ids to the list for more mods.
