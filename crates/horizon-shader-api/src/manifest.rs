@@ -541,8 +541,10 @@ struct Raw {
     ray_tracing: Option<RawRayTracing>,
 }
 
+/// Horizon PE: an option's other keys are left unread, not refused: Horizon's later manifests
+/// give options more (`resets = "view"`, what a change of it starts over), and an option works
+/// without them.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawOption {
     id: String,
     name: String,
