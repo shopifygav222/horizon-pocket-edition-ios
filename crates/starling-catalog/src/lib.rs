@@ -70,16 +70,22 @@ pub fn search(
             // Left out first, then paged: a page that lost all its rows would look like the end.
             let mut query = Query::new(text, Kind::Mod);
             query.limit = usize::MAX;
-            Ok(Registry
+            let own: Vec<Project> = Registry
                 .search(&query)?
                 .into_iter()
                 .filter(|p| p.support().installable())
                 .filter(|p| NATIVE_MODS_BUILD || !is_native_mod(p))
                 .filter(|p| !hidden_native_mod(p))
                 .filter(|p| !hidden_content_mod(p))
-                .skip(offset)
-                .take(limit)
-                .collect())
+                .collect();
+            let mut page: Vec<Project> = own.iter().skip(offset).take(limit).cloned().collect();
+            // Horizon PE: a search goes on into Modrinth's Fabric, NeoForge and Forge mods for
+            // this version, after the registry's (`modrinth_mods`).
+            if page.len() < limit && !text.trim().is_empty() {
+                let past = offset.saturating_sub(own.len());
+                page.extend(modrinth_mods(text, past, limit - page.len())?);
+            }
+            Ok(page)
         }
         Shelf::ResourcePacks => {
             let mut query = Query::new(text, Kind::ResourcePack);
@@ -113,6 +119,23 @@ pub fn search(
 /// A page of Modrinth's shader packs. The browser leaves them out: the desktop's game has its own
 /// format, and Starling converts these. Only Iris's and OptiFine's: what Modrinth files as a shader
 /// for the other loaders is no pack the game can read.
+/// Horizon PE: Modrinth's Java mods (Fabric, NeoForge, Forge, Quilt) made for this version,
+/// as the launcher's browser offers them. Their code never runs (no Java on an iPhone, and Horizon
+/// is not Java): installing one downloads its jar, carries over what it adds that the game reads
+/// (blocks, items, recipes, loot, tags, worldgen, its textures and models) with
+/// `horizon-port-pack`, and refuses the mod when nothing of it ports
+/// (`browser::java::install`). Only a search lists them: the most downloaded are mostly code.
+fn modrinth_mods(text: &str, offset: usize, limit: usize) -> Result<Vec<Project>, String> {
+    let mut query = Query::new(text, Kind::Mod);
+    query.offset = offset;
+    query.limit = limit;
+    Ok(Modrinth
+        .search(&query)?
+        .into_iter()
+        .filter(|p| p.kind == Kind::Mod && p.support().installable())
+        .collect())
+}
+
 fn modrinth_shader_packs(text: &str, offset: usize, limit: usize) -> Result<Vec<Project>, String> {
     let mut request = ureq::AgentBuilder::new()
         .user_agent(USER_AGENT)
