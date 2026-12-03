@@ -172,11 +172,17 @@ jobs:
             --output "$RUNNER_TEMP/resources" > "$RUNNER_TEMP/prepare.log" 2>&1 || { tail -n 40 "$RUNNER_TEMP/prepare.log"; exit 1; }
       - name: Build the game
         env:
-          CARGO_PROFILE_FAST_DEBUG: line-tables-only
+          CARGO_PROFILE_FAST_DEBUG: "0"
         run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -n 1
           began=$SECONDS
           if ! cargo build --profile fast -p horizon-game --bin horizon-client > "$RUNNER_TEMP/build.log" 2>&1; then
-            grep -E '^error' -A 14 "$RUNNER_TEMP/build.log" | head -n 120
+            { grep -E '^error' -A 14 "$RUNNER_TEMP/build.log" | head -n 80; echo ---; tail -n 25 "$RUNNER_TEMP/build.log"; df -h / | tail -n 1; } > "$RUNNER_TEMP/why.txt"
+            cat "$RUNNER_TEMP/why.txt"
+            text=$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' "$RUNNER_TEMP/why.txt")
+            echo "::error title=build part 1::${text:0:3800}"
+            echo "::error title=build part 2::${text:3800:3800}"
             exit 1
           fi
           echo "::notice::built in $((SECONDS - began)) s"
