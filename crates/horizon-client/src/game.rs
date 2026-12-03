@@ -8,7 +8,9 @@ use key_codes::{
 pub(crate) use launch_options::Options;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use loading_screen::missing_resources;
-use loading_screen::{App, Loading, packs_safe_mode, run_event_loop, unclean_start_recovery};
+use loading_screen::{
+    App, Loading, packs_safe_mode, run_event_loop, safe_mode_note, unclean_start_recovery,
+};
 // Horizon PE: on iOS the app owns the event loop and takes the game from the loader
 // (`resource_loader::take_game`), which so makes none of its own.
 #[cfg(not(target_os = "ios"))]
@@ -11867,7 +11869,7 @@ pub(crate) fn run_with(
         loaded.pack,
         gui,
         options,
-        loaded.pack_error.or(pack_error),
+        loaded.pack_error.or(pack_error).map(safe_mode_note),
         audio,
         vanilla_root,
         started,

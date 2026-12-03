@@ -485,12 +485,15 @@ fn a_start_after_one_that_stopped_takes_the_players_packs_off() {
         ],
         ..Default::default()
     };
+    settings.horizon.shader_pack = "EclipseShaders.zip".into();
     let why = packs_safe_mode(&mut settings).unwrap();
     assert!(
-        why.contains("Patrix_32x_basic.zip, Patrix_32x_models.zip"),
+        why.contains("Patrix_32x_basic.zip, Patrix_32x_models.zip, EclipseShaders.zip"),
         "{why}"
     );
+    assert!(safe_mode_note(why).contains("Patrix_32x_basic.zip"));
     assert_eq!(settings.resource_packs, ["vanilla", "programmer_art"]);
+    assert_eq!(settings.horizon.shader_pack, "");
     assert_eq!(packs_safe_mode(&mut settings), None);
     assert_eq!(settings.resource_packs, ["vanilla", "programmer_art"]);
 }

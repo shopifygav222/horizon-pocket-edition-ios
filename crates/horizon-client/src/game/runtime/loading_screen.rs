@@ -1090,7 +1090,10 @@ impl Loading {
                 &horizon_client::lang::code(),
             ));
         });
-        let pack_error = loaded.pack_error.or_else(|| self.pack_error.take());
+        let pack_error = loaded
+            .pack_error
+            .or_else(|| self.pack_error.take())
+            .map(safe_mode_note);
         // The game borrows its shared resources for the process's lifetime,
         // like the single copy an integrated server would share.
         let res: &'static Arc<Resources> = Box::leak(Box::new(loaded.resources));
@@ -1322,18 +1325,38 @@ pub(super) fn packs_safe_mode(settings: &mut Settings) -> Option<String> {
         .iter()
         .cloned()
         .partition(|id| id.starts_with("file/"));
-    if theirs.is_empty() {
+    let mut names: Vec<String> = theirs
+        .iter()
+        .map(|id| id.strip_prefix("file/").unwrap_or(id).to_owned())
+        .collect();
+    // A shader pack compiles while the game starts as well: it goes the same way.
+    let shader = std::mem::take(&mut settings.horizon.shader_pack);
+    if !shader.is_empty() {
+        names.push(shader);
+    }
+    if names.is_empty() {
         return None;
     }
     settings.resource_packs = kept;
-    let names: Vec<&str> = theirs
-        .iter()
-        .map(|id| id.strip_prefix("file/").unwrap_or(id))
-        .collect();
-    Some(format!(
-        "The last start did not finish while these resource packs were on, so they were turned \
-         off: {}. They are still in the Resource Packs folder: turn one on again to try it, \
-         or try a lighter version of it.",
-        names.join(", ")
-    ))
+    Some(format!("{SAFE_MODE}{}", names.join(", ")))
+}
+/// Begins [`packs_safe_mode`]'s note until the player's language has loaded
+/// ([`safe_mode_note`]): the packs' names follow it.
+const SAFE_MODE: &str = "\u{1}horizon.packs.safe_mode:";
+/// `horizon.packs.safe_mode` in en_us.json, for a language without it.
+const SAFE_MODE_ENGLISH: &str = "The last start did not finish while these packs were on, so they \
+                                 were turned off: %s. They are still in their folders: turn one \
+                                 on again to try it, or try a lighter version of it.";
+/// [`packs_safe_mode`]'s note in the player's language, once it has loaded; any other pack
+/// error as it is.
+pub(super) fn safe_mode_note(error: String) -> String {
+    match error.strip_prefix(SAFE_MODE) {
+        Some(names) => horizon_client::text::Text::translate_with_fallback(
+            "horizon.packs.safe_mode",
+            SAFE_MODE_ENGLISH,
+            &[horizon_client::text::Text::literal(names)],
+        )
+        .plain(),
+        None => error,
+    }
 }
