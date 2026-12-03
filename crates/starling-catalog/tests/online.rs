@@ -18,30 +18,40 @@ fn try_shelf(shelf: Shelf, wanted: &str, done: Done, folder: &str, failed: &mut 
             };
             let names: Vec<_> = found.iter().take(5).map(|p| &p.slug).collect();
             println!("{words} (everything={everything}): {names:?}");
-            let Some(project) = found.first() else {
+            if found.is_empty() {
                 failed.push(format!("{words} (everything={everything}): nothing found"));
                 continue;
-            };
-            println!("  caution: {:?}", starling_catalog::caution(project));
-            let home = std::env::temp_dir().join(format!("catalog-{}-{everything}", project.slug));
-            let _ = std::fs::remove_dir_all(&home);
-            std::fs::create_dir_all(&home).unwrap();
-            let began = std::time::Instant::now();
-            match install(project, everything, &home, &|_, _| {}) {
-                Ok(got) => {
-                    assert_eq!(got, done);
-                    let mut files = Vec::new();
-                    for entry in std::fs::read_dir(home.join(folder)).unwrap() {
-                        let entry = entry.unwrap();
-                        let kib = entry.metadata().map_or(0, |m| m.len()) >> 10;
-                        files.push(format!("{:?} ({kib} KiB)", entry.file_name()));
+            }
+            // A Horizon pack made for a later Horizon is refused, saying so: the next one found
+            // is installed as well (the search "eclipse" finds Solis PBR first).
+            for project in found.iter().take(2) {
+                println!("  caution: {:?}", starling_catalog::caution(project));
+                let home =
+                    std::env::temp_dir().join(format!("catalog-{}-{everything}", project.slug));
+                let _ = std::fs::remove_dir_all(&home);
+                std::fs::create_dir_all(&home).unwrap();
+                let began = std::time::Instant::now();
+                match install(project, everything, &home, &|_, _| {}) {
+                    Ok(got) => {
+                        assert_eq!(got, done);
+                        let mut files = Vec::new();
+                        for entry in std::fs::read_dir(home.join(folder)).unwrap() {
+                            let entry = entry.unwrap();
+                            let kib = entry.metadata().map_or(0, |m| m.len()) >> 10;
+                            files.push(format!("{:?} ({kib} KiB)", entry.file_name()));
+                        }
+                        println!("  installed in {:?}: {files:?}", began.elapsed());
                     }
-                    println!("  installed in {:?}: {files:?}", began.elapsed());
+                    Err(e) if e.contains("made for a later Horizon") => {
+                        println!("  {}: refused as meant: {e}", project.title);
+                        continue;
+                    }
+                    Err(e) => failed.push(format!(
+                        "{} (everything={everything}): install: {e}",
+                        project.title
+                    )),
                 }
-                Err(e) => failed.push(format!(
-                    "{} (everything={everything}): install: {e}",
-                    project.title
-                )),
+                break;
             }
         }
     }
@@ -72,8 +82,8 @@ fn packs_install_from_the_catalog() {
     );
     // Modrinth's Java mods, ported: the search lists them; an install either carries one over
     // or says why nothing of it ports. Said, not asserted, but for the search.
-    let mods = std::env::var("HORIZON_TEST_CATALOG_MODS")
-        .unwrap_or_else(|_| "ores,furniture,food".into());
+    let mods =
+        std::env::var("HORIZON_TEST_CATALOG_MODS").unwrap_or_else(|_| "ores,furniture,food".into());
     for words in mods.split(',').map(str::trim).filter(|w| !w.is_empty()) {
         let found = match search(Shelf::Mods, words, false, 0, 20) {
             Ok(found) => found,
