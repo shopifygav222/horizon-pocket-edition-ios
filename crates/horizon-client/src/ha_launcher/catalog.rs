@@ -29,6 +29,11 @@ pub fn native_unsupported(project: &Project) -> bool {
 /// game module's `native_builds::loads_store_builds`, which the launcher, below it, can't call.
 /// Asked once: the list asks for every row of every frame.
 fn native_mods_load() -> bool {
+    // iOS: a native mod waits in `horizon-native-mods/` for the app's next build on GitHub, which
+    // compiles it in (Options > Mods > Build, game/pocket/native_builds_ios.rs).
+    if cfg!(target_os = "ios") {
+        return true;
+    }
     static LOADS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *LOADS.get_or_init(|| match std::env::var("STARLING_STORE_LOADER").as_deref() {
         Ok("1") => true,
@@ -1791,7 +1796,8 @@ impl Catalog {
             } else {
                 // The native mods Compile v2 can't play on this build are left out (none where
                 // native mods don't load: those show as unsupported).
-                let hidden = if native_mods_load() {
+                // iOS builds its own (no Compile v2 store: Starling's service, not this app's).
+                let hidden = if native_mods_load() && !cfg!(target_os = "ios") {
                     crate::starling_store::catalog_hidden()
                 } else {
                     const NONE: &std::collections::BTreeSet<String> =
@@ -1950,7 +1956,12 @@ impl Catalog {
                 return Err("Download cancelled".into());
             }
             Ok(Reply::Done(
-                if native {
+                if native && cfg!(target_os = "ios") {
+                    format!(
+                        "Installed {count} item(s). In the game, Options > Mods > Build compiles \
+                         the native mod into the app."
+                    )
+                } else if native {
                     format!(
                         "Installed {count} item(s). In the game, Options > Mods > Compile plays \
                          the native mod."

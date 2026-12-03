@@ -1181,7 +1181,7 @@ impl ApplicationHandler for App {
                 return;
             }
             App::Loading(loading) => {
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", target_os = "ios"))]
                 if crate::ha_launcher::launcher_next() {
                     event_loop.exit();
                     return;

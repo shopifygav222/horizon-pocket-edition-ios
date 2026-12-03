@@ -8,10 +8,11 @@ pub use horizon_client_lib::carrier_store;
 pub use horizon_client_lib::*;
 #[cfg(target_os = "android")]
 pub mod android;
-// Horizon Android 0.7.8's launcher, before the game (ha_launcher/mod.rs).
+// Horizon Android 0.7.8's launcher, before the game (ha_launcher/mod.rs); on iOS too, in the
+// app's one process (ios/launcher/).
 #[doc(hidden)]
 pub mod entry;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub mod ha_launcher;
 
 // The game's allocator lives in the library, not the executable: the prebuilt game (#589) is this crate as a
