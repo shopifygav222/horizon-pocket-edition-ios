@@ -385,8 +385,8 @@ impl Config {
         if self.fast_chunk_upload {
             settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
         }
-        settings.horizon.cave_culling = true;
-        // Entity culling stays the player's choice in the game's Video Settings (three modes).
+        // Cave and entity culling are left as the player set them in Video Settings (Play used
+        // to force cave culling on at every start).
         // Starling's game reads the rest from its graphics settings (horizon-graphics.txt): the
         // workers' ceiling as their number, and the leaf culling as its Hidden mode, leaving a
         // mode the player chose in Video Settings as it is.
