@@ -443,7 +443,21 @@ impl Game<'_> {
         #[cfg(test)]
         let stage = mod_api::testing::inherit_mods(stage);
         self.pack_reload = Some(PackReload::spawn(kind, stage)?);
+        // Horizon PE: on a phone a reload of the player's selection that never finishes (the app
+        // closed while it ran, or ended by iOS for its memory) counts as a start that never did,
+        // so the next start leaves the packs off (`packs_safe_mode`) instead of stopping on the
+        // logo with them. `drive_pack_reload` marks it finished.
+        if horizon_client::PHONE && kind == ReloadKind::Selection {
+            self.mark_started_cleanly(false);
+        }
         Ok(())
+    }
+    /// `startedCleanly` in options.txt, saved.
+    fn mark_started_cleanly(&mut self, clean: bool) {
+        self.settings
+            .file
+            .set("startedCleanly", horizon_client::options_file::V::Bool(clean));
+        self.settings.save(&Self::options_path());
     }
     /// `LoadingOverlay.tick` once the reload is done: the staged pack is
     /// applied on the render thread, and its outcome goes to whoever asked
@@ -457,6 +471,9 @@ impl Game<'_> {
             staged.and_then(|staged| self.apply_staged_pack(staged).map_err(|e| e.to_string()));
         match kind {
             ReloadKind::Selection => {
+                if horizon_client::PHONE {
+                    self.mark_started_cleanly(true);
+                }
                 self.mods_reloaded(result.is_ok());
                 if let Err(e) = result {
                     self.selection_reload_failed(&e);

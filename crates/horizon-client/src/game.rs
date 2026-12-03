@@ -8,7 +8,7 @@ use key_codes::{
 pub(crate) use launch_options::Options;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use loading_screen::missing_resources;
-use loading_screen::{App, Loading, run_event_loop, unclean_start_recovery};
+use loading_screen::{App, Loading, packs_safe_mode, run_event_loop, unclean_start_recovery};
 // Horizon PE: on iOS the app owns the event loop and takes the game from the loader
 // (`resource_loader::take_game`), which so makes none of its own.
 #[cfg(not(target_os = "ios"))]
@@ -11777,11 +11777,19 @@ pub(crate) fn run_with(
     mod_phase.advance(mod_api::__private::ModPhase::Setup)?;
     // Minecraft.<init>: read the last start's flag, then mark this one as not
     // finished until onGameLoadFinished. A dedicated server has no options.txt.
+    let mut safe_mode = None;
     if options.execution_role.is_client() {
         if unclean_start_recovery(&mut early_settings) {
             log::warn!(
                 "Detected unexpected shutdown during last game startup: resetting fullscreen mode"
             );
+            // Horizon PE: on a phone the packs that stopped it come off (`packs_safe_mode`).
+            if horizon_client::PHONE {
+                safe_mode = packs_safe_mode(&mut early_settings);
+                if let Some(why) = &safe_mode {
+                    log::warn!("Horizon PE: {why}");
+                }
+            }
         }
         early_settings.file.set(
             "startedCleanly",
@@ -11814,9 +11822,9 @@ pub(crate) fn run_with(
         && !options.headless
         && !options.offscreen;
     if !synchronous_startup(&options) || android_windowed {
-        return run_loading(options, early_settings, vanilla_root, None, started);
+        return run_loading(options, early_settings, vanilla_root, safe_mode, started);
     }
-    let mut pack_error = None;
+    let mut pack_error = safe_mode;
     let selected_root = packs::startup_root(
         &vanilla_root,
         &early_settings.resource_packs,

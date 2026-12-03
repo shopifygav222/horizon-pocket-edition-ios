@@ -524,12 +524,8 @@ fn install_modrinth_shader_pack(
     let versions = Modrinth.versions(project)?;
     let version = shader_pack_version(&versions)
         .ok_or_else(|| format!("{} has no ZIP to download.", project.title))?;
-    if !version.required.is_empty() {
-        return Err(format!(
-            "{} needs other projects, which can't be installed from here.",
-            project.title
-        ));
-    }
+    // Horizon PE: what a shader pack lists as needed (Iris, Sodium) is the loader the game
+    // stands in for: the pack is installed without it.
     let file = version
         .file()
         .ok_or_else(|| format!("{} has no file.", project.title))?;

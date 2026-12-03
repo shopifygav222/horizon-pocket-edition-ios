@@ -30,6 +30,9 @@ on:
       top_shaders:
         description: Also the N most downloaded shader packs
         default: "10"
+      play_shaders:
+        description: Shader packs to play with (search words, comma separated)
+        default: "eclipse,makeup ultra fast,complementary reimagined"
       memory_mb:
         description: HORIZON_MEMORY_LIMIT_MB for the game (0 none)
         default: "2500"
@@ -52,6 +55,7 @@ env:
   FIND_SHADER: ${{ inputs.find_shader || 'eclipse,complementary reimagined,bsl,photon,makeup ultra fast,sildurs vibrant,solas,bliss' }}
   TOP_SHADERS: ${{ inputs.top_shaders || '10' }}
   MEMORY_MB: ${{ inputs.memory_mb || '2500' }}
+  PLAY_SHADERS: ${{ inputs.play_shaders || 'eclipse,makeup ultra fast,complementary reimagined' }}
 
 jobs:
   catalog:
@@ -68,6 +72,7 @@ jobs:
       - name: The catalog installs them
         env:
           HORIZON_TEST_CATALOG_PACKS: ${{ env.FIND_RESOURCE }}
+          HORIZON_TEST_CATALOG_SHADERS: ${{ env.FIND_SHADER }}
         run: |
           status=0
           cargo test -p starling-catalog --test online -- --ignored --nocapture > "$RUNNER_TEMP/catalog.txt" 2>&1 || status=$?
@@ -144,8 +149,9 @@ jobs:
       - name: The packs
         run: |
           IFS=',' read -ra find <<< "$FIND_RESOURCE"
+          IFS=',' read -ra shaders <<< "$PLAY_SHADERS"
           python3 tools/pack_probe_fetch.py "$RUNNER_TEMP/packs" --resource $RESOURCE \
-            --find-resource "${find[@]}" --top "$TOP"
+            --find-resource "${find[@]}" --top "$TOP" --find-shader "${shaders[@]}"
           ls -la "$RUNNER_TEMP/packs"
       - name: Prepare the game files
         run: |

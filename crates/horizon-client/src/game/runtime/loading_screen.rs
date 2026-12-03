@@ -1310,3 +1310,30 @@ pub(super) fn unclean_start_recovery(settings: &mut Settings) -> bool {
     }
     unclean
 }
+
+/// Horizon PE: a phone's start after one that never reached the title screen, or after a resource
+/// reload that never finished (the app was closed while it ran, or iOS ended it for its memory):
+/// the player's own packs (`file/...`) come off the selection, saved, so the game starts with its
+/// own textures instead of stopping on the logo every time. The packs stay in the folder; what to
+/// tell the player, naming them, when any came off.
+pub(super) fn packs_safe_mode(settings: &mut Settings) -> Option<String> {
+    let (theirs, kept): (Vec<String>, Vec<String>) = settings
+        .resource_packs
+        .iter()
+        .cloned()
+        .partition(|id| id.starts_with("file/"));
+    if theirs.is_empty() {
+        return None;
+    }
+    settings.resource_packs = kept;
+    let names: Vec<&str> = theirs
+        .iter()
+        .map(|id| id.strip_prefix("file/").unwrap_or(id))
+        .collect();
+    Some(format!(
+        "The last start did not finish while these resource packs were on, so they were turned \
+         off: {}. They are still in the Resource Packs folder: turn one on again to try it, \
+         or try a lighter version of it.",
+        names.join(", ")
+    ))
+}

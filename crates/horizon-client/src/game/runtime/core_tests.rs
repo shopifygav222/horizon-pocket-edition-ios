@@ -472,6 +472,26 @@ fn an_unclean_start_leaves_fullscreen_and_keeps_the_packs() {
     assert!(settings.fullscreen);
 }
 
+/// Horizon PE: a phone's start after one that stopped takes the player's own packs off, saying
+/// which, and keeps the built-in ones; with none of theirs on there is nothing to say.
+#[test]
+fn a_start_after_one_that_stopped_takes_the_players_packs_off() {
+    let mut settings = Settings {
+        resource_packs: vec![
+            "vanilla".into(),
+            "file/Patrix_32x_basic.zip".into(),
+            "programmer_art".into(),
+            "file/Patrix_32x_models.zip".into(),
+        ],
+        ..Default::default()
+    };
+    let why = packs_safe_mode(&mut settings).unwrap();
+    assert!(why.contains("Patrix_32x_basic.zip, Patrix_32x_models.zip"), "{why}");
+    assert_eq!(settings.resource_packs, ["vanilla", "programmer_art"]);
+    assert_eq!(packs_safe_mode(&mut settings), None);
+    assert_eq!(settings.resource_packs, ["vanilla", "programmer_art"]);
+}
+
 /// `ScreenView.id` (the `screen_render_post` hook) is a mod's
 /// contract: every `Screen` has its own id, and it does not change.
 /// `Screen::id`'s match makes a new variant give itself one; this list
