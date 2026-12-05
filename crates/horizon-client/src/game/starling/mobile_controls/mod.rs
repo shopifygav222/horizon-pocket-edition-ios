@@ -472,6 +472,7 @@ impl Game<'_> {
     pub(in crate::game) fn mobile_options_apply(&mut self, save: bool) {
         if self.mobile.controls.settings != self.settings.touch {
             self.mobile.controls.settings = self.settings.touch.clone();
+            self.mobile.controls.sync_drawer();
             self.mobile.touch_unsaved = true;
         }
         self.mobile.ui.menu_direct_pointer = self.settings.touch.virtual_mouse_hidden;
@@ -486,6 +487,7 @@ impl Game<'_> {
     pub(in crate::game) fn mobile_options_open(&mut self) {
         self.mobile_init();
         self.settings.touch = self.mobile.controls.settings.clone();
+        self.mobile.controls.sync_drawer();
     }
     fn mobile_init(&mut self) {
         if self.mobile.loaded {
@@ -497,6 +499,7 @@ impl Game<'_> {
             horizon_client::android_control_theme::set_android_dpi(w.scale_factor() as f32);
         }
         self.mobile.controls.settings = self.settings.touch.clone();
+        self.mobile.controls.sync_drawer();
         self.settings.touch.virtual_mouse_hidden = true;
         self.mobile.controls.settings.virtual_mouse_hidden = true;
         self.mobile.ui.menu_direct_pointer = true;
@@ -562,6 +565,9 @@ impl Game<'_> {
             .chain(self.offhand.as_ref())
             .any(|s| self.blocks_attacks(s).is_some());
         let breaking = self.touch_mining_progress();
+        // Voice chat's microphone button: there while voice chat is on, red while muted.
+        // (Red or not the moment it is tapped: what is asked for, not the device's state.)
+        let (voice_on, mic_live) = (self.voice.enabled(), self.voice.mic_on());
         // The mods' buttons (game/pocket/mod_keys.rs): in the editor while a mod they are for is
         // in the app, and there while one is on.
         use super::mod_keys::{ADD_WAYPOINT, ZOOM};
@@ -579,6 +585,10 @@ impl Game<'_> {
         (tc.waypoints_in_app, tc.waypoints_available) = waypoint_mod;
         tc.auxiliary_only = self.settings.keypad.enabled;
         tc.shield_available = shield_available;
+        // This edition has voice chat: its microphone is one of the controls (and the editor's).
+        tc.voice_in_app = true;
+        tc.voice_available = voice_on;
+        tc.voice_muted = !mic_live;
         tc.context_use = tc.settings.contextual_interact && context_use;
         tc.goy_rendered_by_ui = true;
         tc.break_progress = breaking;
@@ -638,6 +648,7 @@ impl Game<'_> {
         let perspective = std::mem::take(&mut tc.perspective_requested);
         let debug = std::mem::take(&mut tc.debug_requested);
         let settings = std::mem::take(&mut tc.settings_requested);
+        let voice = std::mem::take(&mut tc.voice_requested);
         let waypoints = std::mem::take(&mut tc.waypoints_requested);
         let add_waypoint = std::mem::take(&mut tc.add_waypoint_requested);
         let bridge_tapped = std::mem::take(&mut tc.bridge_requested);
@@ -673,6 +684,9 @@ impl Game<'_> {
         if debug {
             self.debug_key(KeyCode::F3, KeyAction::Press);
             self.debug_key(KeyCode::F3, KeyAction::Release);
+        }
+        if voice {
+            self.voice_toggle_mic();
         }
         self.mod_key_hold("touch", &ZOOM, zoom);
         if waypoints && !in_menu {
@@ -1918,6 +1932,7 @@ impl Game<'_> {
                 }
                 InGameMenuAction::ApplyPreset(name) => {
                     self.mobile.controls.settings.apply_preset(name);
+                    self.mobile.controls.sync_drawer();
                     let _ = self.mobile.controls.settings.save();
                 }
                 InGameMenuAction::LoadSavedProfile(idx) => {
@@ -1930,10 +1945,12 @@ impl Game<'_> {
                                 std::path::Path::new("."),
                                 name,
                             );
+                        self.mobile.controls.sync_drawer();
                     }
                 }
                 InGameMenuAction::PresetVisibilityAll => {
                     self.mobile.controls.settings.apply_visibility_preset_all();
+                    self.mobile.controls.sync_drawer();
                     let _ = self.mobile.controls.settings.save();
                 }
                 InGameMenuAction::CycleMovementMode => {

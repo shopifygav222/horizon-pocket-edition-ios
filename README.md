@@ -51,6 +51,12 @@ Pick one. They are the same game; each adds to the one before it.
 | **Shared Worlds** | Your group wants one world any of you can open, and voice chat in it | [**1.1.4**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.4-shared-worlds/HorizonPE-1.1.4-SharedWorlds.ipa) |
 | **Shared Worlds + Mods** | You want that, plus 15 mods ready from the first start | [**1.1.4**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.4-shared-worlds-mods/HorizonPE-1.1.4-SharedWorlds-Mods.ipa) |
 
+**This fork** ([vetcuongje-boop](https://github.com/vetcuongje-boop/horizon-pocket-edition-ios))
+releases its own Shared Worlds + Mods with more built-in mods (Sound Physics with distant echo,
+Block Debris, Freecam, Freelook, Vein Miner, Footsteps, Lively Hands):
+[**its latest release**](https://github.com/vetcuongje-boop/horizon-pocket-edition-ios/releases/latest).
+An app installed from it is offered the fork's next release when it comes out.
+
 You can switch later: install another edition over the app and your worlds, settings and
 accounts stay.
 

@@ -20,6 +20,11 @@
 //! belongs with random textures. The `.jem` texture paints the layer the file is for, not the overlays drawn on that layer's model (a wolf's
 //! collar, a spider's eyes, the cracks on a wolf's armour): those keep their textures over the
 //! new geometry.
+//!
+//! Random models (OptiFine's and EMF's): `models.<n>` in the `.properties` beside a `.jem` lists
+//! model numbers, 1 the file itself and `k` the `<name><k>.jem` beside it, with the random
+//! entity conditions (`horizon_optifine::random`). Each mob's number is chosen with its random
+//! textures (`random_textures::choose_with`), and drawing takes that variant ([`CemModels::layer_for`]).
 
 use super::{Mob, MobType, Part, Polygon, Species};
 use horizon_assets::resource_source::ResourceSource;
@@ -27,6 +32,8 @@ use horizon_optifine::cem::{
     files::{atlas_name, jem_files, load_jem},
     model::{Bone, EntityModel, MAX_BYTES},
 };
+use horizon_optifine::properties::Properties;
+use horizon_optifine::random;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
@@ -36,6 +43,8 @@ use std::{
 #[derive(Default)]
 pub struct CemModels {
     layers: HashMap<String, CemLayer>,
+    /// The layers with random models, by their owner's id (`minecraft:cow`).
+    random: HashMap<String, Vec<String>>,
 }
 
 /// A model layer as a `.jem` reshapes it, or as a pack's pre-1.21.5 mob texture needs it.
@@ -53,6 +62,10 @@ pub struct CemLayer {
     /// stand for without its climate ([`legacy_stem`]): `entity/cow/mooshroom_red`
     /// is drawn as `entity/cow/red_mooshroom`.
     legacy: Vec<(&'static str, &'static str)>,
+    /// Random models: the rules choosing a model number, and the layer of each number past 1
+    /// (`cow2.jem` is 2); empty without.
+    models: Option<random::Rules>,
+    variants: Vec<(u32, CemLayer)>,
 }
 
 impl CemLayer {
@@ -128,6 +141,7 @@ impl CemModels {
         let mut own = HashMap::new();
         // The species whose rules read the standing block, for the per-tick gate.
         let mut standing_species = Vec::new();
+        let mut random: HashMap<String, Vec<String>> = HashMap::new();
         for (key, mut candidates) in plan {
             candidates.sort_by_key(|&(depth, _)| depth);
             let found = candidates
@@ -155,6 +169,19 @@ impl CemModels {
                 standing_species.push(kind.to_owned());
             }
             let mut layer = CemLayer::build(part, jem, name, &rules);
+            if let Some((models, files)) = random_models(root, path) {
+                layer.variants = files
+                    .iter()
+                    .filter_map(|(k, file)| {
+                        let jem = load_jem(root, file)?;
+                        Some((*k, CemLayer::build(part, &jem, name, &rules)))
+                    })
+                    .collect();
+                if !layer.variants.is_empty() {
+                    layer.models = Some(models);
+                    random.entry(kind.to_owned()).or_default().push(key.clone());
+                }
+            }
             // A fallback onto another layer (the cat's collar from `cat`) takes the geometry
             // only: the layer keeps its own texture.
             let own_layers = layer_keys(name);
@@ -163,6 +190,9 @@ impl CemModels {
                 .any(|k| layer_suffix(k) == layer_suffix(&key))
             {
                 layer.texture = None;
+                for (_, variant) in &mut layer.variants {
+                    variant.texture = None;
+                }
             } else if key == layer_key(name) {
                 own.insert(key.clone(), (name, path));
             }
@@ -177,12 +207,84 @@ impl CemModels {
         for family in LEGACY {
             family.layers(root, vanilla, &own, &mut layers);
         }
-        (Self { layers }, standing_species)
+        (Self { layers, random }, standing_species)
     }
 
     pub fn layer(&self, key: &str) -> Option<&CemLayer> {
         self.layers.get(key)
     }
+
+    /// The layer `m` draws for `key`: the random model it was given
+    /// ([`super::random_textures::Choice::model`]), else the layer's own.
+    pub fn layer_for(&self, key: &str, m: &Mob) -> Option<&CemLayer> {
+        let layer = self.layers.get(key)?;
+        if layer.variants.is_empty() {
+            return Some(layer);
+        }
+        let Some(number) = m.random_textures.model(key) else {
+            return Some(layer);
+        };
+        Some(
+            layer
+                .variants
+                .iter()
+                .find(|(k, _)| *k == number)
+                .map_or(layer, |(_, variant)| variant),
+        )
+    }
+
+    /// Whether any layer has random models.
+    pub fn has_random_models(&self) -> bool {
+        !self.random.is_empty()
+    }
+
+    /// The layers of the mob type `owner` (`minecraft:cow`) with random models, and their rules.
+    pub fn random_layers<'a>(
+        &'a self,
+        owner: &str,
+    ) -> impl Iterator<Item = (&'a str, &'a random::Rules)> + 'a {
+        self.random
+            .get(owner)
+            .into_iter()
+            .flatten()
+            .filter_map(|key| {
+                let rules = self.layers.get(key)?.models.as_ref()?;
+                Some((key.as_str(), rules))
+            })
+    }
+}
+
+/// The most random models one `.jem` has (`cow2.jem` to `cow16.jem`).
+const MAX_MODEL_VARIANTS: u32 = 16;
+
+/// The random models of the `.jem` at `path`: the rules of the `.properties` beside it with
+/// `models.<n>` read as a texture rule's list (its `textures.<n>` belong to the random textures),
+/// and the `<name><k>.jem` files beside it its rules name. `None` without `models.<n>` or any
+/// such file: Fresh Animations' `models.2=1` only names the file itself.
+fn random_models(root: &ResourceSource, path: &str) -> Option<(random::Rules, Vec<(u32, String)>)> {
+    let stem = path.strip_suffix(".jem")?;
+    let bytes = root
+        .read_limited(&format!("{stem}.properties"), MAX_BYTES as u64)
+        .ok()?;
+    let props = Properties::parse(&String::from_utf8(bytes).ok()?);
+    if !props.entries.iter().any(|(k, _)| k.starts_with("models.")) {
+        return None;
+    }
+    let entries = props
+        .entries
+        .iter()
+        .filter(|(k, _)| !k.starts_with("textures.") && !k.starts_with("skins."))
+        .map(|(k, v)| match k.strip_prefix("models.") {
+            Some(n) => (format!("textures.{n}"), v.clone()),
+            None => (k.clone(), v.clone()),
+        })
+        .collect();
+    let rules = random::Rules::parse(&Properties { entries });
+    let files: Vec<(u32, String)> = (2..=rules.max_texture().min(MAX_MODEL_VARIANTS))
+        .map(|k| (k, format!("{stem}{k}.jem")))
+        .filter(|(_, file)| root.contains(file))
+        .collect();
+    (!files.is_empty()).then_some((rules, files))
 }
 
 /// Every model layer of `types` by its key, with its owner's id (`minecraft:cow` owns
@@ -677,6 +779,8 @@ impl CemLayer {
             texture: jem.texture.as_deref().and_then(atlas_name),
             anchors,
             legacy: Vec::new(),
+            models: None,
+            variants: Vec::new(),
         }
     }
 }
@@ -776,6 +880,8 @@ impl Legacy {
                     texture: None,
                     anchors: Vec::new(),
                     legacy: Vec::new(),
+                    models: None,
+                    variants: Vec::new(),
                 },
             };
             old_layout(Arc::make_mut(&mut layer.model), self.taller);
@@ -1228,6 +1334,54 @@ mod tests {
         let models = models("baby", &files, &["zombie#main", "zombie_baby#main"], &tree);
         assert_eq!(attached(&models, "zombie#main", "head"), Some(false));
         assert_eq!(attached(&models, "zombie_baby#main", "head"), Some(true));
+    }
+
+    #[test]
+    fn random_models_are_the_numbered_files_their_rules_name() {
+        let (base, second) = (jem("head", false), jem("head", true));
+        let files = [
+            ("optifine/cem/zombie.jem", base.as_str()),
+            ("optifine/cem/zombie2.jem", second.as_str()),
+            // A number with no file is no variant; textures.<n> are the random textures'.
+            (
+                "optifine/cem/zombie.properties",
+                "models.1=2\nname.1=Bob\nmodels.2=3\ntextures.3=5",
+            ),
+        ];
+        let tree = plane("root", vec![plane("head", vec![])]);
+        let models = models("random", &files, &["zombie#main"], &tree);
+        assert!(models.has_random_models());
+        let layer = models.layer("zombie#main").unwrap();
+        assert_eq!(attached(&models, "zombie#main", "head"), Some(false));
+        assert_eq!(layer.variants.len(), 1);
+        let (number, variant) = &layer.variants[0];
+        assert_eq!(*number, 2);
+        let head = get(&variant.model, "head");
+        assert_eq!(head.polygons.len(), 1, "zombie2.jem attaches its box");
+        let (key, rules) = models.random_layers("minecraft:test").next().unwrap();
+        assert_eq!(key, "zombie#main");
+        let bob = random::Facts {
+            name: Some("Bob"),
+            ..Default::default()
+        };
+        assert_eq!(rules.matching(&bob, 0), Some(2));
+        assert_eq!(rules.matching(&random::Facts::default(), 0), Some(3));
+        assert_eq!(models.random_layers("minecraft:other").count(), 0);
+
+        // Fresh Animations' rules name only the file itself: no random models.
+        let files = [
+            ("optifine/cem/zombie.jem", base.as_str()),
+            (
+                "optifine/cem/zombie.properties",
+                "models.2=1\nnbt.2.HasNectar=0",
+            ),
+        ];
+        let models = models_of("fresh", &files, &tree);
+        assert!(!models.has_random_models());
+    }
+
+    fn models_of(test: &str, files: &[(&str, &str)], tree: &Part) -> CemModels {
+        models(test, files, &["zombie#main"], tree)
     }
 
     #[test]

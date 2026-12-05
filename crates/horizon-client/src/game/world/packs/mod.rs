@@ -498,34 +498,41 @@ impl Game<'_> {
         if let Some(renderer) = &mut self.renderer {
             renderer.release_surface();
         }
-        let renderer = match self
-            .window
-            .clone()
-            .map(|window| {
-                build_renderer(
-                    window,
-                    self.options.offscreen,
-                    &pack,
-                    &gui,
-                    self.renderer.as_ref(),
-                    Some(textures),
-                    self.settings.horizon.api,
-                    self.settings.horizon.translucent_batching,
-                    self.settings.vsync,
-                    &self.settings.horizon,
-                    super::shader_packs::picked_pack_shape(&self.settings),
-                    self.renderer
-                        .as_ref()
-                        .map(|r| r.display_reading())
-                        .unwrap_or_default(),
-                    (
-                        self.settings.file.int("textureFiltering"),
-                        self.settings.file.int("maxAnisotropyBit"),
-                    ),
-                )
-            })
-            .transpose()
-        {
+        // A panic while the GPU takes the packs' textures (a driver refusing an atlas, a pack's
+        // texture the GPU can't hold) fails this reload, which drops the selected packs and loads
+        // again (`selection_reload_failed`), instead of ending the game: nothing is swapped yet.
+        let built = horizon_client::crash::contain(|| {
+            self.window
+                .clone()
+                .map(|window| {
+                    build_renderer(
+                        window,
+                        self.options.offscreen,
+                        &pack,
+                        &gui,
+                        self.renderer.as_ref(),
+                        Some(textures),
+                        self.settings.horizon.api,
+                        self.settings.horizon.translucent_batching,
+                        self.settings.vsync,
+                        &self.settings.horizon,
+                        super::shader_packs::picked_pack_shape(&self.settings),
+                        self.renderer
+                            .as_ref()
+                            .map(|r| r.display_reading())
+                            .unwrap_or_default(),
+                        (
+                            self.settings.file.int("textureFiltering"),
+                            self.settings.file.int("maxAnisotropyBit"),
+                        ),
+                    )
+                })
+                .transpose()
+        })
+        .unwrap_or_else(|panic| {
+            Err(format!("the renderer could not take these packs: {panic}").into())
+        });
+        let renderer = match built {
             Ok(renderer) => renderer,
             Err(error) => {
                 if let Some(renderer) = &mut self.renderer {

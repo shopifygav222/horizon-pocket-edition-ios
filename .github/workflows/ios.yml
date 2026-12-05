@@ -33,6 +33,10 @@ on:
         description: "Of `mods`, the player's older-format mods (ids, spaces): listed apart in the app"
         type: string
         default: ""
+      runner:
+        description: "The macOS runner (macos-26; macos-15 when macos-26 runners are short)"
+        type: string
+        default: macos-26
   workflow_call:
     inputs:
       deliver:
@@ -145,13 +149,18 @@ jobs:
             echo "horizon-mixins is in the cache"
             exit 0
           fi
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=horizon-mixins-kept&per_page=20" \
-            --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
-          if [ -n "$run" ]; then
-            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name horizon-mixins-kept --dir "$RUNNER_TEMP/kept"
-            mkdir -p "$HOME/.cache"
-            tar -C "$HOME/.cache" -xzf "$RUNNER_TEMP/kept/starling-native-linux-x64.tar.gz"
-          fi
+          # This repository's kept tool, else (a fork that kept none) the upstream repository's.
+          for repo in "$GITHUB_REPOSITORY" "${{ vars.HORIZON_MIXINS_KEPT_REPO || 'shopifygav222/horizon-pocket-edition-ios' }}"; do
+            [ -x "$tool" ] && break
+            run=$(gh api "repos/$repo/actions/artifacts?name=horizon-mixins-kept&per_page=20" \
+              --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty') || run=
+            if [ -n "$run" ]; then
+              rm -rf "$RUNNER_TEMP/kept"
+              gh run download "$run" --repo "$repo" --name horizon-mixins-kept --dir "$RUNNER_TEMP/kept" || continue
+              mkdir -p "$HOME/.cache"
+              tar -C "$HOME/.cache" -xzf "$RUNNER_TEMP/kept/starling-native-linux-x64.tar.gz"
+            fi
+          done
           if [ -x "$tool" ]; then
             echo "::notice::horizon-mixins ${rev:0:12} taken from what native-tool-keep kept"
           else
@@ -179,7 +188,7 @@ jobs:
     # After the stage when there is one (a build without those mods has none).
     needs: stage
     if: ${{ !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 240
     env:
       IOS_TARGET: aarch64-apple-ios
@@ -381,7 +390,7 @@ jobs:
   lint:
     needs: stage
     if: ${{ !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') && !inputs.mods && !inputs.catalog_mods }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 120
     env:
       IOS_TARGET: aarch64-apple-ios
@@ -415,7 +424,7 @@ jobs:
     needs: stage
     # Not for the mod builds service's builds (mod-build.yml), which a player waits on.
     if: ${{ !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') && (inputs.simulator || !inputs.artifact) }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 180
     env:
       IOS_TARGET: aarch64-apple-ios-sim

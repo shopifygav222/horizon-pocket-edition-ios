@@ -151,9 +151,32 @@ fn atlas_limit() -> u32 {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
+    let cap = if cfg!(target_os = "ios") {
+        memory_atlas_cap(
+            std::env::var("HORIZON_MEMORY_LIMIT_MB")
+                .ok()
+                .and_then(|v| v.parse().ok()),
+        )
+    } else {
+        MAX_ATLAS_SIZE
+    };
     match side() {
-        0 => MAX_ATLAS_SIZE,
-        side => side.min(MAX_ATLAS_SIZE),
+        0 => cap,
+        side => side.min(cap),
+    }
+}
+/// The RAM limit (MiB) below which an iPhone's atlas stays within [`SMALL_MEMORY_ATLAS_SIZE`].
+const SMALL_MEMORY_MB: u64 = 3072;
+/// A quarter of the largest atlas: 256 MiB of texels instead of 1 GiB, which an iPhone that
+/// lets the app hold less than [`SMALL_MEMORY_MB`] would end the app for (iOS gives no
+/// warning). A pack's largest textures are halved to fit (`layout_within`), as on a small GPU.
+const SMALL_MEMORY_ATLAS_SIZE: u32 = 8192;
+/// The most an atlas may measure a side for the RAM limit the iOS app sets
+/// (`HORIZON_MEMORY_LIMIT_MB`, 85% of what iOS lets it hold); no cap when it is unknown.
+fn memory_atlas_cap(limit_mb: Option<u64>) -> u32 {
+    match limit_mb {
+        Some(mb) if mb > 0 && mb < SMALL_MEMORY_MB => SMALL_MEMORY_ATLAS_SIZE,
+        _ => MAX_ATLAS_SIZE,
     }
 }
 /// `image` at half its size, by every other texel: no new colors or alpha, so what was cut out
@@ -3811,6 +3834,15 @@ mod coverage_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_iphone_keeps_its_atlas_within_a_quarter() {
+        assert_eq!(memory_atlas_cap(None), MAX_ATLAS_SIZE, "unknown: no cap");
+        assert_eq!(memory_atlas_cap(Some(0)), MAX_ATLAS_SIZE);
+        assert_eq!(memory_atlas_cap(Some(2300)), SMALL_MEMORY_ATLAS_SIZE);
+        assert_eq!(memory_atlas_cap(Some(SMALL_MEMORY_MB)), MAX_ATLAS_SIZE);
+        assert_eq!(memory_atlas_cap(Some(5000)), MAX_ATLAS_SIZE);
+    }
 
     #[test]
     fn scratch_batch_ignores_view_settings() {
