@@ -1076,37 +1076,6 @@
    "description_vi": "Cho biết bạn đang nhìn vào cái gì, trong một khung nhỏ ở phía trên màn hình: tên khối và mod của nó, tên và máu của mob, và nhiều hơn nữa, như Jade trên Java.\n\n## Trên điện thoại\n\nTùy chọn > Mod > Jade > Cấu hình có rất nhiều tùy chọn: vị trí khung, giao diện, và những dòng được hiện. Bản chuyển Jade của Snownee do Joeypc6 thực hiện; chia sẻ theo CC BY-NC-SA 4.0, không dùng cho mục đích thương mại."
   },
   {
-   "id": "jei",
-   "kind": "native-mod",
-   "name": "JEI for Horizon",
-   "summary": "An item and recipe viewer for Horizon (Rust Minecraft 26.3): a port of JustEnoughItems",
-   "description": "Just Enough Items: every item in the game in a list beside your inventory, with a search, and for\nany item the recipes that make it and what it is used in.\n\n- Item tooltips say how many recipes make and use the item.\n- Bookmarks keep the items you need at hand, at the top left of the screen, from one world to the next.\n- A tab for each crafting station, recipe pages, and in creative a click gives you the item.\n\n## On a phone\n\nOpen your inventory: the list is beside it, and a tap on an item shows its recipes. Its keys (R for\nrecipes, U for uses, A to bookmark) can go on touch buttons of your own: add one in the layout editor\n(H > Controls) and give it the key.",
-   "authors": [
-    "enderliker"
-   ],
-   "license": "MIT",
-   "source": "https://github.com/enderliker/horizon-jei",
-   "tags": [
-    "native",
-    "rust"
-   ],
-   "versions": [
-    {
-     "version": "0.2.1",
-     "api": "native-1/6560641ba51a452f6bc2407baa4eb1b3be517ca8/e8cd0aa38cffef49cb2e088ef716baa107148c02",
-     "game": "26.3",
-     "file": {
-      "name": "jei-0.2.1.hnmod",
-      "url": "https://github.com/enderliker/horizon-jei/releases/download/v0.2.1/jei-0.2.1.hnmod",
-      "size": 31495,
-      "sha256": "d0a840069ff9fb877021829584df72441928a9283feb27df30d244837bc7f2af"
-     }
-    }
-   ],
-   "summary_vi": "Xem vật phẩm và công thức, bản chuyển của JustEnoughItems",
-   "description_vi": "Just Enough Items: mọi vật phẩm trong game trong một danh sách bên cạnh túi đồ, có ô tìm kiếm, và với mỗi vật phẩm là các công thức chế tạo ra nó và nơi nó được dùng.\n\n- Chú thích vật phẩm cho biết có bao nhiêu công thức tạo ra và dùng vật phẩm đó.\n- Đánh dấu giữ những vật phẩm bạn cần ở góc trên bên trái, từ thế giới này sang thế giới khác.\n- Mỗi trạm chế tạo một tab, có trang công thức, và ở chế độ sáng tạo chạm vào là nhận vật phẩm.\n\n## Trên điện thoại\n\nMở túi đồ: danh sách nằm bên cạnh, chạm vào một vật phẩm để xem công thức. Các phím của mod (R xem công thức, U xem công dụng, A để đánh dấu) có thể gán cho một nút cảm ứng của riêng bạn: thêm nút trong trình sửa bố cục (H > Điều khiển) rồi gán phím cho nó."
-  },
-  {
    "id": "killc",
    "kind": "native-mod",
    "name": "KillC",
