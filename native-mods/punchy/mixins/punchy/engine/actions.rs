@@ -162,6 +162,7 @@ pub enum ItemKind {
     /// Use animations with dedicated bucket and throwable clip entries.
     Bucket,
     Throwable,
+    FishingRod,
 }
 
 impl ItemKind {
@@ -193,11 +194,13 @@ impl ItemKind {
         if id == "bucket" || id.ends_with("_bucket") {
             return Self::Bucket;
         }
+        if id == "fishing_rod" {
+            return Self::FishingRod;
+        }
         match id {
             "mace" => Self::Mace,
             "snowball" | "egg" | "ender_pearl" | "splash_potion" | "lingering_potion"
-            | "experience_bottle" | "wind_charge" | "fire_charge" | "firework_rocket"
-            | "fishing_rod" => {
+            | "experience_bottle" | "wind_charge" | "fire_charge" | "firework_rocket" => {
                 Self::Throwable
             }
             "bow" => Self::Bow,
@@ -244,7 +247,11 @@ fn resolve_item_use<C: ClipCatalog>(
             "interaction", "interact", "mining_use_foward", "mining_use_digging",
         ],
         ItemKind::Throwable => &[
-            "throwing_in_right", "throw_fishing_rod", "use_item", "useitem",
+            "throwing_in_right", "use_item", "useitem", "interaction", "interact",
+            "mining_use_foward", "mining_use_digging",
+        ],
+        ItemKind::FishingRod => &[
+            "pull_fishing_rod", "throwing_in_right", "throw_item", "use_item", "useitem",
             "interaction", "interact", "mining_use_foward", "mining_use_digging",
         ],
         _ => &[],
@@ -546,13 +553,15 @@ impl ActionMachine {
             !input.hands[u.hand.index()].blacklisted
                 && (u.kind == ItemKind::Shield || input.use_down)
         });
-        // Bucket and throwable clips are one-shot; keep a held use from restarting
+        // Bucket, throwable, and fishing-rod clips are one-shot; keep a held use from restarting
         // the animation after it finishes, until release, replacement, or new item.
         if !input.use_down
             || input.equip.is_some()
             || using.is_some_and(|u| {
-                !matches!(u.kind, ItemKind::Bucket | ItemKind::Throwable)
-                    || self.last_one_shot_use != Some((u.hand, u.kind))
+                !matches!(
+                    u.kind,
+                    ItemKind::Bucket | ItemKind::Throwable | ItemKind::FishingRod
+                ) || self.last_one_shot_use != Some((u.hand, u.kind))
             })
         {
             self.last_one_shot_use = None;
@@ -573,7 +582,12 @@ impl ActionMachine {
                         ItemKind::Throwable => (
                             "throw_item",
                             ActionKind::Throw,
-                            &["throwing_in_right", "throw_fishing_rod"],
+                            &["throwing_in_right"],
+                        ),
+                        ItemKind::FishingRod => (
+                            "throw_fishing_rod",
+                            ActionKind::Throw,
+                            &["pull_fishing_rod", "throwing_in_right", "throw_item"],
                         ),
                         ItemKind::Bucket => (
                             "use_bucket",
@@ -688,7 +702,13 @@ impl ActionMachine {
                     self.last_one_shot_use = Some((p.hand, ItemKind::Bucket));
                 }
                 ActionKind::Throw => {
-                    self.last_one_shot_use = Some((p.hand, ItemKind::Throwable));
+                    let kind = using.map_or(input.hands[p.hand.index()].kind, |u| u.kind);
+                    if matches!(
+                        kind,
+                        ItemKind::Throwable | ItemKind::FishingRod
+                    ) {
+                        self.last_one_shot_use = Some((p.hand, kind));
+                    }
                 }
                 _ => {}
             }
@@ -814,8 +834,10 @@ impl ActionMachine {
         clips: &C,
         pending: &mut Coordinator<Operation>,
     ) {
-        if matches!(u.kind, ItemKind::Bucket | ItemKind::Throwable)
-            && self.last_one_shot_use == Some((u.hand, u.kind))
+        if matches!(
+            u.kind,
+            ItemKind::Bucket | ItemKind::Throwable | ItemKind::FishingRod
+        ) && self.last_one_shot_use == Some((u.hand, u.kind))
         {
             return;
         }
@@ -862,6 +884,11 @@ impl ActionMachine {
             ItemKind::Drink => ("use_drink", ActionKind::Drink, Source::SustainedUse),
             ItemKind::Bucket => ("use_bucket", ActionKind::Bucket, Source::SustainedUse),
             ItemKind::Throwable => ("throw_item", ActionKind::Throw, Source::SustainedUse),
+            ItemKind::FishingRod => (
+                "throw_fishing_rod",
+                ActionKind::Throw,
+                Source::SustainedUse,
+            ),
             _ => ("use_item", ActionKind::Interact, Source::SustainedUse),
         };
         if let Some(clip) = resolve_item_use(clips, u.hand, u.kind, name)
@@ -1141,6 +1168,7 @@ mod tests {
         assert_eq!(ItemKind::from_id("powder_snow_bucket"), ItemKind::Bucket);
         assert_eq!(ItemKind::from_id("minecraft:snowball"), ItemKind::Throwable);
         assert_eq!(ItemKind::from_id("minecraft:ender_pearl"), ItemKind::Throwable);
+        assert_eq!(ItemKind::from_id("minecraft:fishing_rod"), ItemKind::FishingRod);
         assert_eq!(ItemKind::from_id("minecraft:diamond_sword"), ItemKind::Sword);
     }
 
@@ -1211,7 +1239,21 @@ mod tests {
             using: Some(UseState { kind: ItemKind::Throwable, ..Default::default() }),
             ..Default::default()
         };
-        let play = selected(machine.tick(&input, &Catalog(&["throw_fishing_rod"])).unwrap());
+        let play = selected(machine.tick(&input, &Catalog(&["throwing_in_right"])).unwrap());
+        assert_eq!(play.clip.name, "throwing_in_right");
+        assert_eq!(play.kind, ActionKind::Throw);
+
+        let mut machine = ActionMachine::default();
+        let input = Input {
+            use_down: true,
+            using: Some(UseState { kind: ItemKind::FishingRod, ..Default::default() }),
+            ..Default::default()
+        };
+        let play = selected(
+            machine
+                .tick(&input, &Catalog(&["throw_fishing_rod", "throw_item"]))
+                .unwrap(),
+        );
         assert_eq!(play.clip.name, "throw_fishing_rod");
         assert_eq!(play.kind, ActionKind::Throw);
 
@@ -1241,6 +1283,15 @@ mod tests {
         input.hands[0].kind = ItemKind::Throwable;
         let play = selected(machine.tick(&input, &Catalog(&["throw_item"])).unwrap());
         assert_eq!(play.kind, ActionKind::Throw);
+
+        let mut machine = ActionMachine::default();
+        input.hands[0].kind = ItemKind::FishingRod;
+        let play = selected(
+            machine
+                .tick(&input, &Catalog(&["throw_fishing_rod", "throw_item"]))
+                .unwrap(),
+        );
+        assert_eq!(play.clip.name, "throw_fishing_rod");
     }
 
     #[test]
