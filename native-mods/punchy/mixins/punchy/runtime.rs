@@ -421,6 +421,24 @@ fn body_transition_candidates(from: &str, to: &str) -> &'static [&'static str] {
     }
 }
 
+fn random_idle_clip(clips: &BTreeMap<String, Arc<Clip>>, seed: u64) -> Option<Arc<Clip>> {
+    let candidates: Vec<_> = clips
+        .iter()
+        .filter(|(name, clip)| {
+            (name.starts_with("punchy_moves_idle_random_") || name.starts_with("idle_random_"))
+                && clip.looped
+                && clip.length.is_finite()
+                && clip.length > 0.0
+        })
+        .map(|(_, clip)| clip)
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let index = (seed as usize) % candidates.len();
+    candidates.get(index).map(|clip| Arc::clone(*clip))
+}
+
 fn body_movement_clip(game: &Game<'_>, state: &mut State) -> Option<(Arc<Clip>, f32)> {
     let player = game.player.as_ref()?;
     let speed =
@@ -473,6 +491,11 @@ fn body_movement_clip(game: &Game<'_>, state: &mut State) -> Option<(Arc<Clip>, 
             return Some((clip.clone(), *start_age));
         }
         state.body_transition = None;
+    }
+    if mode == "idle" {
+        if let Some(clip) = random_idle_clip(&state.clips, state.body_motion_started_age.to_bits() as u64) {
+            return Some((clip, state.body_motion_started_age));
+        }
     }
     body_motion_candidates(movement, player.sprinting, speed, strafe, forward)
         .iter()
@@ -1311,7 +1334,8 @@ mod camera_tests {
     use super::{
         action, action_hand_yaw, authored_body_part_rotations, body_motion_candidates,
         body_motion_mode, body_transition_candidates, clip_camera_angles, first_person_arm_motion,
-        merge_resource_pack_animations, first_person_gait, framing_pitch_offset, framing_yaw_offset,
+        merge_resource_pack_animations, random_idle_clip, first_person_gait,
+        framing_pitch_offset, framing_yaw_offset,
         is_framing_action_name,
         offset_camera_angles, reset_animation_state, scaled_camera_distance, smooth_towards,
         studio_preview_next, BodyAction, BodyMovement, BodyPose, Clip, PunchyBodyPose, State,
@@ -1446,6 +1470,32 @@ mod camera_tests {
         assert_eq!(clips.len(), 2);
         assert_eq!(clips["attack"].length, 2.0);
         assert!(clips.contains_key("pack_idle"));
+    }
+
+    #[test]
+    fn random_idle_clip_selection_is_stable_and_ignores_one_shots() {
+        let make_clip = |name: &str, looped: bool| {
+            Arc::new(Clip {
+                name: name.into(),
+                length: 1.0,
+                looped,
+                hold_on_last_frame: false,
+                length_defined: true,
+                loop_defined: true,
+                tracks: Default::default(),
+                effects: Default::default(),
+                timeline: Vec::new(),
+                sounds: Vec::new(),
+            })
+        };
+        let clips = std::collections::BTreeMap::from([
+            ("idle_random_one_shot".into(), make_clip("idle_random_one_shot", false)),
+            ("punchy_moves_idle_random_1".into(), make_clip("punchy_moves_idle_random_1", true)),
+            ("punchy_moves_idle_random_2".into(), make_clip("punchy_moves_idle_random_2", true)),
+        ]);
+        assert_eq!(random_idle_clip(&clips, 1).unwrap().name, "punchy_moves_idle_random_2");
+        assert_eq!(random_idle_clip(&clips, 1).unwrap().name, "punchy_moves_idle_random_2");
+        assert!(random_idle_clip(&clips, 2).is_some());
     }
 
     #[test]
