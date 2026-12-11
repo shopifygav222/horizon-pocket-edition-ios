@@ -9,17 +9,18 @@ use std::path::{Path, PathBuf};
 /// Hosts a file may come from: Modrinth's and CurseForge's file servers, and the release assets
 /// of Horizon's registry (and, see [`github_release_asset`], of the repository a registry entry
 /// names).
-const HOSTS: [&str; 5] = [
+const HOSTS: [&str; 6] = [
     "https://cdn.modrinth.com/",
     "https://edge.forgecdn.net/",
     "https://mediafilez.forgecdn.net/",
-    horizon_mods::index::FILE_HOST,
+    horizon_mod_package::index::FILE_HOST,
+    horizon_addresses::MOD_MIRROR_FILES,
     // The registry's files at their address before the move to horizon-rust (GitHub redirects it).
     "https://github.com/ludovic111/horizon-mods/releases/download/",
 ];
 /// `https://github.com/<owner>/<repo>/releases/download/<tag>/<name>`: a release asset of a mod's
 /// own repository, which the registry's index lists once its release passed the registry's checks
-/// (docs/api/mod-index.md). Only the address is vouched for here; the index's SHA-256 is what
+/// (docs/modding/src/reference/registry-index.md). Only the address is vouched for here; the index's SHA-256 is what
 /// pins the bytes, and [`save`] refuses any other.
 pub fn github_release_asset(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://github.com/") else {
@@ -37,6 +38,50 @@ pub fn github_release_asset(url: &str) -> bool {
         if [owner, repo, tag, name].iter().all(|p| plain(p)))
 }
 
+/// Horizon PE: a file of the older-format mods the iOS port keeps for its Catalog
+/// (`packaging/ios/older-bundles/`, written by its tools/older_catalog.py), in that repository at
+/// any of its branches or tags (`{ref}`: the one the app was built from). They are the Shared
+/// Worlds + Mods edition's own mods, which have no release of their author's to come from. Only
+/// that folder of that repository on GitHub's file host is vouched for, nothing else there; the
+/// index's SHA-256 pins the bytes, as for a release asset.
+///
+/// Horizon PE: that repository, or the one the app was built from (`HORIZON_IOS_REPO`, ios.yml's:
+/// a fork keeps its own files, which its Catalog names).
+pub fn ios_older_bundle(url: &str) -> bool {
+    const REPOSITORY: &str =
+        "https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/";
+    const FOLDER: &str = "/packaging/ios/older-bundles/";
+    let own = option_env!("HORIZON_IOS_REPO")
+        .filter(|repo| {
+            let parts: Vec<&str> = repo.split('/').collect();
+            parts.len() == 2
+                && parts.iter().all(|p| {
+                    !p.is_empty()
+                        && p.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                        && !p.starts_with('.')
+                })
+        })
+        .map(|repo| format!("https://raw.githubusercontent.com/{repo}/"));
+    let Some(rest) = url
+        .strip_prefix(REPOSITORY)
+        .or_else(|| own.as_deref().and_then(|own| url.strip_prefix(own)))
+    else {
+        return false;
+    };
+    let Some((at, name)) = rest.rsplit_once(FOLDER) else {
+        return false;
+    };
+    let plain = |p: &str| {
+        !p.is_empty()
+            && p != "."
+            && p != ".."
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+'))
+    };
+    at.split('/').all(plain) && plain(name) && name.ends_with(".hnmod")
+}
+
 /// Bigger than any pack these sources serve (Modrinth caps uploads at 500 MiB).
 const MAX: u64 = 1 << 30;
 
@@ -50,8 +95,10 @@ pub(super) fn agent(url: &str) -> ureq::Agent {
     horizon_port_pack::net::keep("browser", spec.as_deref(), |proxy| {
         let builder = ureq::AgentBuilder::new()
             .user_agent(&format!(
-                "horizon-rust/horizon horizon-launcher/{} (github.com/horizon-rust/horizon)",
-                crate::backend::VERSION
+                "{} horizon-launcher/{} (github.com/{})",
+                crate::backend::REPO,
+                crate::backend::VERSION,
+                crate::backend::REPO
             ))
             .timeout_connect(std::time::Duration::from_secs(15))
             .timeout_read(std::time::Duration::from_secs(60));
@@ -64,7 +111,10 @@ pub(super) fn agent(url: &str) -> ureq::Agent {
 
 /// Why a file can't be downloaded at all, before any byte is read.
 pub fn refuse(file: &FileRef) -> Option<String> {
-    if !HOSTS.iter().any(|h| file.url.starts_with(h)) && !github_release_asset(&file.url) {
+    if !HOSTS.iter().any(|h| file.url.starts_with(h))
+        && !github_release_asset(&file.url)
+        && !ios_older_bundle(&file.url)
+    {
         return Some(format!(
             "{} isn't on Modrinth's, CurseForge's or Horizon's file servers, or a GitHub release.",
             file.url

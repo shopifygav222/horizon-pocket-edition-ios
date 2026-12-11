@@ -24,76 +24,131 @@ What differs from Android, because iOS does not allow it or does it another way:
   mods, is told how to update there instead. There is no separate recovery window before the
   game starts.
 
-## Native mods
+## Catalog mods
 
-A native mod changes the game's own code, and iOS runs no code its app did not ship with, so on
-iOS a native mod is compiled into the app. GitHub does the compiling; everything else happens in
-the game.
+A mod with code of its own changes what the game does, and iOS runs no code its app did not ship
+with. So on iOS such a mod is compiled into the app: a build of the app with the mods you picked,
+which you install over the one you have. Your worlds, settings and accounts stay.
 
-**First, the app from your own fork.** Builds run on GitHub, in the repository the app was built
-from, and only that repository's owner can start them: the app from someone else's repository
-can't build mods for you. Sign in to GitHub, open this repository and tap **Fork**; in your fork's
-**Actions** tab, allow workflows to run (GitHub asks once); then **Actions > ios > Run workflow**
-with **Make and keep the unsigned .ipa** ticked, and install that app (the README's Install). It
-costs nothing: GitHub's macOS machines are free for public repositories.
+From 1.1.0 the game asks for that build itself. You need no GitHub account, no fork and no token.
 
-**Once: a GitHub token.** On the Mods page, **Make a token** opens GitHub's token form, filled in:
-its name, one year, and **Actions: Read and write** (the same form: [this link](https://github.com/settings/personal-access-tokens/new?name=Horizon+PE&description=Builds+native+mods+from+the+game&expires_in=365&actions=write)).
-Under **Repository access** choose **Only select repositories** and pick your fork, then **Generate
-token** and copy it; GitHub shows it once. The game keeps it in the phone's Keychain and sends it
-only to GitHub, to start builds and follow them. It lasts a year: then make another the same way
-and press **Paste new token**.
+**In the game:**
 
-**Then, in the game:**
-
-1. Options > Mods > **Catalog**: native mods are listed with the content mods, marked
-   "(native mod)". Install the ones you want, as on Android.
-2. Back on the Mods page, its top says which native mods this app has, and that the ones turned
-   on aren't all in it. The first time, copy your token and press **Paste GitHub token**; then
-   press **Build on GitHub**. If GitHub refuses, the page says why: most often the token was made
-   for another repository than the one the app was built from.
-3. Keep playing. The game follows the build (about 30 to 60 minutes), then downloads it with the
-   same token. When it is ready (or if it failed) a toast says so wherever you are, and the title
-   screen shows a line under the account button until you install or dismiss it; tapping it
-   opens the Mods page. If the app was closed when the build finished, it catches up the next
-   time it starts. **See the build** opens it on GitHub. (GitHub can also tell you on your phone:
-   github.com > Settings > Notifications > Actions, untick "Only notify for failed workflows", and
-   the GitHub app notifies when your build finishes.)
+1. Options > Mods > **Catalog**: the mods with code are listed with the content mods, marked
+   "(native mod)". Install the ones you want. The catalog lists only the ones this version of the
+   game is known to build (see "Which mods" below).
+2. Back on the Mods page, its top says which mods this app has, and that the ones turned on aren't
+   all in it. Press **Build**.
+3. Keep playing. If someone already built the same mods for the same version of the game, the
+   build is ready at once. If not, GitHub builds it (about 5 minutes; when many players build at
+   once it waits its turn, and the Mods page says how many builds are ahead of it) and the game
+   follows it. When it is ready, or if it failed, a toast says so wherever you are, and the title
+   screen shows a line under the account button until you install or dismiss it; tapping it opens
+   the Mods page. If the app was closed when the build finished, it catches up the next time it
+   starts.
 4. Press **Install...**: the share sheet opens with the .ipa; pick **SideStore**, **AltStore**,
    **LiveContainer** or the app you sideload with (**Save to Files** keeps a copy instead). It
-   installs over Horizon PE: the same app, so worlds, settings and accounts stay. Options > Mods
-   lists the mods that are in it; each turns off there like any other, without building again.
-   The downloaded .ipa is deleted once the new app runs, or when you press Dismiss.
+   installs over Horizon PE: the same app. Options > Mods lists the mods that are in it; each
+   turns off there like any other, without building again. The downloaded .ipa is deleted once
+   the new app runs, or when you press Dismiss.
 
-A build has every native mod turned on in the folder, and keeps the mods this app already has that
-are still on. A mod turned off stops at once; the Mods page then offers a build without it, which
-takes it out of the app. With every native mod off, the normal Horizon PE build has none.
+A build has every catalog mod turned on in the folder, and keeps the mods this app already has
+that are still on. A mod turned off stops at once; the Mods page then offers a build without it,
+which takes it out of the app. With every catalog mod off, the normal release has none.
 
-**Without the game:** open your fork's **Actions** tab, pick **ios**, then **Run workflow**,
-and type the mods' ids in **Native mods to build in** (`wrench fps_overlay coords_hud`). An id is a
-folder of `native-mods/` here (Starling's own, reviewed), or a native mod of Horizon's registry
-for Minecraft 26.3: its file's name without the version (`fps_overlay` for
-`fps_overlay-2.0.0.hnmod`). `python3 tools/ios_native_mods.py list INDEX` lists them all, with the
-registry's index.json (https://horizon-rust.github.io/horizon-mods/index.json) as INDEX. The .ipa
-is the run's artifact, `horizon-pe-ios-<number>-native-mods`, kept 30 days. Builds are never
-published as releases, but anyone signed in to GitHub can download a public repository's run
-artifacts: they hold the game and the mods picked, nothing else.
+**Updating an app that has mods.** A release has no catalog mods, so it does not install over an
+app that has some without taking them out. When a newer version is out, the Mods page says so and
+**Build** makes the newer version with your mods.
 
-**What the build does:** it checks each mod first (an unknown id stops it within a minute),
-downloads it from the registry's own GitHub releases and checks its size and SHA-256, applies it
-to Starling's source as Starling's own Android mod builds do (horizon-mixins,
-`packaging/ios/native_stage.sh`), compiles the app and starts it once in the iOS Simulator with
-the mods in.
+**Who builds it.** The game asks the mod builds service (a small program the app's maker runs on
+Cloudflare, `packaging/mod-builds-worker`), which starts this repository's `mod-build` workflow on
+GitHub and hands the finished .ipa back. A build is named by the game's version and its mods, so
+the same request from anyone is the same build, made once. The service is sent the version, the
+mods and a random number your app made up once (it counts how many builds a device started today,
+six at most); it keeps no account, no address and no list of who asked for what. GitHub keeps each
+build for 90 days; after that, asking again builds it again. Builds are never published as
+releases, but anyone signed in to GitHub can download a public repository's build files: they hold
+the game and the mods picked, nothing else.
 
-**What can go wrong:** registry mods are written for Horizon, and Starling is a different branch
-of the same game. Most apply as they are (the build adapts the ones made before Horizon split its
-client into crates), but one that hooks or calls something Starling changed fails the build: the
-Mods page says it failed, and See the build shows the mod's file in the log. Turn that mod off and
-build again. A `.hnmod` you imported yourself that is in neither the registry nor `native-mods/`
-can't be fetched by GitHub: the build says which.
+**Which mods.** A build takes the catalog's native mods that use only the game's mod API. A mod
+that changes the game's own source (Horizon's older "mixin" format, and the newer mods with
+`[native.mixin]`, `[native.bridge]` or `[native.module]` in their manifest) is not built from the
+catalog, nor is one with a build script or a dependency that is not a public Rust crate; the
+older-format mods a release lists in `packaging/ios/older-mods.json` are, the other way (below). Of the
+rest, the `catalog-mods-check` workflow compiles each against this version's mod API, and the
+catalog on the phone lists only the ones that compile, and the Mods page and the build service
+both refuse a mod that is not among them (`packaging/ios/catalog-buildable.json`). A content mod
+is listed only if its package is content alone (`packaging/ios/catalog-content.json`, from the
+`catalog-content-check` workflow): one that carries WebAssembly can't run in an iPhone app. So:
+the catalog's mods are written for Horizon's newest version, and this port is on Starling 0.9.0's.
+The Shared Worlds + Mods edition's 26 built-in mods are in the older format and are part of
+that edition's source (`native-mods/`): every build of it has them. Punchy PE, Actions & Stuff PE
+and Lively Hands are optional Catalog entries and are not built into the default app.
 
-Native mods are not sandboxed: their code runs with the app's full access. Only the registry's
-reviewed mods and this repository's `native-mods/` can be built in.
+**What the build does.** It checks the request first (`tools/mod_build_key.py`: every mod is a
+catalog mod's `id@version`), downloads each mod's package from the catalog's own GitHub releases
+and checks its size and SHA-256, makes it a crate of the app's program
+(`tools/ios_native_sdk.py`), compiles the app with it and puts the mod's package beside the
+program, where the engine reads it. The build has no secret and may only read the repository.
+
+**The mod builder.** Compiling the whole game for every build took 25 to 45 minutes of a Mac,
+and GitHub lends this repository five Macs at a time: after a release, builds waited hours for
+one. The `mod-builder` workflow compiles a release's game once and keeps what Cargo made of it
+(the "compiled game": Cargo's target folder, the registry crates it read, the app bundle without
+mods) as the artifact `game-base-<commit>-<recipe>-<machine>`, for 90 days (`<machine>`: ten
+hex digits of what it was built with, so Macs that differ each keep their own). Every later build of that
+release takes it back and compiles the mods and the program that names them. It runs on a branch
+and is told the release: the release's own source and tools are checked out at its tag, so a
+release that is already out is built this way too.
+
+- *What counts as unchanged.* Cargo goes by the dates of the files it read, and a fresh checkout
+  dates every file now. The builder gives a file a fixed, old date only if its bytes are the ones
+  the kept game was compiled from (`tools/ci/mod_builder.py` `snapshot`, `restore`); anything else
+  keeps its own date and Cargo compiles again whatever read it, as in a build from nothing.
+- *Which kept game is taken.* Only one this repository's own run of `mod-builder.yml` made,
+  started by hand or by the service (never a pull request's), with the same compiler, Xcode and
+  build settings. Without one, or with any doubt, the game is compiled from nothing and kept.
+- *Older-format mods* (`packaging/ios/older-mods.json`, the release's own list: each mod's version
+  and whether it is `fast` or needs the whole game, `full`). A build with fast ones starts from the
+  release's game prepared for all of them (`tools/older_mod_base.py`: a replaceable slot on each
+  function they patch; the Mods edition's from its source with its built-in mods applied). That is
+  prepared on Linux once and kept as `older-prep-<commit>-<built-in mods>-<recipe>`, then compiled
+  on a Mac once and kept as `older-base-...` like the plain game, both for 90 days, and taken by the
+  same rule. A build then makes only the chosen mods' patched functions (`tools/older_mod_apply.sh`)
+  and compiles those and the program. One `full` mod makes the whole build `mod-build`'s. Their
+  Catalog entries (`packaging/ios/registry/older-catalog.json`, made by `tools/older_catalog.py`)
+  each carry a page of their own, written from the mod author's README: what it does, how it is
+  used on a phone, what to know (`packaging/ios/registry/older-descriptions.json`).
+- *The one thing done differently.* `horizon-world`'s build script hashes `Cargo.lock` into the
+  key of the snapshots the game keeps on the phone. Mods add their own packages to that file. When
+  they change none of the game's own, the file is treated as the game's and that key stays the
+  release's own (a build from nothing gets another key, and the phone makes its snapshots again);
+  when a mod does change a package of the game's, Cargo is left to do everything a build from
+  nothing does (`mod_builder.py` `lock`).
+- *Its test.* `mod-builder-check` does it on Linux with the game's library: the same build from a
+  kept game compiles nothing, with a mod it compiles the mod only, and with one line of the game
+  changed it compiles the game again.
+- *Which releases it builds* is `packaging/ios/mod-builder.json` on main, which the service reads:
+  `{"ref": "main", "tags": ["v1.1.1", "v1.1.1-shared-worlds"]}`. Without the file, or for a
+  release it does not name, a build is `mod-build`'s, at the release's tag, as before. Removing
+  a tag (or the file) turns the builder off for it within minutes.
+- *A trial.* **Actions > mod-builder > Run workflow** with a release's tag and mods builds
+  `mod-trial-<key>`, which nothing hands to a player. Only the service asks for `serve`, which
+  names the file `mod-build-<key>`, as it finds a build.
+
+**What can go wrong.** "The build failed at: Build the game" (from the mod builder: "Build the
+game with the mods") means a mod did not compile after
+all (a new version of it since the list was made): turn it off and build again. "This device has
+started 6 builds today": tomorrow there are more. "This build of the app has no build service to
+ask": the app was built without one (a fork that did not set it up, below).
+
+**Without the service** (a fork, or by hand): on GitHub, **Actions > mod-build > Run workflow**,
+choose the release's tag under **Use workflow from**, and type the mods as
+`id@version,id@version`. The .ipa is the run's artifact `mod-build-<key>`. A fork that wants the
+in-game Build runs its own service: `packaging/mod-builds-worker/README.md` (ten minutes, free).
+
+Catalog mods are not sandboxed: their code runs with the app's full access. Only the catalog's
+reviewed mods can be built in.
 
 ## Installed packs and mods
 
@@ -132,3 +187,30 @@ Install the IPA beside any other build, then, in order:
 12. **Endurance:** play 15 minutes in one world, send the app to the background and bring it back.
 
 If anything fails, send the diagnostic ZIP (step 10) or `Horizon PE/logs` from the Files app.
+
+## When the build is red and the code is not
+
+A red `ios` run usually means GitHub never handed the job a Mac, not that the game broke. GitHub keeps a
+small pool of macOS machines, and in busy hours (roughly 10:00–22:00 UTC) a job queued for one waits about
+15 minutes, then ends **cancelled** with no runner, no step run, and GitHub's own annotation on the job:
+
+> The job was not acquired by Runner of type hosted even after multiple attempts
+
+with the notice "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue
+times." The Linux `stage` job passes (it builds every older-format native mod), so the run looks like a code
+failure while nothing was compiled at all. How to tell the two apart without reading a log:
+`gh run view <run> --json jobs` — a job whose `runner_name` is empty, whose `steps` are empty, and that carries
+that annotation never started.
+
+- **Retried for you:** `rerun-unacquired.yml` judges every completed `ios`, `punchy-ipa`, `ios-mods-check` and
+  `mod-build` run, and re-runs the failed jobs only when every one of them was never acquired, up to three
+  attempts of a run (`tools/ci/rerun_unacquired.py`). A job that ran its steps and failed, a timeout and a
+  cancellation by a person are never re-run, so a retry cannot hide a real break.
+- **Do not re-dispatch the same build while one is waiting:** `ios.yml`'s concurrency replaces an older run of
+  the same build with the newer one, so the 15 minutes the first one spent in the queue are thrown away and the
+  new run starts its wait from zero. Re-run the failed jobs instead (`gh run rerun <run> --failed`).
+- **The runner label:** `macos-26` is the default (`runner` input); `macos-15` is a different arm64 image and
+  worth a try when one pool is short. `macos-13` was retired on 2025-12-04 and a job asking for it can never be
+  acquired, and macOS 14 is retired too: neither is a fallback.
+- **When the pool is free:** the runs that went through on 2026-12-10 all finished between 06:24 and 08:32 UTC.
+  Nothing in this repository can make a machine appear; the retry waits for one.

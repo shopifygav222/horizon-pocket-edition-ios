@@ -52,9 +52,26 @@ pub enum Control {
     Perspective,
     Offhand,
     Shield,
+    /// Voice chat's microphone, on or muted (a shared world's; shown while voice chat is on).
+    Voice,
+    /// A zoom mod's key, held (shown while one is in the app and on: game/pocket/mod_keys.rs).
+    Zoom,
+    /// A waypoint mod's keys: the list of waypoints, and a new waypoint here (shown while one
+    /// is in the app and on).
+    Waypoints,
+    AddWaypoint,
+    /// Horizon PE: the Bridge button (`pocket::BridgeView`): a tap turns the view for bridging,
+    /// and back off (shown with "Bridge button" on the Touch page).
+    Bridge,
+    /// Voice chat's menu button: the voice screen of the voice mod in the app (earshot's
+    /// `menu` key), shown while voice chat is on.
+    VoiceMenu,
+    /// Voice chat's push-to-talk: held to talk (earshot's `push_to_talk` key), shown while
+    /// voice chat is on.
+    PushToTalk,
 }
 impl Control {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 21] = [
         Self::Move,
         Self::Sprint,
         Self::Jump,
@@ -69,6 +86,13 @@ impl Control {
         Self::Perspective,
         Self::Offhand,
         Self::Shield,
+        Self::Voice,
+        Self::Zoom,
+        Self::Waypoints,
+        Self::AddWaypoint,
+        Self::Bridge,
+        Self::VoiceMenu,
+        Self::PushToTalk,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -86,6 +110,13 @@ impl Control {
             Self::Perspective => "Camera perspective (F5)",
             Self::Offhand => "Swap hands",
             Self::Shield => "Raise shield",
+            Self::Voice => "Voice chat microphone",
+            Self::Zoom => "Zoom (hold)",
+            Self::Waypoints => "Waypoints",
+            Self::AddWaypoint => "Add waypoint",
+            Self::Bridge => "Bridge",
+            Self::VoiceMenu => "Voice menu",
+            Self::PushToTalk => "Push to talk (hold)",
         }
     }
 }
@@ -211,8 +242,9 @@ impl JoystickStyle {
         } else {
             2.0
         };
+        // From 0%, as the editor sets them (#258).
         self.stick_opacity = if self.stick_opacity.is_finite() {
-            self.stick_opacity.clamp(0.1, 1.0)
+            self.stick_opacity.clamp(0.0, 1.0)
         } else {
             0.90
         };
@@ -227,7 +259,7 @@ impl JoystickStyle {
             2.0
         };
         self.base_opacity = if self.base_opacity.is_finite() {
-            self.base_opacity.clamp(0.1, 1.0)
+            self.base_opacity.clamp(0.0, 1.0)
         } else {
             0.72
         };
@@ -526,6 +558,36 @@ pub struct Settings {
     pub virtual_mouse_pointer_scale: f32,
     pub crosshair_gestures: bool,
     pub attack_button_look: bool,
+    /// Horizon PE: a held Attack button keeps hitting what the crosshair is on, each time the
+    /// weapon has recharged (game/starling/mobile_controls: `attack_hold_step`). Off: one hit a
+    /// press, as a mouse click.
+    pub hold_attack: bool,
+    /// Horizon PE: the hotbar is drawn as big as a thumb needs, up to slots of 6.6 mm, where no
+    /// button is in its way (`pocket::fit_hotbar`). Off: the size the GUI scale gives it.
+    pub big_hotbar: bool,
+    /// Horizon PE: the slot width the bigger hotbar is asked for, in millimetres
+    /// (`pocket::SLOT_MM_RANGE`): "Hotbar size" on the Touch page and in the Control Hub.
+    pub hotbar_mm: f32,
+    /// Horizon PE: while a finger slides along the hotbar, the slot under it is shown again above
+    /// it, bigger, with its item (`draw_hotbar_pick`): "Hotbar magnifier" on the Touch page and
+    /// "Hotbar Magnifier" in the Control Hub. Off: nothing is drawn above the hotbar for it.
+    pub hotbar_magnifier: bool,
+    /// Horizon PE: a held Use button with a block in hand places only on the side its first
+    /// block went on (`pocket::PlaceHold`). Off: on whatever side the crosshair is on.
+    pub place_one_way: bool,
+    /// Horizon PE: "Hitbox size" (`wide_hits`): an attack that just misses a player or a creature
+    /// lands on it, as if its box were this many times as wide. 1: the game's own hitboxes.
+    pub hitbox_scale: f32,
+    /// Horizon PE: and on servers that are not the player's own world too, where it can be
+    /// taken for cheating. Off: only in their own worlds.
+    pub hitbox_on_servers: bool,
+    /// Horizon PE: "Hold Attack speed" (`pocket::HOLD_RATE_RANGE`): on another's server a held
+    /// Attack hits this many times a second instead of waiting for the weapon to recharge (for
+    /// Hypixel, which keeps 1.8's fights). 0: it waits, "Cooldown".
+    pub hold_attack_rate: u32,
+    /// Horizon PE: "Bridge button" on the Touch page: the Bridge button is shown
+    /// (`Control::Bridge`). Off at first.
+    pub bridge_button: bool,
     pub gyroscope: bool,
     pub gyro_sensitivity: f32,
     pub attack_indicator_left: bool,
@@ -544,10 +606,18 @@ pub struct Settings {
     pub ui_vibrate: bool,
     #[serde(default = "default_feedback_enabled")]
     pub show_control_hub: bool,
+    /// The controls and the chat keep out of the camera cutout's strip (#166).
+    #[serde(default = "default_true")]
+    pub avoid_cutout: bool,
     #[serde(deserialize_with = "deserialize_visibility")]
-    pub button_visibility: [u8; 14],
+    pub button_visibility: [u8; 21],
     pub horizontal_margin: f32,
     pub vertical_margin: f32,
+    /// Control drawer (launcher compatibility): a collapsible panel that slides in from a
+    /// screen edge. External control launchers that use a drawer can map their buttons to
+    /// this panel's positions.
+    #[serde(default)]
+    pub drawer: Drawer,
     /// Which factory defaults this file has had (`DEFAULTS_REV`): older files get the newer
     /// ones once, on load.
     #[serde(default)]
@@ -575,10 +645,58 @@ pub struct Settings {
     #[serde(default)]
     pub snap_to_grid: bool,
     #[serde(deserialize_with = "deserialize_layouts")]
-    pub layouts: [[Placement; 14]; 3],
+    pub layouts: [[Placement; 21]; 3],
 }
 /// The factory defaults' revision. 1: toggle sprint and inventory walk controls on.
-pub const DEFAULTS_REV: u32 = 2;
+/// 3 (Horizon PE test builds only): Sneak's button was made a switch of its own, which fought
+/// the game's own toggle. 4: that is taken back. 5: control drawer (launcher compatibility).
+pub const DEFAULTS_REV: u32 = 5;
+
+/// Which screen edge a control drawer slides in from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DrawerSide {
+    #[default]
+    Left = 0,
+    Right = 1,
+    Top = 2,
+    Bottom = 3,
+}
+impl DrawerSide {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Top, Self::Bottom];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "Left edge",
+            Self::Right => "Right edge",
+            Self::Top => "Top edge",
+            Self::Bottom => "Bottom edge",
+        }
+    }
+}
+
+/// A control drawer: a collapsible panel that slides in from one screen edge.
+/// Compatible with external control launchers that use a drawer for their button layout.
+/// When closed, only a small handle is visible; when open, the panel shows the controls
+/// assigned to it at their correct, launcher-standard positions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Drawer {
+    /// Whether the drawer feature is enabled at all.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Whether the drawer is currently open (expanded) or closed (collapsed).
+    #[serde(default)]
+    pub open: bool,
+    /// Which screen edge the drawer slides in from.
+    #[serde(default)]
+    pub side: DrawerSide,
+    /// Width of the drawer panel as a fraction of screen width (for Left/Right) or
+    /// height as a fraction of screen height (for Top/Bottom). Clamped to [0.15, 0.50].
+    #[serde(default = "default_drawer_size")]
+    pub size: f32,
+}
+fn default_drawer_size() -> f32 {
+    0.30
+}
 fn default_profile_name() -> String {
     "default".into()
 }
@@ -606,7 +724,7 @@ fn default_res_scale() -> u32 {
 // Append new buttons without resetting a player's existing ten-button layout.
 fn deserialize_layouts<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<[[Placement; 14]; 3], D::Error> {
+) -> Result<[[Placement; 21]; 3], D::Error> {
     let rows = Vec::<Vec<Placement>>::deserialize(deserializer)?;
     // A file with more controls than this app has (another edition's, whose own controls come
     // after these) reads too: the ones this app has are kept as they were placed.
@@ -617,19 +735,35 @@ fn deserialize_layouts<'de, D: serde::Deserializer<'de>>(
     }
     let mut layouts = Settings::default().layouts;
     for (output, input) in layouts.iter_mut().zip(rows) {
+        let bridge_factory = output[Control::Bridge as usize];
         let known = input.len().min(output.len());
         output[..known].copy_from_slice(&input[..known]);
+        // Horizon PE: the Bridge button's first place (1.1.3's first test apps), over the Attack
+        // button, was in the way of looking around: one still exactly there was never placed by
+        // the player, and takes today's, in the top row. The rest of it is kept.
+        let bridge = &mut output[Control::Bridge as usize];
+        if bridge.center == [0.80, 0.45] && bridge.size == 0.105 {
+            bridge.center = bridge_factory.center;
+            bridge.size = bridge_factory.size;
+        }
+        // The Mods edition's first builds of 1.0.0 had the zoom button a little lower under the
+        // hub, on the Coordinates HUD, and then in the top row: one still exactly at either
+        // place was never placed by the player, and takes today's.
+        let zoom = &mut output[Control::Zoom as usize];
+        if (zoom.center == [0.035, 0.17] || zoom.center == [0.34, 0.055]) && zoom.size == 0.075 {
+            zoom.center = [0.0225, 0.135];
+        }
     }
     Ok(layouts)
 }
-fn deserialize_visibility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 14], D::Error> {
+fn deserialize_visibility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 21], D::Error> {
     let old = Vec::<u8>::deserialize(d)?;
     if old.len() < 12 {
         return Err(serde::de::Error::custom(
             "expected 12 or more visibility values",
         ));
     }
-    let mut values = [0; 14];
+    let mut values = [0; 21];
     let known = old.len().min(values.len());
     values[..known].copy_from_slice(&old[..known]);
     Ok(values)
@@ -651,6 +785,21 @@ impl Default for Settings {
             Placement::new(0.58, 0.055, 0.075),
             Placement::new(0.80, 0.96, 0.075),
             Placement::new(0.92, 0.36, 0.12),
+            // The microphone: the leftmost of the top row, a place left of the debug button.
+            Placement::new(0.38, 0.055, 0.075),
+            // Zoom: at the left edge, its left side in line with the hub button's, close
+            // under it and above the Coordinates HUD (58 GUI pixels down).
+            Placement::new(0.0225, 0.135, 0.075),
+            // The two waypoint buttons: the top row goes on to the right with them.
+            Placement::new(0.62, 0.055, 0.075),
+            Placement::new(0.66, 0.055, 0.075),
+            // The Bridge button: the top row's last, clear of where a thumb looks around
+            // (`TouchControls::placement` stands it next after the row's last button shown).
+            Placement::new(0.70, 0.055, 0.075),
+            // The voice menu and push-to-talk: the top row carries on past the Bridge
+            // button with them (the row shares its width among those shown).
+            Placement::new(0.74, 0.055, 0.075),
+            Placement::new(0.78, 0.055, 0.075),
         ];
         let mut layouts = [base; 3];
         layouts[2][Control::Sneak as usize] = Placement::new(0.13, 0.76, 0.10);
@@ -691,10 +840,19 @@ impl Default for Settings {
             mouse_buttons_pos: None,
             disable_game_animations: false,
             resolution_scale_percent: default_res_scale(),
-            virtual_mouse_sensitivity: 1.0,
+            virtual_mouse_sensitivity: 1.4,
             virtual_mouse_pointer_scale: default_pointer_scale(),
             crosshair_gestures: false,
             attack_button_look: true,
+            hold_attack: true,
+            big_hotbar: true,
+            hotbar_mm: super::pocket::SLOT_MM,
+            hotbar_magnifier: true,
+            place_one_way: true,
+            hitbox_scale: 1.0,
+            hitbox_on_servers: false,
+            hold_attack_rate: 0,
+            bridge_button: false,
             gyroscope: false,
             gyro_sensitivity: 1.0,
             attack_indicator_left: true,
@@ -705,9 +863,11 @@ impl Default for Settings {
             vibrate: true,
             ui_vibrate: false,
             show_control_hub: true,
-            button_visibility: [0; 14],
+            avoid_cutout: true,
+            button_visibility: [0; 21],
             horizontal_margin: 0.0,
             vertical_margin: 0.0,
+            drawer: Drawer::default(),
             defaults_rev: DEFAULTS_REV,
             active_profile: default_profile_name(),
             default_profile: default_profile_name(),
@@ -797,6 +957,14 @@ impl Settings {
         if s.defaults_rev < 2 && cfg!(target_os = "ios") {
             s.virtual_mouse_enabled = true;
         }
+        // Horizon PE: revision 3 (test builds) made Sneak's button a switch of its own. The
+        // game already flips sneaking on each press, so the two together answered every second
+        // tap. A file of that revision gets the button back as it was.
+        if s.defaults_rev == 3 {
+            for row in &mut s.layouts {
+                row[Control::Sneak as usize].toggleable = false;
+            }
+        }
         s.defaults_rev = s.defaults_rev.max(DEFAULTS_REV);
         s.sanitize();
         if s.control_style == ControlStyle::GoyControl && s.custom_buttons.is_empty() {
@@ -881,6 +1049,12 @@ impl Settings {
             self.sprint_toggle = latched;
             self.toggle_sprint = latched;
         }
+        // Drawer: launcher-compatibility panel. Sanitize the drawer's size and open state.
+        self.drawer.size = if self.drawer.size.is_finite() {
+            self.drawer.size.clamp(0.15, 0.50)
+        } else {
+            default_drawer_size()
+        };
         self.virtual_mouse_sensitivity = if self.virtual_mouse_sensitivity.is_finite() {
             self.virtual_mouse_sensitivity.clamp(0.25, 3.0)
         } else {
@@ -927,6 +1101,14 @@ impl Settings {
         } else {
             1.0
         };
+        let [least, most] = super::pocket::SLOT_MM_RANGE;
+        self.hotbar_mm = if self.hotbar_mm.is_finite() {
+            self.hotbar_mm.clamp(least, most)
+        } else {
+            super::pocket::SLOT_MM
+        };
+        self.hitbox_scale = super::wide_hits::clean(self.hitbox_scale);
+        self.hold_attack_rate = super::pocket::hold_rate(self.hold_attack_rate);
         self.dynamic_area_x = if self.dynamic_area_x.is_finite() {
             self.dynamic_area_x.clamp(0.0, 1.0)
         } else {
@@ -1319,6 +1501,57 @@ impl Settings {
         })
     }
 
+    /// Deletes a user-created preset of `style`; the protected Default stays. A deleted preset the
+    /// system had active, or remembered, gives way to Default.
+    pub fn delete_preset(
+        &mut self,
+        game_home: &std::path::Path,
+        style: ControlStyle,
+        id: &str,
+    ) -> std::io::Result<()> {
+        let clean = Self::sanitize_profile_name(id);
+        if clean == "default" {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "The Default preset is protected and cannot be deleted",
+            ));
+        }
+        std::fs::remove_file(Self::system_dir(game_home, style).join(format!("{clean}.json")))?;
+        let remembered = match style {
+            ControlStyle::Mcpe => &mut self.active_mcpe_preset,
+            ControlStyle::GoyControl => &mut self.active_goy_preset,
+        };
+        if Self::sanitize_profile_name(remembered) == clean {
+            *remembered = "default".into();
+        }
+        if self.control_style == style && Self::sanitize_profile_name(&self.preset_id) == clean {
+            self.select_preset(game_home, style, "default");
+            Ok(())
+        } else {
+            self.save_to(&game_home.join("horizon-touch.json"))
+        }
+    }
+
+    /// `name`, or `name 2`, `name 3`... when a preset of `style` already shows that name: saving
+    /// from the same preset twice gives two presets told apart.
+    pub fn unique_preset_name(
+        game_home: &std::path::Path,
+        style: ControlStyle,
+        name: &str,
+    ) -> String {
+        let taken: Vec<String> = Self::list_presets(game_home, style)
+            .into_iter()
+            .map(|p| p.name.to_lowercase())
+            .collect();
+        if !taken.contains(&name.to_lowercase()) {
+            return name.to_owned();
+        }
+        (2..=999)
+            .map(|n| format!("{name} {n}"))
+            .find(|candidate| !taken.contains(&candidate.to_lowercase()))
+            .unwrap_or_else(|| format!("{name} copy"))
+    }
+
     /// Selects and activates a preset within `style`, preserving both systems' remembered selections.
     pub fn select_preset(&mut self, game_home: &std::path::Path, style: ControlStyle, id: &str) {
         let prev_mcpe = self.active_mcpe_preset.clone();
@@ -1348,12 +1581,15 @@ impl Settings {
         loaded.invert_y = prev_invert_y;
         loaded.virtual_mouse_enabled = prev_vm_enabled;
         loaded.keyboard_button = self.keyboard_button;
+        loaded.avoid_cutout = self.avoid_cutout;
         loaded.virtual_mouse_sensitivity = prev_vm_sens;
         loaded.virtual_mouse_pointer_scale = prev_pointer_scale;
         loaded.vibrate = prev_vibrate;
         loaded.ui_vibrate = prev_ui_vibrate;
         loaded.show_control_hub = prev_hub;
         loaded.auto_jump = prev_auto_jump;
+        // Horizon PE: and what the player set for the phone, not for a layout (pocket.rs).
+        loaded.keep_own(self.own());
         *self = loaded;
         let _ = self.save_to(&game_home.join("horizon-touch.json"));
     }
@@ -1399,12 +1635,15 @@ impl Settings {
         loaded.invert_y = prev_invert_y;
         loaded.virtual_mouse_enabled = prev_vm_enabled;
         loaded.keyboard_button = self.keyboard_button;
+        loaded.avoid_cutout = self.avoid_cutout;
         loaded.virtual_mouse_sensitivity = prev_vm_sens;
         loaded.virtual_mouse_pointer_scale = prev_pointer_scale;
         loaded.vibrate = prev_vibrate;
         loaded.ui_vibrate = prev_ui_vibrate;
         loaded.show_control_hub = prev_hub;
         loaded.auto_jump = prev_auto_jump;
+        // Horizon PE: and what the player set for the phone, not for a layout (pocket.rs).
+        loaded.keep_own(self.own());
         *self = loaded;
         let _ = self.save_to(&game_home.join("horizon-touch.json"));
     }
@@ -1455,7 +1694,8 @@ impl Settings {
         }
         let style = self.control_style;
         let new_id = Self::allocate_unique_preset_id(game_home, style, trimmed_name);
-        let display_name: String = trimmed_name.chars().take(48).collect();
+        let shown: String = trimmed_name.chars().take(44).collect();
+        let display_name = Self::unique_preset_name(game_home, style, &shown);
         let display_desc: String = if description.trim().is_empty() {
             format!("Custom {} preset", style.label())
         } else {
@@ -1840,7 +2080,7 @@ impl Settings {
         self.control_style = style;
         match style {
             ControlStyle::Mcpe => {
-                self.button_visibility = [0; 14];
+                self.button_visibility = [0; 21];
                 self.custom_buttons.retain(|b| !b.layouts[0].use_goy_style);
             }
             ControlStyle::GoyControl => {
@@ -1867,19 +2107,24 @@ impl Settings {
             let prev_invert_y = self.invert_y;
             let prev_vm_enabled = self.virtual_mouse_enabled;
             let keyboard_button = self.keyboard_button;
+            let avoid_cutout = self.avoid_cutout;
             let prev_vm_sens = self.virtual_mouse_sensitivity;
             let prev_pointer_scale = self.virtual_mouse_pointer_scale;
             let prev_vibrate = self.vibrate;
             let prev_ui_vibrate = self.ui_vibrate;
             let prev_hub = self.show_control_hub;
             let prev_auto_jump = self.auto_jump;
+            // Horizon PE: and what the player set for the phone, not for a layout (pocket.rs).
+            let own = self.own();
             *self = Self::default_for_style(style);
+            self.keep_own(own);
             self.active_mcpe_preset = prev_mcpe;
             self.active_goy_preset = prev_goy;
             self.floating_menu_pos = prev_floating;
             self.invert_y = prev_invert_y;
             self.virtual_mouse_enabled = prev_vm_enabled;
             self.keyboard_button = keyboard_button;
+            self.avoid_cutout = avoid_cutout;
             self.virtual_mouse_sensitivity = prev_vm_sens;
             self.virtual_mouse_pointer_scale = prev_pointer_scale;
             self.vibrate = prev_vibrate;
@@ -1911,6 +2156,8 @@ impl Settings {
 
     pub fn load_profile(game_home: &std::path::Path, name: &str) -> Self {
         let active = Self::load_from(&game_home.join("horizon-touch.json"));
+        // Horizon PE: what the player set for the phone, not for a layout (pocket.rs).
+        let own = active.own();
         let mut loaded = Self::load_preset(game_home, active.control_style, name);
         loaded.active_mcpe_preset = active.active_mcpe_preset;
         loaded.active_goy_preset = active.active_goy_preset;
@@ -1918,12 +2165,14 @@ impl Settings {
         loaded.invert_y = active.invert_y;
         loaded.virtual_mouse_enabled = active.virtual_mouse_enabled;
         loaded.keyboard_button = active.keyboard_button;
+        loaded.avoid_cutout = active.avoid_cutout;
         loaded.virtual_mouse_sensitivity = active.virtual_mouse_sensitivity;
         loaded.virtual_mouse_pointer_scale = active.virtual_mouse_pointer_scale;
         loaded.vibrate = active.vibrate;
         loaded.ui_vibrate = active.ui_vibrate;
         loaded.show_control_hub = active.show_control_hub;
         loaded.auto_jump = active.auto_jump;
+        loaded.keep_own(own);
         match loaded.control_style {
             ControlStyle::Mcpe => loaded.active_mcpe_preset = loaded.preset_id.clone(),
             ControlStyle::GoyControl => loaded.active_goy_preset = loaded.preset_id.clone(),
@@ -1975,12 +2224,23 @@ impl Settings {
         }
         match c {
             Control::Offhand => self.offhand_button,
+            Control::Bridge => self.bridge_button,
             Control::Shield => self.shield_button && !self.visible(Control::Use),
             Control::Attack | Control::Use => self.crosshair(),
             Control::Sprint => {
                 self.sprint_button && self.mode != Mode::Dpad && !self.sprint_with_joystick
             }
             _ => true,
+        }
+    }
+    /// Horizon PE: the Bridge button is wanted, by "Bridge button" on the Touch page or the
+    /// layout editor's list (which [`visible`](Self::visible) also hides under a style that
+    /// draws none of the built-in buttons).
+    pub fn bridge_wanted(&self) -> bool {
+        match self.button_visibility[Control::Bridge as usize] {
+            1 => true,
+            2 => false,
+            _ => self.bridge_button,
         }
     }
     pub fn slot(&self, c: Control) -> usize {
@@ -2004,6 +2264,34 @@ impl Settings {
 }
 pub fn contains([x, y, w, h]: [f32; 4], p: [f32; 2]) -> bool {
     (x..=x + w).contains(&p[0]) && (y..=y + h).contains(&p[1])
+}
+
+/// A `width` x `height` surface's safe insets (pixels: left, top, right, bottom) as fractions
+/// of its width and height, a quarter of a side at most.
+pub fn safe_area(width: u32, height: u32, insets: [u32; 4]) -> [f32; 4] {
+    let [left, top, right, bottom] = insets.map(|v| v as f32);
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    [left / w, top / h, right / w, bottom / h].map(|v| v.clamp(0.0, 0.25))
+}
+
+/// How far `rect` (x, y, w, h as fractions of the surface) moves to keep out of the `safe`
+/// insets (fractions: left, top, right, bottom). Only a side with an inset pushes, and only
+/// what reaches into it moves; a rect too big for the room between two insets is centred in it.
+pub fn safe_shift([x, y, w, h]: [f32; 4], safe: [f32; 4]) -> [f32; 2] {
+    let axis = |start: f32, size: f32, low: f32, high: f32| {
+        let mut moved = start;
+        if high > 0.0 {
+            moved = moved.min(1.0 - high - size);
+        }
+        if low > 0.0 {
+            moved = moved.max(low);
+        }
+        if low > 0.0 && high > 0.0 && moved + size > 1.0 - high {
+            moved = (low + 1.0 - high - size) / 2.0;
+        }
+        moved - start
+    };
+    [axis(x, w, safe[0], safe[2]), axis(y, h, safe[1], safe[3])]
 }
 
 #[cfg(test)]
@@ -2294,6 +2582,54 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_preset_is_gone_and_the_active_one_gives_way_to_default() {
+        let tmp =
+            std::env::temp_dir().join(format!("horizon-preset-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mut settings = Settings::default_for_style(ControlStyle::Mcpe);
+        // Saving from Default twice: two presets, told apart by name.
+        let first = settings
+            .save_new_preset(&tmp, "Default Custom", "")
+            .unwrap();
+        let second = settings
+            .save_new_preset(&tmp, "Default Custom", "")
+            .unwrap();
+        assert_eq!(first.name, "Default Custom");
+        assert_eq!(second.name, "Default Custom 2");
+        assert_eq!(settings.preset_id, second.id);
+
+        // The one not in use goes, and the active one stays.
+        settings
+            .delete_preset(&tmp, ControlStyle::Mcpe, &first.id)
+            .unwrap();
+        assert!(
+            !tmp.join(format!("controls/mcpe/{}.json", first.id))
+                .exists()
+        );
+        assert_eq!(settings.preset_id, second.id);
+
+        // The active one goes too: Default takes its place, here and remembered.
+        settings
+            .delete_preset(&tmp, ControlStyle::Mcpe, &second.id)
+            .unwrap();
+        assert_eq!(settings.preset_id, "default");
+        assert_eq!(settings.active_mcpe_preset, "default");
+        let names: Vec<_> = Settings::list_presets(&tmp, ControlStyle::Mcpe)
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(names, ["default"]);
+
+        // Default is protected.
+        assert!(
+            settings
+                .delete_preset(&tmp, ControlStyle::Mcpe, "default")
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn virtual_mouse_and_floating_menu_settings_persist_across_system_switches() {
         let tmp = std::env::temp_dir().join(format!("horizon-vm-persist-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
@@ -2305,12 +2641,14 @@ mod tests {
             vibrate: false,
             auto_jump: true,
             toggle_sprint: true,
+            avoid_cutout: false,
             ..Default::default()
         };
         settings.sanitize();
         assert!(settings.sprint_toggle);
 
         settings.switch_control_system(&tmp, ControlStyle::GoyControl);
+        assert!(!settings.avoid_cutout);
         assert!(!settings.virtual_mouse_enabled);
         assert_eq!(settings.virtual_mouse_sensitivity, 1.75);
         assert_eq!(settings.virtual_mouse_pointer_scale, 1.6);
@@ -2401,5 +2739,71 @@ mod tests {
         let again = Settings::load_from(&path);
         assert!(!again.sprint_toggle && !again.toggle_sprint && !again.inventory_controls);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Horizon PE: a test build's file, with Sneak's button made a switch, gets it back as a
+    /// plain button; a file the player made a switch in afterwards keeps it.
+    #[test]
+    fn the_sneak_switch_of_revision_3_is_taken_back_once() {
+        let dir = std::env::temp_dir().join(format!("horizon-sneak-rev-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("horizon-touch.json");
+        let mut old = Settings {
+            defaults_rev: 3,
+            ..Settings::default()
+        };
+        let sneak = Control::Sneak as usize;
+        for row in &mut old.layouts {
+            row[sneak].toggleable = true;
+        }
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let mut loaded = Settings::load_from(&path);
+        assert!(loaded.layouts.iter().all(|row| !row[sneak].toggleable));
+        assert_eq!(loaded.defaults_rev, DEFAULTS_REV);
+        assert!(!Settings::default().layouts[0][sneak].toggleable);
+        loaded.layouts[0][sneak].toggleable = true;
+        loaded.save_to(&path).unwrap();
+        assert!(Settings::load_from(&path).layouts[0][sneak].toggleable);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_insets_are_fractions_of_their_side() {
+        assert_eq!(
+            safe_area(2400, 1080, [120, 54, 0, 0]),
+            [0.05, 0.05, 0.0, 0.0]
+        );
+        // A strip wider than a quarter of the screen counts as a quarter.
+        assert_eq!(
+            safe_area(2400, 1080, [0, 0, 1200, 0]),
+            [0.0, 0.0, 0.25, 0.0]
+        );
+        assert_eq!(safe_area(0, 0, [0; 4]), [0.0; 4]);
+    }
+
+    #[test]
+    fn only_what_reaches_into_an_inset_moves_out_of_it() {
+        let left = [0.05, 0.0, 0.0, 0.0];
+        // Into the left strip: out to its edge, no further, and not up or down.
+        let shift = safe_shift([0.02, 0.5, 0.1, 0.2], left);
+        assert!((shift[0] - 0.03).abs() < 1e-6, "{shift:?}");
+        assert_eq!(shift[1], 0.0);
+        // Clear of the strip: it stays.
+        assert_eq!(safe_shift([0.3, 0.5, 0.1, 0.2], left), [0.0, 0.0]);
+        // Past the right edge, which has no inset: nothing pushes it back.
+        assert_eq!(safe_shift([0.95, 0.5, 0.1, 0.2], left), [0.0, 0.0]);
+        // The right and bottom strips push the other way: its right edge from 0.98 to 0.95,
+        // its bottom from 1.0 to 0.95.
+        let shift = safe_shift([0.92, 0.9, 0.06, 0.1], [0.0, 0.0, 0.05, 0.05]);
+        assert!((shift[0] + 0.03).abs() < 1e-6, "{shift:?}");
+        assert!((shift[1] + 0.05).abs() < 1e-6, "{shift:?}");
+    }
+
+    #[test]
+    fn a_rect_wider_than_the_room_between_two_insets_is_centred_in_it() {
+        // The room is 0.05 to 0.9, its middle 0.475.
+        let shift = safe_shift([0.3, 0.0, 0.95, 0.1], [0.05, 0.0, 0.1, 0.0]);
+        let middle = 0.3 + shift[0] + 0.95 / 2.0;
+        assert!((middle - 0.475).abs() < 1e-6, "{middle}");
     }
 }

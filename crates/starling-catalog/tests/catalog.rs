@@ -5,6 +5,69 @@ use starling_catalog::{caution, installed_projects, is_native_mod, is_shader_pac
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Horizon PE: every older-format mod's file the iOS Catalog lists may be downloaded: the
+/// Shared Worlds + Mods edition's own mods, which this repository keeps
+/// (`raw.githubusercontent.com/<it>/<ref>/packaging/ios/older-bundles/`), were refused before a
+/// byte was read ("isn't on Modrinth's, CurseForge's or Horizon's file servers, or a GitHub
+/// release"), on every edition (the owner's iPhone, 1.1.2's tests). Nothing else on that host is.
+#[test]
+fn every_older_mod_file_the_ios_catalog_lists_may_be_downloaded() {
+    use starling_catalog::browser::{download, FileRef};
+    let file = |url: &str, name: &str| FileRef {
+        url: url.to_owned(),
+        name: name.to_owned(),
+        size: 1,
+        sha512: None,
+        sha256: Some("0".repeat(64)),
+        sha1: None,
+        primary: true,
+    };
+    let text = include_str!("../../../packaging/ios/registry/older-catalog.json");
+    let mut kept = 0;
+    for at in [
+        "sync/0.9.0",
+        "sync/0.9.0-shared-worlds-mods",
+        "v1.1.2",
+        "main",
+    ] {
+        // Horizon PE: `{repo}` is the app's own repository (mod_builds::older_catalog); an app
+        // built elsewhere reads the upstream one's.
+        let text = text
+            .replace("{ref}", at)
+            .replace("{repo}", "shopifygav222/horizon-pocket-edition-ios");
+        let index: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let projects = index["projects"].as_array().unwrap();
+        // 63 with physics, Punchy PE and Actions & Stuff PE; 60 after they were dropped
+        // from the list (their files stay in older-bundles/), 59 after jei: its author's
+        // repository is gone, so the Catalog could only offer a download that 404s.
+        assert_eq!(projects.len(), 59);
+        for p in projects {
+            let f = &p["versions"][0]["file"];
+            let (url, name) = (f["url"].as_str().unwrap(), f["name"].as_str().unwrap());
+            kept += usize::from(url.contains("/packaging/ios/older-bundles/"));
+            assert_eq!(
+                download::refuse(&file(url, name)),
+                None,
+                "{}: {url}",
+                p["id"]
+            );
+        }
+    }
+    assert!(kept >= 4 * 26, "{kept}");
+    // Nothing else on that host: another repository, another folder, a way out of it.
+    let ours = "https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios";
+    for url in [
+        "https://raw.githubusercontent.com/someone/else/main/packaging/ios/older-bundles/a.hnmod"
+            .to_owned(),
+        format!("{ours}/main/packaging/ios/registry/a.hnmod"),
+        format!("{ours}/main/packaging/ios/older-bundles/a.zip"),
+        format!("{ours}/../x/packaging/ios/older-bundles/a.hnmod"),
+        format!("{ours}/main/packaging/ios/older-bundles/../a.hnmod"),
+    ] {
+        assert!(download::refuse(&file(&url, "a.hnmod")).is_some(), "{url}");
+    }
+}
+
 fn folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("starling-catalog-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -184,4 +247,33 @@ fn removing_deletes_the_file_and_the_row_goes_back_to_installable() {
     assert_eq!(entry.file, "resourcepacks/pack.zip");
     assert!(!home.join("resourcepacks/pack.zip").exists());
     assert!(installed_projects(&home).is_empty());
+}
+
+#[test]
+fn a_registry_mod_already_there_under_another_name_is_installed() {
+    let home = folder("present");
+    std::fs::create_dir_all(home.join("horizon-mods")).unwrap();
+    // The launcher's catalog names a download `<id>-<version>.hmod`; this one's install was
+    // `horizon-mods/<id>.hmod` beside it, the same mod twice (2026-11-20).
+    let hmod = home.join("horizon-mods/betterwitchhuts-0.2.0.hmod");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&hmod).unwrap());
+    zip.start_file("horizon-mod.toml", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"id = \"betterwitchhuts\"\nname = \"YUNG's Better Witch Huts\"\n\n[native]\nid = \"other\"\n")
+        .unwrap();
+    zip.finish().unwrap();
+    assert!(installed_projects(&home).contains("betterwitchhuts"));
+    let mut project = project(Kind::Mod, SourceId::Horizon, &[], &[]);
+    project.id = "betterwitchhuts".into();
+    let refused = starling_catalog::install(&project, false, &home, &|_, _| {}).unwrap_err();
+    assert!(refused.contains("already in the game folder"), "{refused}");
+    let entry = starling_catalog::remove(&home, &project).unwrap();
+    assert_eq!(entry.file, "horizon-mods/betterwitchhuts-0.2.0.hmod");
+    assert_eq!(
+        starling_catalog::mod_id(&entry).as_deref(),
+        Some("betterwitchhuts")
+    );
+    assert!(!hmod.exists());
+    assert!(installed_projects(&home).is_empty());
+    std::fs::remove_dir_all(home).unwrap();
 }

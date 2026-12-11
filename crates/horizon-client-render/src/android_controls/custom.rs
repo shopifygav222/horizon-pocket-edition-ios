@@ -39,7 +39,11 @@ impl CustomButton {
             || crate::keybinds::mouse_button(token).is_some()
             || matches!(
                 token,
-                "mouse.scroll.up" | "mouse.scroll.down" | "mouse.virtual.toggle" | "mouse.look"
+                "mouse.scroll.up"
+                    | "mouse.scroll.down"
+                    | "mouse.virtual.toggle"
+                    | "mouse.look"
+                    | "mouse.keyboard"
             )
             || token
                 .strip_prefix("action:")
@@ -138,6 +142,7 @@ pub fn friendly_token_name(token: &str) -> String {
         "mouse.scroll.down" => "Wheel Down".into(),
         "mouse.virtual.toggle" => "Virtual Mouse".into(),
         "mouse.look" => "Mouse Look".into(),
+        "mouse.keyboard" => "Keyboard".into(),
         _ => {
             if let Some(name) = token.strip_prefix("action:") {
                 let tr = crate::text::Text::translate(name, &[]).plain();
@@ -241,13 +246,29 @@ impl TouchControls {
             self.inventory_update(id, point, started, ended)
         }
     }
-    pub fn fit_placement(&self, mut p: Placement) -> Placement {
+    pub fn fit_placement(&self, p: Placement) -> Placement {
+        self.keep_clear(self.fit_on_screen(p))
+    }
+    /// `p` at the size the player's button scale gives it, and on the screen. (Horizon PE:
+    /// apart from `keep_clear`, for the one button that is not moved for the camera cutout.)
+    pub(super) fn fit_on_screen(&self, mut p: Placement) -> Placement {
         p.size = (p.size * self.settings.button_scale)
             .min(self.aspect())
             .min(1.0);
         let half = [p.size / self.aspect() / 2.0, p.size / 2.0];
         for (i, half) in half.into_iter().enumerate() {
             p.center[i] = p.center[i].clamp(half, 1.0 - half);
+        }
+        p
+    }
+    /// `p` moved out of the camera cutout's strip (#166) while the player keeps the controls
+    /// clear of it. Only what reaches into the strip moves, and nothing on a screen without one;
+    /// the saved layout stays as it is.
+    pub(super) fn keep_clear(&self, mut p: Placement) -> Placement {
+        if self.settings.avoid_cutout && self.safe != [0.0; 4] {
+            let [dx, dy] = layout::safe_shift(p.rect(self.aspect()), self.safe);
+            p.center[0] += dx;
+            p.center[1] += dy;
         }
         p
     }
@@ -285,6 +306,10 @@ impl TouchControls {
         }
     }
     pub fn custom_at(&self, point: [f32; 2]) -> Option<usize> {
+        // Horizon PE: hidden for a recording, no custom button is under a finger.
+        if self.recording_hidden {
+            return None;
+        }
         (0..self.settings.custom_buttons.len()).rev().find(|&i| {
             self.custom_visible_for_state(i, self.in_menu)
                 && layout::contains(self.custom_placement(i).rect(self.aspect()), point)

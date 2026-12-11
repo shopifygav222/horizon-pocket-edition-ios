@@ -10,8 +10,7 @@ use std::{
 };
 
 /// Where the troubleshooting lives (shown to hosts nobody can reach).
-pub const HELP_URL: &str =
-    "https://github.com/horizon-rust/horizon/blob/main/docs/play-with-friends.md#troubleshooting";
+pub const HELP_URL: &str = horizon_addresses::FRIENDS_HELP;
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -54,6 +53,28 @@ fn shared(ip: IpAddr) -> bool {
     }
 }
 
+/// The IPv6 address this device sends from to the internet (temporary addresses are preferred
+/// to the stable one). Connecting a UDP socket sends nothing: the system only picks the route.
+fn outbound_v6() -> Option<std::net::Ipv6Addr> {
+    let socket = std::net::UdpSocket::bind("[::]:0").ok()?;
+    socket.connect("[2001:4860:4860::8888]:53").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V6(v6) if !v6.is_unspecified() && !v6.is_loopback() => Some(v6),
+        _ => None,
+    }
+}
+
+/// Native global-unicast IPv6 (2000::/3), excluding special-use and documentation ranges.
+fn public_ipv6(ip: IpAddr) -> bool {
+    let IpAddr::V6(ip) = ip else {
+        return false;
+    };
+    let [first, second, ..] = ip.segments();
+    first & 0xe000 == 0x2000
+        && !(first == 0x2001 && (second < 0x0200 || second == 0x0db8))
+        && !(first == 0x3fff && second & 0xf000 == 0)
+}
+
 /// Interface names of containers and VMs, whose addresses nobody else reaches.
 fn virtual_interface(name: &str) -> bool {
     [
@@ -67,6 +88,7 @@ fn virtual_interface(name: &str) -> bool {
 /// LAN), shared IPv4 (Tailscale's 100.64/10, CGNAT), other IPv4, one global
 /// IPv6. No link-local or unique-local; loopback on request.
 pub fn interface_addresses(loopback: bool) -> Vec<IpAddr> {
+    let outbound = outbound_v6();
     let mut found: Vec<(u8, IpAddr)> = Vec::new();
     for i in if_addrs::get_if_addrs().unwrap_or_default() {
         if virtual_interface(&i.name) {
@@ -90,7 +112,10 @@ pub fn interface_addresses(loopback: bool) -> Vec<IpAddr> {
             IpAddr::V6(v6) if v6.segments()[0] & 0xffc0 == 0xfe80 => continue,
             // fc00::/7: VPNs that use it (Tailscale) also give an IPv4 address.
             IpAddr::V6(v6) if v6.segments()[0] & 0xfe00 == 0xfc00 => continue,
-            IpAddr::V6(_) => 3,
+            // The one this device sends from first: a direct race's two dials meet only on
+            // the addresses they come from (IPv6 firewalls let in what answers an outbound).
+            IpAddr::V6(v6) if Some(v6) == outbound => 3,
+            IpAddr::V6(_) => 4,
         };
         if !found.iter().any(|(_, a)| *a == ip) {
             found.push((rank, ip));
@@ -164,6 +189,7 @@ impl Reach {
     }
 
     pub fn verdict(&self) -> Verdict {
+        let direct_ipv6 = self.local.iter().copied().any(public_ipv6);
         if let Some(m) = &self.mapping {
             let wan = m.external.ip();
             // The router's own WAN side is shared or private, or STUN sees
@@ -175,11 +201,13 @@ impl Reach {
             if !behind {
                 return Verdict::Mapped(m.method.name());
             }
-            return Verdict::LocalOnly { cgnat: true };
+            return if direct_ipv6 {
+                Verdict::Public
+            } else {
+                Verdict::LocalOnly { cgnat: true }
+            };
         }
-        if let Some(p) = self.public_ip
-            && self.local.contains(&p)
-        {
+        if direct_ipv6 || self.public_ip.is_some_and(|p| self.local.contains(&p)) {
             return Verdict::Public;
         }
         Verdict::LocalOnly { cgnat: false }
@@ -300,6 +328,47 @@ mod tests {
             r.endpoints(),
             vec!["203.0.113.5:25580".parse::<SocketAddr>().unwrap()]
         );
+    }
+
+    #[test]
+    fn public_ipv6_does_not_need_an_ipv4_mapping_or_stun() {
+        use crate::portmap::{Mapping, Method};
+        for public in [None, Some("203.0.113.5")] {
+            let mut r = reach(public, &["192.168.1.20", "2001:4860:4860::8888"]);
+            assert_eq!(r.verdict(), Verdict::Public);
+            assert!(r.summary().contains("firewall"));
+            assert!(
+                r.endpoints()
+                    .contains(&"[2001:4860:4860::8888]:25580".parse().unwrap())
+            );
+
+            r.mapping = Some(Mapping::granted(
+                Method::Pcp,
+                "100.80.1.2:40123".parse().unwrap(),
+            ));
+            assert_eq!(
+                r.verdict(),
+                Verdict::Public,
+                "IPv4 CGNAT does not hide IPv6"
+            );
+        }
+        for address in [
+            "::",
+            "::1",
+            "::ffff:192.168.1.20",
+            "fe80::1",
+            "fd00::1",
+            "ff02::1",
+            "2001:2::1",
+            "2001:db8::1",
+            "3fff::1",
+        ] {
+            assert_eq!(
+                reach(None, &[address]).verdict(),
+                Verdict::LocalOnly { cgnat: false },
+                "{address}"
+            );
+        }
     }
 
     #[test]

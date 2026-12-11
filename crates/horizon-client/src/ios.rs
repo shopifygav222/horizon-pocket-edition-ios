@@ -36,16 +36,19 @@ thread_local! {
 }
 
 /// The command line of the next start.
-/// The game's window on an iPhone or iPad: the home bar fades away while it isn't touched, and
-/// a swipe or tap at the bottom or top edge goes to the game first (the system's own gesture
-/// needs a second one there), so a thumb near the edge doesn't open Type to Siri, the app
-/// switcher or the Control Center in the middle of play.
+/// The game's window on an iPhone or iPad: a swipe or tap at the bottom or top edge goes to
+/// the game first (the system's own gesture needs a second one there), so a thumb near the edge
+/// doesn't leave the game, open the app switcher or the Control Center in the middle of play.
+///
+/// The home bar is not asked to fade away: iOS honours one of the two wishes, and when the bar
+/// is asked to hide it is the hiding that wins and one swipe leaves the game. With the bar left
+/// to the system it stays as a dim line, and it is that line a first swipe lights up.
 pub fn window_attributes(
     attributes: winit::window::WindowAttributes,
 ) -> winit::window::WindowAttributes {
     use winit::platform::ios::{ScreenEdge, WindowAttributesExtIOS};
     attributes
-        .with_prefers_home_indicator_hidden(true)
+        .with_prefers_home_indicator_hidden(false)
         .with_preferred_screen_edges_deferring_system_gestures(ScreenEdge::BOTTOM | ScreenEdge::TOP)
 }
 
@@ -149,6 +152,18 @@ pub fn take_gyro() -> Option<[f32; 3]> {
 /// How far the on-screen keyboard covers the window from the bottom, in pixels.
 pub fn ime_height() -> u32 {
     horizon_gamecontroller::keyboard_height()
+}
+
+/// How far the sensor housing (the notch, the Dynamic Island) reaches into the window from each
+/// edge, in pixels: left, top, right, bottom, as Android's camera cutout (android.rs).
+pub fn safe_insets() -> [u32; 4] {
+    horizon_gamecontroller::safe_insets()
+}
+
+/// The game the app's event loop ran has ended: the hooks hear it, as at the end of the
+/// desktop's `entry::start` (which returns here once the game is handed over).
+pub fn game_ended() {
+    horizon_hooks::engine::shutdown();
 }
 
 /// Registers the platform's hooks and probes, before the game starts.

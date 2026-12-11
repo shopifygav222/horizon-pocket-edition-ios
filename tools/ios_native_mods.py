@@ -35,7 +35,9 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 MAX_FILE = 64 << 20
 MAX_EXPANDED = 256 << 20
 MAX_ENTRIES = 4096
-MAX_MODS = 32
+# Horizon PE: 48, not 32: the Mods edition's built-in mods (27 with LiteMiner) and a player's
+# older-format mods on top went past 32 (ios-mods-check's 33).
+MAX_MODS = 48
 ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
@@ -43,15 +45,41 @@ class Refused(Exception):
     pass
 
 
+def older_format(version):
+    """Whether a registry version's file is a mixin bundle (.hnmod). The registry's "native-mod"
+    kind is the newer package (.hmod) too, which tools/ios_native_sdk.py builds in instead."""
+    return str(version.get("file", {}).get("url", "")).endswith(".hnmod")
+
+
 def native(index):
-    """The registry's native mods with a version for this game, by id."""
+    """The registry's native mods in the older format with a version for this game, by id."""
     out = {}
     for project in index.get("projects", []):
         if project.get("kind") != "native-mod":
             continue
-        versions = [v for v in project.get("versions", []) if v.get("game") == GAME and not v.get("revoked")]
+        versions = [
+            v
+            for v in project.get("versions", [])
+            if v.get("game") == GAME and not v.get("revoked") and older_format(v)
+        ]
         if versions:
             out[project["id"]] = (project, versions[0])
+    # Horizon PE: and the older-format mods the registry lists no more, whose files are still on
+    # their authors' release pages (packaging/ios/registry/older.json, which ios.yml adds to the
+    # index too), so native-mods-check can apply and compile them before the Catalog offers them.
+    # The index's own entry wins.
+    older = REPO / "packaging" / "ios" / "registry" / "older.json"
+    if older.is_file() and index is not None:
+        for project in json.loads(older.read_text(encoding="utf-8")).get("projects", []):
+            if project.get("id") in out or project.get("kind") != "native-mod":
+                continue
+            versions = [
+                v
+                for v in project.get("versions", [])
+                if v.get("game") == GAME and not v.get("revoked") and older_format(v)
+            ]
+            if versions:
+                out[project["id"]] = (project, versions[0])
     return out
 
 
@@ -108,7 +136,11 @@ def read_bundle(path, expected):
 
 
 def download(url, size, sha):
-    if not url.startswith("https://github.com/") or "/releases/download/" not in url or size > MAX_FILE:
+    allowed_url = (
+        (url.startswith("https://github.com/") and "/releases/download/" in url)
+        or url.startswith("https://dl.playhorizon.dev/mods/")
+    )
+    if not allowed_url or size > MAX_FILE:
         raise Refused(f"unexpected file {url} ({size} bytes)")
     request = urllib.request.Request(url, headers={"User-Agent": "starling-ios-native-build"})
     with urllib.request.urlopen(request, timeout=180) as response:
@@ -146,7 +178,10 @@ def fetch(index, out, ids):
                 report["fetched"].append({"id": mod, "version": version_of(dest), "from": "native-mods/"})
                 continue
             if mod not in registry:
-                raise Refused(f"not in native-mods/, and no native mod of the registry for {GAME}")
+                raise Refused(
+                    f"not in native-mods/, and no older-format native mod of the registry for {GAME}"
+                    " (a catalog mod goes in ios.yml's catalog_mods instead)"
+                )
             project, version = registry[mod]
             file = version["file"]
             data = download(file["url"], int(file["size"]), file["sha256"])

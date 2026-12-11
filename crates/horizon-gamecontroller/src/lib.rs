@@ -4,6 +4,8 @@
 //! loop, which is the one winit runs, so reading a pad is reading properties: no event queue to drain.
 //! Elsewhere the functions report no controllers.
 
+pub mod voice;
+
 /// One controller iOS has paired.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Controller {
@@ -39,6 +41,9 @@ pub struct Snapshot {
     pub right_stick: [f32; 2],
     pub triggers: [f32; 2],
 }
+
+/// Horizon PE: the game's sound beside other apps' (audio_session.rs).
+pub mod audio_session;
 
 #[cfg(target_os = "ios")]
 mod ios {
@@ -153,7 +158,7 @@ pub fn clipboard_text() -> Option<String> {
 // ---- haptic feedback ----
 
 // `initWithStyle:` is deprecated from iOS 17.5 in favour of a view-bound generator; the app supports
-// iOS 16, where only it exists.
+// iOS 15, where only it exists.
 
 /// A light tap — button presses.
 #[allow(deprecated)]
@@ -231,7 +236,7 @@ mod uikit {
     use std::ffi::c_void;
 
     mod picker;
-    pub use picker::{export, pick, share};
+    pub use picker::{export, notice, pick, presenting, share};
 
     // Full CoreGraphics layouts, though only some fields are read.
     #[allow(dead_code)]
@@ -324,6 +329,13 @@ mod uikit {
         static NSRunLoopCommonModes: *mut AnyObject;
     }
 
+    thread_local! {
+        /// The display link `request_high_frame_rate` made and the screen's highest rate:
+        /// `prefer_frame_rate` asks it for another, `display_frame_rate` reads its own.
+        static LINK: std::cell::RefCell<Option<(Retained<AnyObject>, f32)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
     /// Asks Core Animation for the screen's highest frame rate, once, for the whole run: a
     /// display link whose preferred frame rate range is the screen's maximum. Without one in
     /// the app an iPhone with a 120 Hz screen shows it at 60 whatever the game draws
@@ -362,8 +374,54 @@ mod uikit {
             let run_loop: Option<Retained<AnyObject>> = msg_send![class!(NSRunLoop), mainRunLoop];
             let run_loop = run_loop?;
             let _: () = msg_send![&*link, addToRunLoop: &*run_loop, forMode: NSRunLoopCommonModes];
+            LINK.with(|slot| *slot.borrow_mut() = Some((link, rate)));
             Some(max.max(60) as i64)
         }
+    }
+
+    /// Asks the display link for `rate` frames a second instead, the screen's highest at
+    /// most: a ProMotion screen refreshes at it, or at the nearest rate above it that it has.
+    /// False before `request_high_frame_rate` made the link, or off the main thread.
+    pub fn prefer_frame_rate(rate: f32) -> bool {
+        if MainThreadMarker::new().is_none() || !rate.is_finite() {
+            return false;
+        }
+        LINK.with(|slot| {
+            let slot = slot.borrow();
+            let Some((link, max)) = slot.as_ref() else {
+                return false;
+            };
+            let rate = rate.clamp(1.0, *max);
+            // Never below the rate: the cap is a most, and a screen slower than it would be
+            // a lower cap.
+            let range = FrameRateRange {
+                minimum: rate,
+                maximum: *max,
+                preferred: rate,
+            };
+            // SAFETY: the live display link's documented setter with the struct it takes, on
+            // the main thread.
+            unsafe {
+                let _: () = msg_send![&**link, setPreferredFrameRateRange: range];
+            }
+            true
+        })
+    }
+
+    /// The display link's rate as it runs, frames a second: the time from its last refresh to
+    /// its next. `None` before it has run once, without one, or off the main thread.
+    pub fn display_frame_rate() -> Option<f64> {
+        MainThreadMarker::new()?;
+        LINK.with(|slot| {
+            let slot = slot.borrow();
+            let (link, _) = slot.as_ref()?;
+            // SAFETY: a `CFTimeInterval` property of the live display link, on the main thread.
+            let at: f64 = unsafe { msg_send![&**link, timestamp] };
+            // SAFETY: as above.
+            let next: f64 = unsafe { msg_send![&**link, targetTimestamp] };
+            let period = next - at;
+            (period > 0.001 && period < 1.0).then(|| 1.0 / period)
+        })
     }
 
     pub fn screen_scale() -> Option<f64> {
@@ -392,6 +450,48 @@ mod uikit {
             })
         }
     }
+
+    /// `UIEdgeInsets`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct EdgeInsets {
+        top: f64,
+        left: f64,
+        bottom: f64,
+        right: f64,
+    }
+    // SAFETY: UIKit's UIEdgeInsets, four CGFloats: top, left, bottom, right.
+    unsafe impl Encode for EdgeInsets {
+        const ENCODING: Encoding = Encoding::Struct(
+            "UIEdgeInsets",
+            &[f64::ENCODING, f64::ENCODING, f64::ENCODING, f64::ENCODING],
+        );
+    }
+
+    pub fn safe_insets() -> Option<[u32; 4]> {
+        let view = root_view()?;
+        // SAFETY: properties of the live view, on the main thread.
+        let (insets, scale) = unsafe {
+            let insets: EdgeInsets = msg_send![&*view, safeAreaInsets];
+            let scale: f64 = msg_send![&*view, contentScaleFactor];
+            (insets, scale)
+        };
+        let pixels = |points: f64| (points.max(0.0) * scale).round() as u32;
+        Some(super::housing_insets(
+            [
+                pixels(insets.left),
+                pixels(insets.top),
+                pixels(insets.right),
+                pixels(insets.bottom),
+            ],
+            interface_rotation().unwrap_or(0),
+            pixels(HOUSING_POINTS),
+        ))
+    }
+
+    /// A top inset this tall or taller is a sensor housing (the notch, the Dynamic Island): a
+    /// status bar alone is 20 to 24 points.
+    const HOUSING_POINTS: f64 = 30.0;
 
     pub fn keyboard_top() -> Option<u32> {
         let view = root_view()?;
@@ -871,6 +971,28 @@ pub fn request_high_frame_rate() -> Option<i64> {
     None
 }
 
+/// Asks iOS to show the game at `rate` frames a second (the screen's highest at most), once
+/// `request_high_frame_rate` has asked for the highest: false before that, off the main thread
+/// or iOS.
+pub fn prefer_frame_rate(rate: f32) -> bool {
+    #[cfg(target_os = "ios")]
+    return uikit::prefer_frame_rate(rate);
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = rate;
+        false
+    }
+}
+
+/// The rate iOS shows the game at now, frames a second: `None` before it is known, off the
+/// main thread or iOS.
+pub fn display_frame_rate() -> Option<f64> {
+    #[cfg(target_os = "ios")]
+    return uikit::display_frame_rate();
+    #[cfg(not(target_os = "ios"))]
+    None
+}
+
 /// UIKit's screen scale: points to pixels at full resolution. `None` off the main thread or iOS.
 pub fn screen_scale() -> Option<f64> {
     #[cfg(target_os = "ios")]
@@ -885,6 +1007,36 @@ pub fn interface_rotation() -> i32 {
     return uikit::interface_rotation().unwrap_or(0);
     #[cfg(not(target_os = "ios"))]
     0
+}
+
+/// Of UIKit's safe-area `insets` (left, top, right, bottom, in pixels), the one the sensor
+/// housing makes, as Android's camera cutout is the only inset Starling's controls keep out of:
+/// the edge the top of the device is at (`rotation`, as [`interface_rotation`]). UIKit insets
+/// both long edges alike in landscape and adds the home bar's strip, which the game hides; an
+/// inset under `housing` (a status bar's) is none.
+pub fn housing_insets(insets: [u32; 4], rotation: i32, housing: u32) -> [u32; 4] {
+    // Left, top, right, bottom: where the top of the device is at each rotation.
+    let side = match rotation {
+        1 => 0,
+        3 => 2,
+        2 => 3,
+        _ => 1,
+    };
+    let mut out = [0; 4];
+    if insets[side] >= housing {
+        out[side] = insets[side];
+    }
+    out
+}
+
+/// How far the sensor housing (the notch, the Dynamic Island) reaches into the game's view from
+/// each edge, in pixels: left, top, right, bottom ([`housing_insets`]). All 0 without one, off
+/// the main thread and off iOS.
+pub fn safe_insets() -> [u32; 4] {
+    #[cfg(target_os = "ios")]
+    return uikit::safe_insets().unwrap_or_default();
+    #[cfg(not(target_os = "ios"))]
+    [0; 4]
 }
 
 /// The software keyboard's top edge in the game view's pixels, or `None` while it is closed.
@@ -1074,5 +1226,43 @@ pub fn export(paths: &[std::path::PathBuf]) -> bool {
     {
         let _ = paths;
         false
+    }
+}
+
+/// UIKit's alert with one button, over whatever shows. False when it could not open (and off
+/// iOS).
+pub fn notice(title: &str, message: &str, button: &str) -> bool {
+    #[cfg(target_os = "ios")]
+    return uikit::notice(title, message, button);
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (title, message, button);
+        false
+    }
+}
+
+/// Whether anything (a notice, a sheet) shows over the game's view.
+pub fn presenting() -> bool {
+    #[cfg(target_os = "ios")]
+    return uikit::presenting();
+    #[cfg(not(target_os = "ios"))]
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::housing_insets;
+
+    #[test]
+    fn only_the_housing_edge_is_an_inset() {
+        // An iPhone held with the top of the device to the left: UIKit insets both long edges
+        // and the home bar's strip; only the housing's edge counts.
+        assert_eq!(housing_insets([177, 0, 177, 63], 1, 90), [177, 0, 0, 0]);
+        assert_eq!(housing_insets([177, 0, 177, 63], 3, 90), [0, 0, 177, 0]);
+        // Upright: the top.
+        assert_eq!(housing_insets([0, 177, 0, 102], 0, 90), [0, 177, 0, 0]);
+        // An iPad: its status bar is no housing.
+        assert_eq!(housing_insets([0, 48, 0, 40], 1, 60), [0; 4]);
+        assert_eq!(housing_insets([0, 48, 0, 40], 0, 60), [0; 4]);
     }
 }

@@ -29,6 +29,24 @@ pub fn gui_scaled_size(framebuffer: [i32; 2], gui_scale: i32) -> [i32; 2] {
     [scaled(framebuffer[0]), scaled(framebuffer[1])]
 }
 
+/// The GUI dimensions shared by screen layout and resize notifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuiSize {
+    pub scale: u32,
+    pub size: [u32; 2],
+}
+
+impl GuiSize {
+    pub fn new(framebuffer: [u32; 2], max_scale: u32, enforce_unicode: bool) -> Self {
+        let framebuffer = framebuffer.map(|v| v as i32);
+        let scale = calculate_scale(framebuffer, max_scale as i32, enforce_unicode);
+        Self {
+            scale: scale as u32,
+            size: gui_scaled_size(framebuffer, scale).map(|v| v as u32),
+        }
+    }
+}
+
 /// `MouseHandler.getScaledXPos`/`getScaledYPos`.
 pub fn scaled_pos(pos: f64, gui_scaled: i32, screen: i32) -> f64 {
     pos * f64::from(gui_scaled) / f64::from(screen)
@@ -250,6 +268,24 @@ pub fn display_paced_wait(framerate_limit: i32, refresh_hz: f64) -> Option<std::
     (refreshes >= 2.0).then(|| std::time::Duration::from_secs_f64((refreshes - 0.5) / refresh_hz))
 }
 
+/// Horizon PE: the refresh rate to ask an iPhone's screen for, `max` being its highest, so the
+/// screen itself paces the frame cap wherever it can. A ProMotion screen refreshes at the rate
+/// an app asks for, and the swapchain then hands out an image a refresh: the cap is held with
+/// no timer of the game's beside it. Waiting on a timer at 120 Hz instead (`display_paced_wait`)
+/// left a frame only a quarter of the cap's time to be drawn before its refresh: a cap of 60
+/// showed 50 to 58 (the owner's iPhone, 1.1.2's tests). With frame generation, twice the cap:
+/// two frames are shown for each one drawn. Never below 60, every iPhone's own rate: a screen
+/// without ProMotion runs at 60 whatever is asked, so a lower cap is paced by the timer from 60
+/// (`display_paced_wait`, a whole number of refreshes a frame). "Unlimited", a cap at or above
+/// the highest rate, and no rate known: the highest.
+pub fn display_rate_for(framerate_limit: i32, frame_generation: bool, max: f64) -> f64 {
+    if !(1..260).contains(&framerate_limit) || max < 1.0 {
+        return max;
+    }
+    let shown = f64::from(framerate_limit) * if frame_generation { 2.0 } else { 1.0 };
+    shown.clamp(60.0_f64.min(max), max)
+}
+
 /// `Minecraft.runTick`'s frame-limiter step: only limits below 260
 /// (the "unlimited" setting) pace frames.
 pub fn end_frame(
@@ -271,6 +307,446 @@ pub fn end_frame_on_grid(
 ) {
     if framerate_limit < 260 {
         limiter.limit_on_grid(framerate_limit, clock);
+    }
+}
+
+/// Horizon PE: which way an iPhone holds a frame cap that is half its screen's highest rate (a cap
+/// of 60 on a 120 Hz screen): [`CapPacing`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CapMode {
+    /// The screen asked for the cap's own rate ([`display_rate_for`]): it hands out an image a
+    /// refresh, and nothing of the game's waits beside it.
+    #[default]
+    Screen,
+    /// The screen at its highest rate, frames paced by a timer to every other refresh
+    /// ([`display_paced_wait`]), as 1.1.1 did.
+    Timer,
+}
+
+/// No frame counts for this long once a world, a dimension or a pack begins (chunks load, a pack's
+/// programs are made).
+pub const CAP_WARMUP: std::time::Duration = std::time::Duration::from_secs(10);
+/// Nor for this long once a screen over the world closes, the game goes on after a pause, the app
+/// comes back to the front, or the way changes.
+pub const CAP_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+/// A choice is made on the frames of this last while.
+pub const CAP_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
+/// At the cap's rate, frames miss it once one in five takes more than one and a half refreshes:
+/// the screen showed it a refresh late. One hitch (a chunk being made) is not one in five.
+pub const CAP_MISS_SHARE: f64 = 0.2;
+/// At the timer's, frames are light enough to try the screen's way again once nine in ten took no
+/// more than a quarter of the cap's time to get their image: so light that it does not miss.
+pub const CAP_LIGHT_SHARE: f64 = 0.25;
+/// And not before this long on the timer's way.
+pub const CAP_DWELL: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A frame [`CapPacing`] counted.
+#[derive(Clone, Copy, Debug)]
+struct PacedFrame {
+    at: std::time::Instant,
+    /// From the last frame's image to this one's.
+    interval: std::time::Duration,
+    /// From the frame's start (the end of the last one's wait) to its image: the game's own work,
+    /// and the wait for an image while the graphics chip still has the earlier ones.
+    busy: std::time::Duration,
+}
+
+/// Horizon PE: how an iPhone holds a frame cap of half its screen's highest rate (60 on a 120 Hz
+/// screen). Two ways, each right for some frames:
+/// - [`CapMode::Screen`]: the screen at the cap's own rate. Exact while frames fit a refresh (the
+///   timer's way showed 50 to 58 at a cap of 60 on the owner's iPhone). But iOS then gives the
+///   graphics chip only the speed that rate needs, and frames that come close start to miss: each
+///   miss waits a whole refresh. With BSL, 60 became 40 (1.1.2).
+/// - [`CapMode::Timer`]: the screen at its highest rate, frames paced by a timer. A miss costs half
+///   as much and the chip keeps its speed: BSL held 60 at a cap of 60 (1.1.1), and 60 to 70 at a
+///   cap of 120 (1.1.2).
+///
+/// A cap and pack begins with the screen's way and turns to the timer's once its frames miss
+/// ([`CAP_MISS_SHARE`] of [`CAP_WINDOW`]); only frames of a world in play count, and none for a
+/// while after it begins ([`CAP_WARMUP`], [`CAP_SETTLE`]). The timer's way tries the screen's again
+/// only once in a session, when frames are so light that it does not miss ([`CAP_LIGHT_SHARE`],
+/// after [`CAP_DWELL`]); if it misses all the same, the timer's way stays. So a way changes seldom
+/// and not back and forth. The caps and packs on the timer's way are kept between starts
+/// ([`CapPacing::learned`]): with BSL the game begins on it, and nothing changes in play.
+#[derive(Debug, Default)]
+pub struct CapPacing {
+    mode: CapMode,
+    /// The screen's way missed this many times for this cap and pack this session.
+    misses: u32,
+    /// The cap and pack (`""`: none) it is deciding for.
+    context: Option<(i32, String)>,
+    /// What the other caps and packs ended on this session (or begin on, from the last).
+    learned: std::collections::BTreeMap<(i32, String), (CapMode, u32)>,
+    /// The world and dimension: another one begins the warm-up again.
+    scene: Option<u64>,
+    /// No frame counts before this.
+    counts_from: Option<std::time::Instant>,
+    /// The last frame was a world in play.
+    was_counting: bool,
+    frames: std::collections::VecDeque<PacedFrame>,
+    last_image: Option<std::time::Instant>,
+    started: Option<std::time::Instant>,
+    /// When this way began.
+    since: Option<std::time::Instant>,
+}
+
+impl CapPacing {
+    /// Whether it decides for `cap`: half the screen's `highest` rate (the timer then holds it
+    /// exactly, a frame every other refresh), from 60 up, with no frame generation (which presents
+    /// its own frames). Every other cap is paced as before.
+    pub fn applies(cap: i32, frame_generation: bool, highest: f64) -> bool {
+        !frame_generation
+            && (60..260).contains(&cap)
+            && (highest / f64::from(cap) - 2.0).abs() < 0.05
+    }
+
+    pub fn mode(&self) -> CapMode {
+        self.mode
+    }
+
+    /// The rate to ask the screen for.
+    pub fn rate(&self, cap: i32, frame_generation: bool, highest: f64) -> f64 {
+        if Self::applies(cap, frame_generation, highest) && self.mode == CapMode::Timer {
+            highest
+        } else {
+            display_rate_for(cap, frame_generation, highest)
+        }
+    }
+
+    /// The cap and pack (`""`: none) of this frame: another one takes up the way it ended on, or
+    /// the screen's, and waits out a warm-up (a new pack's programs are being made).
+    pub fn context(&mut self, cap: i32, pack: &str, at: std::time::Instant) {
+        if self
+            .context
+            .as_ref()
+            .is_some_and(|(c, p)| *c == cap && p == pack)
+        {
+            return;
+        }
+        if let Some(old) = self.context.take() {
+            self.learned.insert(old, (self.mode, self.misses));
+        }
+        let key = (cap, pack.to_owned());
+        let (mode, misses) = self
+            .learned
+            .get(&key)
+            .copied()
+            .unwrap_or((CapMode::Screen, 0));
+        (self.mode, self.misses) = (mode, misses);
+        self.context = Some(key);
+        self.since = Some(at);
+        self.frames.clear();
+        self.counts_from = Some(at + CAP_WARMUP);
+    }
+
+    /// The frame starts: its wait is over.
+    pub fn started(&mut self, at: std::time::Instant) {
+        self.started = Some(at);
+    }
+
+    /// A frame was handed its image at `acquired`: `counting` when it is of a world in play (no
+    /// screen over it, not paused, the app in front), `scene` its world and dimension. The way to
+    /// pace from here when it changes.
+    pub fn frame(
+        &mut self,
+        acquired: std::time::Instant,
+        counting: bool,
+        scene: u64,
+    ) -> Option<CapMode> {
+        let before = self.mode;
+        let interval = self
+            .last_image
+            .replace(acquired)
+            .map(|at| acquired.saturating_duration_since(at));
+        let busy = self
+            .started
+            .map(|at| acquired.saturating_duration_since(at));
+        if self.scene != Some(scene) {
+            self.scene = Some(scene);
+            self.counts_from = Some(acquired + CAP_WARMUP);
+            self.frames.clear();
+        }
+        if !counting {
+            self.was_counting = false;
+            self.frames.clear();
+            return None;
+        }
+        if !self.was_counting {
+            self.was_counting = true;
+            let settled = acquired + CAP_SETTLE;
+            self.counts_from = Some(self.counts_from.map_or(settled, |from| from.max(settled)));
+        }
+        // Tried once this session and missed all the same: the timer's way stays.
+        if self.counts_from.is_some_and(|from| acquired < from)
+            || (self.mode == CapMode::Timer && self.misses >= 2)
+        {
+            return None;
+        }
+        let (Some(interval), Some(busy), Some((cap, _))) = (interval, busy, &self.context) else {
+            return None;
+        };
+        let refresh = std::time::Duration::from_secs_f64(1.0 / f64::from(*cap));
+        self.frames.push_back(PacedFrame {
+            at: acquired,
+            interval,
+            busy,
+        });
+        while self
+            .frames
+            .front()
+            .is_some_and(|f| acquired.saturating_duration_since(f.at) > CAP_WINDOW)
+        {
+            self.frames.pop_front();
+        }
+        let span = self.frames.front().map_or(std::time::Duration::ZERO, |f| {
+            acquired.saturating_duration_since(f.at)
+        });
+        if span < CAP_WINDOW.mul_f64(0.9) {
+            return None;
+        }
+        match self.mode {
+            CapMode::Screen => {
+                let late = refresh.mul_f64(1.5);
+                let missed = self.frames.iter().filter(|f| f.interval > late).count();
+                if missed as f64 >= CAP_MISS_SHARE * self.frames.len() as f64 {
+                    self.misses = self.misses.saturating_add(1);
+                    self.turn(CapMode::Timer, acquired);
+                }
+            }
+            CapMode::Timer => {
+                let dwelt = self
+                    .since
+                    .is_none_or(|since| acquired.saturating_duration_since(since) >= CAP_DWELL);
+                let mut busy: Vec<std::time::Duration> =
+                    self.frames.iter().map(|f| f.busy).collect();
+                busy.sort_unstable();
+                let ninth = busy[(busy.len() * 9 / 10).min(busy.len() - 1)];
+                if dwelt && ninth <= refresh.mul_f64(CAP_LIGHT_SHARE) {
+                    self.turn(CapMode::Screen, acquired);
+                }
+            }
+        }
+        (self.mode != before).then_some(self.mode)
+    }
+
+    fn turn(&mut self, mode: CapMode, at: std::time::Instant) {
+        self.mode = mode;
+        self.since = Some(at);
+        self.frames.clear();
+        self.counts_from = Some(at + CAP_SETTLE);
+    }
+
+    /// The caps and packs on the timer's way, to keep between starts: a line each,
+    /// `cap<TAB>pack`.
+    pub fn learned(&self) -> String {
+        let mut all = self.learned.clone();
+        if let Some(key) = &self.context {
+            all.insert(key.clone(), (self.mode, self.misses));
+        }
+        all.iter()
+            .filter(|(_, (mode, _))| *mode == CapMode::Timer)
+            .map(|((cap, pack), _)| format!("{cap}\t{pack}\n"))
+            .collect()
+    }
+
+    /// Begins with what [`learned`](Self::learned) kept: each on the timer's way, with its one try
+    /// of the screen's for this session still to come. A line it does not read is left out.
+    pub fn from_learned(text: &str) -> Self {
+        let mut pacing = Self::default();
+        for line in text.lines() {
+            let Some((cap, pack)) = line.trim_end_matches('\r').split_once('\t') else {
+                continue;
+            };
+            let Ok(cap) = cap.parse::<i32>() else {
+                continue;
+            };
+            pacing
+                .learned
+                .insert((cap, pack.to_owned()), (CapMode::Timer, 1));
+        }
+        pacing
+    }
+}
+
+#[cfg(test)]
+mod cap_pacing {
+    use super::{CapMode, CapPacing, display_rate_for};
+    use std::time::{Duration, Instant};
+
+    /// A game at a cap of 60 on a 120 Hz screen, its frames handed their images.
+    struct Run {
+        pacing: CapPacing,
+        start: Instant,
+        ms: f64,
+        /// The world and dimension in play.
+        scene: u64,
+    }
+    impl Run {
+        fn new(pacing: CapPacing, pack: &str) -> Self {
+            let start = Instant::now();
+            let mut run = Self {
+                pacing,
+                start,
+                ms: 0.0,
+                scene: 1,
+            };
+            run.pacing.context(60, pack, start);
+            run
+        }
+        fn at(&self, ms: f64) -> Instant {
+            self.start + Duration::from_secs_f64(ms / 1000.0)
+        }
+        /// `seconds` of frames `intervals` ms apart in turn, each `busy` ms from its start to its
+        /// image, of a world in play or not: when the way changed (seconds from the start).
+        fn play(
+            &mut self,
+            seconds: f64,
+            intervals: &[f64],
+            busy: f64,
+            counting: bool,
+        ) -> Vec<(f64, CapMode)> {
+            let end = self.ms + seconds * 1000.0;
+            let mut turns = Vec::new();
+            let mut i = 0;
+            while self.ms < end {
+                self.ms += intervals[i % intervals.len()];
+                i += 1;
+                let started = self.at(self.ms - busy);
+                self.pacing.started(started);
+                if let Some(mode) = self.pacing.frame(self.at(self.ms), counting, self.scene) {
+                    turns.push((self.ms / 1000.0, mode));
+                }
+            }
+            turns
+        }
+    }
+    const FIT: [f64; 1] = [1000.0 / 60.0];
+    /// BSL on the owner's iPhone at the cap's rate: every other frame a refresh late, 40 a second.
+    const MISSING: [f64; 2] = [1000.0 / 60.0, 2000.0 / 60.0];
+
+    #[test]
+    fn it_decides_only_for_a_cap_of_half_the_screens_highest_rate() {
+        assert!(CapPacing::applies(60, false, 120.0));
+        assert!(CapPacing::applies(60, false, 120.000_3));
+        assert!(!CapPacing::applies(60, true, 120.0), "frame generation");
+        assert!(!CapPacing::applies(60, false, 60.0), "a screen of 60");
+        for cap in [30, 40, 50, 70, 80, 90, 120, 260, 0] {
+            assert!(!CapPacing::applies(cap, false, 120.0), "{cap}");
+        }
+        // Where it does not decide, the screen is asked for what it was before, whatever it learned.
+        let mut timer = CapPacing::from_learned("60\t\n");
+        timer.context(60, "", Instant::now());
+        assert_eq!(timer.mode(), CapMode::Timer);
+        assert_eq!(timer.rate(60, false, 120.0), 120.0);
+        for (cap, generated, highest) in [(60, true, 120.0), (80, false, 120.0), (30, false, 120.0)]
+        {
+            assert_eq!(
+                timer.rate(cap, generated, highest),
+                display_rate_for(cap, generated, highest)
+            );
+        }
+    }
+
+    #[test]
+    fn frames_that_fit_keep_the_screen_at_the_caps_rate() {
+        let mut run = Run::new(CapPacing::default(), "");
+        assert_eq!(run.play(120.0, &FIT, 5.0, true), []);
+        assert_eq!(run.pacing.mode(), CapMode::Screen);
+        assert_eq!(run.pacing.rate(60, false, 120.0), 60.0);
+    }
+
+    #[test]
+    fn frames_that_miss_turn_to_the_timer_once_warmed_up_and_seen_for_a_while() {
+        let mut run = Run::new(CapPacing::default(), "BSL_v8.2.09.zip");
+        let turns = run.play(60.0, &MISSING, 15.0, true);
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        let (when, mode) = turns[0];
+        assert_eq!(mode, CapMode::Timer);
+        // The warm-up (10 s), then most of the window (2.7 s).
+        assert!((12.6..13.2).contains(&when), "{when}");
+        assert_eq!(run.pacing.rate(60, false, 120.0), 120.0);
+        // Heavy frames at the timer's way: it stays, however long.
+        assert_eq!(run.play(600.0, &FIT, 14.0, true), []);
+    }
+
+    #[test]
+    fn a_hitch_a_menu_or_a_new_world_is_no_miss() {
+        let mut run = Run::new(CapPacing::default(), "");
+        // One frame of 300 ms every two seconds (a chunk being made).
+        let mut hitches = vec![1000.0 / 60.0; 119];
+        hitches.push(300.0);
+        assert_eq!(run.play(60.0, &hitches, 5.0, true), []);
+        // Missing frames behind a screen or a pause count for nothing.
+        assert_eq!(run.play(30.0, &MISSING, 15.0, false), []);
+        // Back in play: a second to settle, then they count.
+        let turns = run.play(10.0, &MISSING, 15.0, true);
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        assert!((93.5..94.5).contains(&turns[0].0), "{turns:?}");
+        // A new world or dimension waits out the warm-up again.
+        let mut fresh = Run::new(CapPacing::default(), "");
+        assert_eq!(fresh.play(20.0, &FIT, 5.0, true), []);
+        fresh.scene = 2;
+        let turns = fresh.play(20.0, &MISSING, 15.0, true);
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        assert_eq!(turns[0].1, CapMode::Timer);
+        assert!(turns[0].0 >= 20.0 + 10.0 + 2.6, "{turns:?}");
+    }
+
+    #[test]
+    fn the_screens_way_is_tried_again_once_for_very_light_frames_and_not_after_it_misses() {
+        let mut run = Run::new(CapPacing::default(), "");
+        let first = run.play(20.0, &MISSING, 15.0, true);
+        assert_eq!(first.len(), 1, "{first:?}");
+        // Light frames, but not so light: the timer's way stays.
+        assert_eq!(run.play(60.0, &FIT, 6.0, true), []);
+        // Very light frames: the screen's way again, once they fill the window.
+        let back = run.play(30.0, &FIT, 3.0, true);
+        assert_eq!(back.len(), 1, "{back:?}");
+        assert_eq!(back[0].1, CapMode::Screen);
+        assert!((82.6..84.0).contains(&back[0].0), "{back:?}");
+        // It misses all the same: the timer's way, and it stays for the session.
+        let again = run.play(10.0, &MISSING, 15.0, true);
+        assert_eq!(again.len(), 1, "{again:?}");
+        assert_eq!(again[0].1, CapMode::Timer);
+        assert_eq!(run.play(1200.0, &FIT, 1.0, true), []);
+        // Not too soon either: a timer's way just turned to waits out its dwell.
+        let mut soon = Run::new(CapPacing::default(), "");
+        let turned = soon.play(20.0, &MISSING, 15.0, true)[0].0;
+        let back = soon.play(30.0, &FIT, 1.0, true);
+        assert_eq!(back.len(), 1, "{back:?}");
+        assert!(back[0].0 - turned >= 15.0, "{turned} {back:?}");
+    }
+
+    #[test]
+    fn each_cap_and_pack_keeps_its_own_way_and_it_is_kept_between_starts() {
+        let mut run = Run::new(CapPacing::default(), "BSL_v8.2.09.zip");
+        run.play(20.0, &MISSING, 15.0, true);
+        assert_eq!(run.pacing.mode(), CapMode::Timer);
+        // No pack: the screen's way, its own.
+        let now = run.at(run.ms);
+        run.pacing.context(60, "", now);
+        assert_eq!(run.pacing.mode(), CapMode::Screen);
+        // BSL again: the timer's at once.
+        run.pacing.context(60, "BSL_v8.2.09.zip", now);
+        assert_eq!(run.pacing.mode(), CapMode::Timer);
+        // Kept, and read back at the next start: BSL begins on the timer's way.
+        let kept = run.pacing.learned();
+        assert_eq!(kept, "60\tBSL_v8.2.09.zip\n");
+        let mut next = CapPacing::from_learned(&format!("not a line\nx\ty\n{kept}"));
+        next.context(60, "BSL_v8.2.09.zip", Instant::now());
+        assert_eq!(next.mode(), CapMode::Timer);
+        assert_eq!(next.rate(60, false, 120.0), 120.0);
+        next.context(60, "", Instant::now());
+        assert_eq!(next.mode(), CapMode::Screen);
+        // A file written on Windows reads too.
+        let mut crlf = CapPacing::from_learned("60\tPack\r\n");
+        crlf.context(60, "Pack", Instant::now());
+        assert_eq!(crlf.mode(), CapMode::Timer);
+        // What begins on the timer's way still has its one try of the screen's this session.
+        let mut started = Run::new(CapPacing::from_learned("60\tPack\n"), "Pack");
+        let back = started.play(40.0, &FIT, 2.0, true);
+        assert_eq!(back.len(), 1, "{back:?}");
+        assert_eq!(back[0].1, CapMode::Screen);
     }
 }
 
@@ -310,6 +786,39 @@ mod display_pacing {
         // Nothing to divide by.
         assert_eq!(display_paced_wait(0, 60.0), None);
         assert_eq!(display_paced_wait(60, 0.0), None);
+    }
+
+    #[test]
+    fn the_screen_is_asked_for_the_caps_rate_and_then_paces_it_alone() {
+        use super::display_rate_for;
+        // A cap from 60 to below the screen's highest rate: that rate, which then needs no
+        // wait.
+        for cap in [60, 80, 90] {
+            let rate = display_rate_for(cap, false, 120.0);
+            assert_eq!(rate, f64::from(cap));
+            assert_eq!(display_paced_wait(cap, rate), None, "{cap}");
+        }
+        // Below 60, 60: the timer holds the cap to whole refreshes of it.
+        let ms = |cap| {
+            let wait: Option<Duration> = display_paced_wait(cap, 60.0);
+            wait.map(|wait| (wait.as_secs_f64() * 1e5).round() / 100.0)
+        };
+        for (cap, wait) in [(30, 25.0), (20, 41.67)] {
+            assert_eq!(display_rate_for(cap, false, 120.0), 60.0);
+            assert_eq!(ms(cap), Some(wait), "{cap}");
+        }
+        // A screen of 60 alone is never asked for less.
+        assert_eq!(display_rate_for(30, false, 60.0), 60.0);
+        // Two frames shown for each drawn with frame generation, up to the highest.
+        assert_eq!(display_rate_for(60, true, 120.0), 120.0);
+        assert_eq!(display_rate_for(40, true, 120.0), 80.0);
+        assert_eq!(display_rate_for(90, true, 120.0), 120.0);
+        assert_eq!(display_rate_for(20, true, 120.0), 60.0);
+        // Unlimited, at or above the highest, and nothing known: the highest.
+        assert_eq!(display_rate_for(260, false, 120.0), 120.0);
+        assert_eq!(display_rate_for(120, false, 60.0), 60.0);
+        assert_eq!(display_rate_for(0, false, 120.0), 120.0);
+        assert_eq!(display_rate_for(60, false, 0.0), 0.0);
     }
 }
 
@@ -453,16 +962,14 @@ impl FullscreenState {
         let mode_change = !in_video_screen && self.take_mode_change();
         match request {
             Some(false) => window.set_fullscreen(None),
-            Some(true) => window.set_fullscreen(Some(fullscreen_request(
+            Some(true) => enter_fullscreen(
                 window,
-                exclusive,
-                preferred.as_ref(),
-            ))),
-            None if reapply || mode_change => window.set_fullscreen(Some(fullscreen_request(
+                fullscreen_request(window, exclusive, preferred.as_ref()),
+            ),
+            None if reapply || mode_change => enter_fullscreen(
                 window,
-                exclusive,
-                preferred.as_ref(),
-            ))),
+                fullscreen_request(window, exclusive, preferred.as_ref()),
+            ),
             None => {}
         }
     }
@@ -641,6 +1148,34 @@ fn monitor_current_mode(
         .max_by_key(|m| (m.refresh_rate_millihertz(), m.bit_depth()))
 }
 
+/// `window.set_fullscreen(Some(fullscreen))`. On Windows a maximized window leaves its maximized
+/// state first: winit keeps a maximized window's client area inside the work area, so a
+/// borderless fullscreen kept the taskbar over its bottom and pushed its top off screen (#9984).
+pub fn enter_fullscreen(window: &winit::window::Window, fullscreen: winit::window::Fullscreen) {
+    #[cfg(target_os = "windows")]
+    if window.is_maximized() {
+        window.set_maximized(false);
+    }
+    window.set_fullscreen(Some(fullscreen));
+}
+
+/// Borderless fullscreen on the window's own monitor (the primary one when it has none).
+pub fn borderless_fullscreen(window: &winit::window::Window) -> winit::window::Fullscreen {
+    winit::window::Fullscreen::Borderless(
+        window
+            .current_monitor()
+            .or_else(|| window.primary_monitor()),
+    )
+}
+
+/// A window created fullscreen that the system also marked maximized enters it again
+/// unmaximized ([`enter_fullscreen`]); only Windows does that.
+pub fn settle_created_fullscreen(window: &winit::window::Window, fullscreen: bool) {
+    if cfg!(target_os = "windows") && fullscreen && window.is_maximized() {
+        enter_fullscreen(window, borderless_fullscreen(window));
+    }
+}
+
 /// `Window.applyFullscreen`: the fullscreen the window asks for. Exclusive fullscreen takes
 /// `Monitor.getPreferredVideoMode` (the preferred mode if the monitor has it, else the desktop
 /// mode); a monitor with no usable mode falls back to borderless, as vanilla does.
@@ -650,13 +1185,13 @@ pub fn fullscreen_request(
     preferred: Option<&VideoMode>,
 ) -> winit::window::Fullscreen {
     use winit::window::Fullscreen;
-    if !exclusive {
-        return Fullscreen::Borderless(None);
-    }
-    let Some(monitor) = window
+    let monitor = window
         .current_monitor()
-        .or_else(|| window.primary_monitor())
-    else {
+        .or_else(|| window.primary_monitor());
+    if !exclusive {
+        return Fullscreen::Borderless(monitor);
+    }
+    let Some(monitor) = monitor else {
         return Fullscreen::Borderless(None);
     };
     let wanted = preferred.and_then(|p| {
@@ -666,14 +1201,34 @@ pub fn fullscreen_request(
     });
     match wanted.or_else(|| monitor_current_mode(&monitor)) {
         Some(mode) => Fullscreen::Exclusive(mode),
-        None => Fullscreen::Borderless(None),
+        None => Fullscreen::Borderless(Some(monitor)),
     }
 }
 
-/// Horizon's icon for the window's title bar and the task bar (X11 and Windows; Wayland takes
-/// it from the `horizon.desktop` entry, macOS from the app bundle). `None` if it can't be read.
+/// The PNG the windows show as their icon, given once at startup by the layer that brands the
+/// game (the engine has none of its own).
+static ICON_PNG: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+
+/// Give the windows their icon, a PNG: call it before the first window opens. A second call
+/// keeps the first icon.
+pub fn set_icon_png(png: &'static [u8]) {
+    let _ = ICON_PNG.set(png);
+}
+
+/// The icon given to [`set_icon_png`], if any.
+pub fn icon_png() -> Option<&'static [u8]> {
+    ICON_PNG.get().copied()
+}
+
+/// The icon for the window's title bar and the task bar (X11 and Windows; Wayland takes it from
+/// the `.desktop` entry, macOS from the app bundle). `None` with no icon given, or one that
+/// can't be read.
 pub fn icon() -> Option<winit::window::Icon> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(horizon_theme::ICON_PNG));
+    decode_icon(icon_png()?)
+}
+
+fn decode_icon(png: &[u8]) -> Option<winit::window::Icon> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
     decoder.ignore_checksums(true);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
@@ -686,9 +1241,98 @@ pub fn icon() -> Option<winit::window::Icon> {
     winit::window::Icon::from_rgba(bytes, info.width, info.height).ok()
 }
 
+/// Apply the icon given to [`set_icon_png`] to a window. Windows has a separate taskbar icon slot
+/// from the small window icon; requiring a given icon to decode there prevents a generic taskbar
+/// icon from appearing.
+pub fn with_icon(attributes: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
+    #[cfg(not(target_os = "windows"))]
+    let icon = icon();
+    #[cfg(target_os = "windows")]
+    let icon =
+        icon_png().map(|png| decode_icon(png).expect("the window icon must decode on Windows"));
+
+    let attributes = attributes.with_window_icon(icon.clone());
+    #[cfg(target_os = "windows")]
+    let attributes =
+        winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(attributes, icon);
+    attributes
+}
+
+/// The screen a window is on: its size in physical pixels, its refresh rate where the OS gives
+/// it, and its scale. For `horizon-ctl status` and the performance statistics' `system.display`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Display {
+    pub width: u32,
+    pub height: u32,
+    pub refresh_hz: Option<u32>,
+    pub scale: f64,
+}
+
+/// The screen `window` is on, else the primary one, else the only one: right after the window
+/// is made, Wayland doesn't say yet which screen it is on.
+pub fn monitor(window: &winit::window::Window) -> Option<winit::monitor::MonitorHandle> {
+    let only = || {
+        let mut all = window.available_monitors();
+        all.next().filter(|_| all.next().is_none())
+    };
+    window
+        .current_monitor()
+        .or_else(|| window.primary_monitor())
+        .or_else(only)
+}
+
+/// [`monitor`]'s size, refresh rate and scale.
+pub fn display(window: &winit::window::Window) -> Option<Display> {
+    monitor(window).map(|m| Display {
+        width: m.size().width,
+        height: m.size().height,
+        refresh_hz: m.refresh_rate_millihertz().map(|r| r.div_ceil(1000)),
+        scale: m.scale_factor(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_gui_size_applies_unicode_and_rounds_up() {
+        assert_eq!(
+            GuiSize::new([960, 720], 3, false),
+            GuiSize {
+                scale: 3,
+                size: [320, 240]
+            }
+        );
+        assert_eq!(
+            GuiSize::new([960, 720], 3, true),
+            GuiSize {
+                scale: 4,
+                size: [240, 180]
+            }
+        );
+        assert_eq!(
+            GuiSize::new([1921, 1081], 0, false),
+            GuiSize {
+                scale: 4,
+                size: [481, 271]
+            }
+        );
+        assert_eq!(
+            GuiSize::new([853, 479], 0, true),
+            GuiSize {
+                scale: 2,
+                size: [427, 240]
+            }
+        );
+        assert_eq!(
+            GuiSize::new([3840, 2160], 0, true),
+            GuiSize {
+                scale: 10,
+                size: [384, 216]
+            }
+        );
+    }
 
     #[test]
     fn video_mode_round_trips_the_options_json() {
@@ -722,7 +1366,8 @@ mod tests {
     }
     #[test]
     fn the_window_icon_decodes() {
-        assert!(icon().is_some());
+        assert!(decode_icon(horizon_theme::ICON_PNG).is_some());
+        assert!(decode_icon(b"not a png").is_none());
     }
 
     #[test]

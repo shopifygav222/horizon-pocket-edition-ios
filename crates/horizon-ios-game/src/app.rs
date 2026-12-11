@@ -1,17 +1,47 @@
 //! The app's start, and the event loop's handler: the game, while one runs.
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::WindowId;
 
-/// The stack every event-loop callback runs on, and how much of it must be left before one: the
-/// desktop's main thread has 8 MB; a joining splitscreen player's Game is ~67 KB of it alone.
-const GAME_STACK: usize = 16 << 20;
+/// The stack every event-loop callback runs on, and how much of it must be left before one.
+/// The desktop's and Android's main threads reserve 136 MiB from 0.9.0 (horizon-guest-stack, for
+/// wasm mods, which iOS does not run); 64 MiB is address space only, used as far as the game goes
+/// (built-in mods run on it), and the same as the integrated server's thread here.
+const GAME_STACK: usize = 64 << 20;
 const GAME_STACK_LEFT: usize = 8 << 20;
 
-/// The mod API level this game serves, kept in the program as the desktop's main.rs keeps it.
-static MOD_API_LEVEL: [u8; 27] = horizon_mods::api_level::MARK;
+/// The mark that says this program is the game, kept in it as the desktop's main.rs keeps it
+/// (horizon-official).
+static GAME_IDENTITY: [u8; horizon_mod_package::game_identity::MARK.len()] =
+    horizon_mod_package::game_identity::MARK;
+
+/// What the desktop's mod host installs before the engine starts (horizon-mod-host's
+/// `main_with`), in its order, as Starling's Android library does (android_lib.rs
+/// `install_platform`): the engine's seal, the mods' instrumentation, the engine platform socket
+/// (packages, registration data, parts, profiler) and the render points. Without these the game
+/// stops at its first mod guard ("engine platform socket is not installed").
+fn install_platform() -> Result<(), String> {
+    horizon_engine_slots::install_seal(mod_points::__private::seal)
+        .map_err(|error| format!("engine seal: {error}"))?;
+    mod_platform::__private::initialize()
+        .map_err(|error| format!("mod instrumentation is unavailable: {error}"))?;
+    horizon_engine_slots::install_platform(horizon_engine_slots::Platform {
+        install_packages: mod_platform::__private::install_packages,
+        install_registration_data: mod_platform::__private::install_registration_data,
+        install_parts: mod_platform::__private::install_parts,
+        profiler_is_enabled: mod_platform::__private::profiler::is_enabled,
+        profiler_start: mod_platform::__private::profiler::start,
+        profiler_stop: mod_platform::__private::profiler::stop,
+        profiler_summary: mod_platform::__private::profiler::summary,
+        profiler_firefox_profile: mod_platform::__private::profiler::firefox_profile,
+    })
+    .map_err(|error| error.to_string())?;
+    mod_render::render::install();
+    Ok(())
+}
 
 fn on_game_stack<R>(callback: impl FnOnce() -> R) -> R {
     stacker::maybe_grow(GAME_STACK_LEFT, GAME_STACK, callback)
@@ -86,7 +116,7 @@ fn ram_limit_mb() -> String {
 }
 
 pub fn main() {
-    std::hint::black_box(&MOD_API_LEVEL);
+    std::hint::black_box(&GAME_IDENTITY);
     let (home, private) = folders();
     let _ = std::fs::create_dir_all(&home);
     let _ = std::fs::create_dir_all(&private);
@@ -116,6 +146,10 @@ pub fn main() {
     if let Err(e) = std::env::set_current_dir(&home) {
         eprintln!("Horizon: cannot enter {}: {e}", home.display());
     }
+    // Before the game makes a sound: music from another app plays on beside it.
+    if !horizon_gamecontroller::audio_session::play_beside_others() {
+        eprintln!("Horizon: the audio session is not shared: other apps' sound will stop");
+    }
     horizon_client::ios::install();
     horizon_protocol::install_system_srv_lookup(crate::dns::query_srv);
     horizon_client::ios::set_args(args);
@@ -125,6 +159,17 @@ pub fn main() {
         serde_json::json!({"abi": std::env::consts::ARCH, "system": "ios"}),
     ) {
         eprintln!("Horizon: could not initialize diagnostics: {error}");
+    }
+    // The engine's seal, the mods' instrumentation and platform socket, before anything
+    // registers: once a process.
+    if let Err(error) = install_platform() {
+        eprintln!("Horizon: {error}");
+        return;
+    }
+    // Play with Friends' joining side: without it no invite code joins, and the title's Friends
+    // button stays off. The desktop's program registers it too (horizon-official).
+    if let Err(error) = horizon_hooks::register(&horizon_friends::game::HOOKS) {
+        eprintln!("Horizon: Play with Friends did not register: {error}");
     }
     let event_loop = match EventLoop::new() {
         Ok(event_loop) => event_loop,
@@ -138,6 +183,7 @@ pub fn main() {
         private,
         game: None,
         started: false,
+        closing: false,
     };
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("Horizon: the event loop failed: {e}");
@@ -152,6 +198,9 @@ struct App {
     game: Option<Box<dyn ApplicationHandler>>,
     /// The first start happened (at the first `resumed`).
     started: bool,
+    /// The game ended to start again, which takes a new process: the app closes once the
+    /// notice that says so is answered.
+    closing: bool,
 }
 
 impl App {
@@ -159,18 +208,34 @@ impl App {
     fn start_game(&mut self, event_loop: &ActiveEventLoop) {
         let (home, private) = (self.home.clone(), self.private.clone());
         let game = on_game_stack(|| {
-            horizon_client::entry::start(Default::default(), || {
+            horizon_client::entry::set_after_log(move || {
                 log::info!(
                     "Horizon: iOS, game folder {}, private files {}, arguments {:?}",
                     home.display(),
                     private.display(),
                     horizon_client::ios::args()
                 );
+                // The Simulator's check of voice chat's calls into the system
+                // (tools/ci/ios_simulator_smoke.sh sets this; no player's phone does).
+                if std::env::var_os("HORIZON_VOICE_SELFTEST").is_some() {
+                    for line in horizon_gamecontroller::voice::selftest() {
+                        log::info!("Horizon voice self-test: {line}");
+                    }
+                }
                 // Read from the app's bundle (`assets/`), as Android's from the APK.
                 horizon_client::preparer::put_shader_pack(&home);
                 // The saved Microsoft sign-in renews while the game loads.
                 horizon_client::accounts::resume();
             });
+            // The code mods are the ones this app was built with (iOS runs no code it did not
+            // ship with), loaded as the desktop's mod host loads the ones beside its program.
+            let (entries, slots, native) = crate::built_mods::built();
+            horizon_client::entry::start(
+                native,
+                move |native, launch| horizon_mod_host::load_code(entries, &slots, native, launch),
+                horizon_mod_host::code_runtime(),
+                horizon_client::entry::prepare(),
+            );
             horizon_client::ios::started_game()
         });
         let Some(mut game) = game else {
@@ -201,13 +266,36 @@ impl App {
                 drop(game);
             });
         }
-        // The game ended as it meant to: the recording stops and the session is marked clean.
+        // The game ended as it meant to: its hooks hear it, the recording stops and the
+        // session is marked clean.
+        horizon_client::ios::game_ended();
         horizon_client::performance::stop();
         if !restart {
             horizon_client::diagnostics::finish();
         }
         if restart {
-            self.start_game(event_loop);
+            // The engine registers its mods and seals its tables once a process, so starting
+            // again takes a new one, as Android's restart of its activity is. iOS starts no app
+            // for another: the player opens it again, and the game goes on from what it left
+            // for its next start (the world it was opening, game/starling/world_content.rs).
+            log::info!("Horizon: the game ended to start again: asking to reopen the app");
+            log::logger().flush();
+            let name = horizon_client::APP_NAME;
+            let shown = horizon_gamecontroller::notice(
+                &horizon_client::lang::get_or("pocket.restart.title", "Open %s again")
+                    .replace("%s", name),
+                &horizon_client::lang::get_or(
+                    "pocket.restart.message",
+                    "Your game is saved. %s has to start again to go on, and iOS lets no app \
+                     open itself: tap OK, then open %s again.",
+                )
+                .replace("%s", name),
+                &horizon_client::lang::get_or("gui.ok", "OK"),
+            );
+            if !shown {
+                std::process::exit(0);
+            }
+            self.closing = true;
         } else {
             // Quit Game: the game is over and saved, and iOS has no way for an app to ask to
             // be closed, so the process ends here. Without this the app stayed open on an
@@ -229,14 +317,58 @@ impl App {
             self.after_callback(event_loop);
         }
     }
-}
 
-impl ApplicationHandler for App {
-    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+    /// Runs one event-loop callback with the game, catching a panic before it reaches winit's
+    /// iOS scene methods (which are not wrapped in `catch_unwind`): a Rust panic crossing that
+    /// Objective-C boundary aborts the process (SIGABRT), which is what crashed the app at
+    /// start-up. The panic's message is already in `logs/stderr.log` (the default hook writes
+    /// it); here the game is dropped, a notice says it stopped, and the app closes.
+    fn guard(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        callback: impl FnOnce(&mut App, &ActiveEventLoop),
+    ) {
+        if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| callback(self, event_loop))) {
+            self.crash(payload);
+        }
+    }
+
+    /// What the app does once a callback panicked: the game is gone, so it is let go, the player
+    /// is told, and the app closes (its next start opens a new process, as a restart does).
+    fn crash(&mut self, payload: Box<dyn std::any::Any + Send>) {
+        let message = if let Some(text) = payload.downcast_ref::<&str>() {
+            (*text).to_owned()
+        } else if let Some(text) = payload.downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "no message".to_owned()
+        };
+        log::error!("Horizon: the game panicked and cannot go on: {message}");
+        log::logger().flush();
+        self.game = None;
+        let name = horizon_client::APP_NAME;
+        let shown = horizon_gamecontroller::notice(
+            &horizon_client::lang::get_or("pocket.crashed.title", "%s stopped").replace("%s", name),
+            &horizon_client::lang::get_or(
+                "pocket.crashed.message",
+                "The game ran into something it cannot recover from and has to close. Your game \
+                 is saved; open %s again to go on. If it keeps happening, the log in the app's \
+                 Documents/logs folder says what went wrong.",
+            )
+            .replace("%s", name),
+            &horizon_client::lang::get_or("gui.ok", "OK"),
+        );
+        if !shown {
+            std::process::exit(0);
+        }
+        self.closing = true;
+    }
+
+    fn new_events_inner(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         self.with_game(event_loop, |game| game.new_events(event_loop, cause));
     }
 
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+    fn resumed_inner(&mut self, event_loop: &ActiveEventLoop) {
         if !self.started {
             self.started = true;
             // A 120 Hz screen runs an app at 60 unless the app asks for more.
@@ -250,42 +382,108 @@ impl ApplicationHandler for App {
         self.with_game(event_loop, |game| game.resumed(event_loop));
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: ()) {
+    fn user_event_inner(&mut self, event_loop: &ActiveEventLoop, event: ()) {
         self.with_game(event_loop, |game| game.user_event(event_loop, event));
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+    fn window_event_inner(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: WindowId,
+        event: WindowEvent,
+    ) {
         self.with_game(event_loop, |game| game.window_event(event_loop, id, event));
     }
 
-    fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
+    fn device_event_inner(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: DeviceId,
+        event: DeviceEvent,
+    ) {
         self.with_game(event_loop, |game| game.device_event(event_loop, id, event));
     }
 
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+    fn about_to_wait_inner(&mut self, event_loop: &ActiveEventLoop) {
         // Files other apps handed this one ("Open in", the share sheet): into the import inbox,
         // which the game installs from.
         for file in winit::platform::ios::take_opened_files() {
             horizon_client::ios::put_in_inbox(&file.path);
         }
+        if self.closing {
+            // The notice was answered: the app closes, and its next start goes on.
+            if !horizon_gamecontroller::presenting() {
+                std::process::exit(0);
+            }
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
+                std::time::Instant::now() + std::time::Duration::from_millis(100),
+            ));
+            return;
+        }
         self.with_game(event_loop, |game| game.about_to_wait(event_loop));
     }
 
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+    fn suspended_inner(&mut self, event_loop: &ActiveEventLoop) {
         self.with_game(event_loop, |game| game.suspended(event_loop));
     }
 
-    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+    fn exiting_inner(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(mut game) = self.game.take() {
             on_game_stack(|| game.exiting(event_loop));
         }
     }
 
-    /// iOS is short of memory: the allocators give back every free page now, before iOS ends
-    /// the app for what they keep.
-    fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
+    fn memory_warning_inner(&mut self, event_loop: &ActiveEventLoop) {
         log::warn!("Horizon: iOS is short of memory: freeing what the game does not use");
         horizon_threads::release_free_memory();
         self.with_game(event_loop, |game| game.memory_warning(event_loop));
+    }
+}
+
+impl ApplicationHandler for App {
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        self.guard(event_loop, |app, event_loop| {
+            app.new_events_inner(event_loop, cause)
+        });
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.guard(event_loop, App::resumed_inner);
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: ()) {
+        self.guard(event_loop, |app, event_loop| {
+            app.user_event_inner(event_loop, event)
+        });
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        self.guard(event_loop, |app, event_loop| {
+            app.window_event_inner(event_loop, id, event)
+        });
+    }
+
+    fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
+        self.guard(event_loop, |app, event_loop| {
+            app.device_event_inner(event_loop, id, event)
+        });
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.guard(event_loop, App::about_to_wait_inner);
+    }
+
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.guard(event_loop, App::suspended_inner);
+    }
+
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        self.guard(event_loop, App::exiting_inner);
+    }
+
+    /// iOS is short of memory: the allocators give back every free page now, before iOS ends
+    /// the app for what they keep.
+    fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
+        self.guard(event_loop, App::memory_warning_inner);
     }
 }
