@@ -268,13 +268,13 @@ fn mace_ready(state: &State) -> bool {
         || state.active.as_ref().is_some_and(|playback| playback.clip.name.contains("mace"))
 }
 
-fn body_gait(game: &Game<'_>, state: &State) -> (f32, BodyMovement) {
+fn classify_body_movement(game: &Game<'_>, state: &State) -> BodyMovement {
     let Some(player) = game.player.as_ref() else {
-        return (0.0, BodyMovement::Ground);
+        return BodyMovement::Ground;
     };
     let speed = (player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z)
         .sqrt() as f32;
-    let movement = if player.fall_flying || player.flying {
+    if player.fall_flying || player.flying {
         BodyMovement::Flying
     } else if player.on_climbable {
         BodyMovement::Climbing
@@ -298,7 +298,16 @@ fn body_gait(game: &Game<'_>, state: &State) -> (f32, BodyMovement) {
         BodyMovement::Falling
     } else {
         BodyMovement::Ground
+    }
+}
+
+fn body_gait(game: &Game<'_>, state: &State) -> (f32, BodyMovement) {
+    let Some(player) = game.player.as_ref() else {
+        return (0.0, BodyMovement::Ground);
     };
+    let speed = (player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z)
+        .sqrt() as f32;
+    let movement = classify_body_movement(game, state);
     if !speed.is_finite() {
         return (0.0, movement);
     }
@@ -471,32 +480,7 @@ fn body_movement_clip(game: &Game<'_>, state: &mut State) -> Option<(Arc<Clip>, 
     let speed =
         (player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z).sqrt() as f32;
     let speed = if speed.is_finite() { speed } else { 0.0 };
-    let mace_ready = mace_ready(state);
-    let movement = if player.fall_flying || player.flying {
-        BodyMovement::Flying
-    } else if player.on_climbable {
-        BodyMovement::Climbing
-    } else if player.swimming && player.is_under_water() {
-        BodyMovement::UnderwaterSwimming
-    } else if player.swimming {
-        BodyMovement::SurfaceSwimming
-    } else if player.fluids.was_touching_water && !player.ground.on_ground && speed < 0.04 {
-        BodyMovement::Floating
-    } else if !player.ground.on_ground && player.velocity.y > 0.05 {
-        BodyMovement::Rising
-    } else if !player.ground.on_ground
-        && player.fall_distance > 2.5
-        && player.velocity.y < -0.5
-        && mace_ready
-    {
-        BodyMovement::MaceFalling
-    } else if !player.ground.on_ground && player.fall_distance > 2.5 && player.velocity.y < -0.5 {
-        BodyMovement::Diving
-    } else if !player.ground.on_ground {
-        BodyMovement::Falling
-    } else {
-        BodyMovement::Ground
-    };
+    let movement = classify_body_movement(game, state);
     let strafe = player.applied_input[0];
     let forward = player.applied_input[1];
     let mode = body_motion_mode(movement, player.sprinting, speed, strafe, forward);
