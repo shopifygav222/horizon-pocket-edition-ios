@@ -45,6 +45,7 @@ struct State {
     studio_seek: f32,
     body_motion_mode: Option<&'static str>,
     body_motion_started_age: f32,
+    body_motion_clip: Option<(Arc<Clip>, f32)>,
     body_transition: Option<(Arc<Clip>, f32)>,
 }
 
@@ -53,7 +54,12 @@ enum BodyMovement {
     Ground,
     Rising,
     Falling,
-    Swimming,
+    SurfaceSwimming,
+    UnderwaterSwimming,
+    Floating,
+    Climbing,
+    Diving,
+    MaceFalling,
     Flying,
 }
 
@@ -110,12 +116,40 @@ impl BodyPose for PunchyBodyPose {
                 poses[4][3] += 0.1;
                 poses[5][3] += 0.1;
             }
-            BodyMovement::Swimming => {
+            BodyMovement::SurfaceSwimming => {
                 let stroke = (age * 0.42).sin() * 0.22;
                 poses[2][3] += stroke;
                 poses[3][3] -= stroke;
                 poses[4][3] += (age * 0.42 + 1.2).sin() * 0.16;
                 poses[5][3] -= (age * 0.42 + 1.2).sin() * 0.16;
+            }
+            BodyMovement::UnderwaterSwimming => {
+                let stroke = (age * 0.34).sin() * 0.3;
+                poses[1][3] -= 0.12;
+                poses[2][3] += stroke;
+                poses[3][3] -= stroke;
+                poses[4][3] += (age * 0.34 + 1.2).sin() * 0.22;
+                poses[5][3] -= (age * 0.34 + 1.2).sin() * 0.22;
+            }
+            BodyMovement::Floating => {
+                let drift = (age * 0.08).sin() * 0.025;
+                poses[1][3] += 0.02;
+                poses[2][3] += drift;
+                poses[3][3] -= drift;
+            }
+            BodyMovement::Climbing => {
+                let reach = (age * 0.5).sin() * 0.28;
+                poses[2][3] += reach;
+                poses[3][3] -= reach;
+                poses[4][3] -= reach * 0.8;
+                poses[5][3] += reach * 0.8;
+            }
+            BodyMovement::Diving | BodyMovement::MaceFalling => {
+                poses[1][3] += 0.28;
+                poses[2][3] -= 0.36;
+                poses[3][3] -= 0.36;
+                poses[2][5] += 0.16;
+                poses[3][5] -= 0.16;
             }
             BodyMovement::Flying => {
                 poses[2][3] -= 0.18;
@@ -233,19 +267,27 @@ fn body_gait(game: &Game<'_>) -> (f32, BodyMovement) {
     let Some(player) = game.player.as_ref() else {
         return (0.0, BodyMovement::Ground);
     };
+    let speed = (player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z)
+        .sqrt() as f32;
     let movement = if player.fall_flying || player.flying {
         BodyMovement::Flying
+    } else if player.on_climbable {
+        BodyMovement::Climbing
+    } else if player.swimming && player.is_under_water() {
+        BodyMovement::UnderwaterSwimming
     } else if player.swimming {
-        BodyMovement::Swimming
+        BodyMovement::SurfaceSwimming
+    } else if player.fluids.was_touching_water && !player.ground.on_ground && speed < 0.04 {
+        BodyMovement::Floating
     } else if !player.ground.on_ground && player.velocity.y > 0.05 {
         BodyMovement::Rising
+    } else if !player.ground.on_ground && player.fall_distance > 2.5 && player.velocity.y < -0.5 {
+        BodyMovement::Diving
     } else if !player.ground.on_ground {
         BodyMovement::Falling
     } else {
         BodyMovement::Ground
     };
-    let speed = (player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z)
-        .sqrt() as f32;
     if !speed.is_finite() {
         return (0.0, movement);
     }
@@ -298,7 +340,16 @@ fn body_motion_candidates(
 ) -> &'static [&'static str] {
     match movement {
         BodyMovement::Flying => &["punchy_moves_flight", "elytra_flight", "flight"],
-        BodyMovement::Swimming => &["swiming", "swiming_above", "swimming", "swim"],
+        BodyMovement::SurfaceSwimming => {
+            &["swiming_above", "new_walk_on_water_loop", "walk_on_water_loop", "swimming_surface"]
+        },
+        BodyMovement::UnderwaterSwimming => {
+            &["swiming", "rowing", "crawl", "swimming_underwater", "swim"]
+        },
+        BodyMovement::Floating => &["punchy_moves_float", "floating", "float"],
+        BodyMovement::Climbing => &["punchy_moves_climb", "climb", "climb2"],
+        BodyMovement::Diving => &["punchy_moves_dive", "dive", "fall_dive", "falling_in_water"],
+        BodyMovement::MaceFalling => &["punchy_moves_mace_fall", "mace_fall", "attack_mace"],
         BodyMovement::Rising => &["punchy_moves_jump", "hoprun", "hop_run", "jump"],
         BodyMovement::Falling => &["punchy_moves_fall", "falling", "fall"],
         BodyMovement::Ground if speed > 0.04 && sprinting && strafe > 0.1 => {
@@ -336,7 +387,12 @@ fn body_motion_mode(
 ) -> &'static str {
     match movement {
         BodyMovement::Flying => "flight",
-        BodyMovement::Swimming => "swim",
+        BodyMovement::SurfaceSwimming => "surface_swim",
+        BodyMovement::UnderwaterSwimming => "underwater_swim",
+        BodyMovement::Floating => "float",
+        BodyMovement::Climbing => "climb",
+        BodyMovement::Diving => "dive",
+        BodyMovement::MaceFalling => "mace_fall",
         BodyMovement::Rising => "jump",
         BodyMovement::Falling => "fall",
         BodyMovement::Ground if speed <= 0.04 => "idle",
@@ -370,12 +426,28 @@ fn body_movement_clip(game: &Game<'_>, state: &mut State) -> Option<(Arc<Clip>, 
     let speed =
         (player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z).sqrt() as f32;
     let speed = if speed.is_finite() { speed } else { 0.0 };
+    let mace_ready = state.last_items.iter().any(|item| item == "minecraft:mace")
+        || state.active.as_ref().is_some_and(|playback| playback.clip.name.contains("mace"));
     let movement = if player.fall_flying || player.flying {
         BodyMovement::Flying
+    } else if player.on_climbable {
+        BodyMovement::Climbing
+    } else if player.swimming && player.is_under_water() {
+        BodyMovement::UnderwaterSwimming
     } else if player.swimming {
-        BodyMovement::Swimming
+        BodyMovement::SurfaceSwimming
+    } else if player.fluids.was_touching_water && !player.ground.on_ground && speed < 0.04 {
+        BodyMovement::Floating
     } else if !player.ground.on_ground && player.velocity.y > 0.05 {
         BodyMovement::Rising
+    } else if !player.ground.on_ground
+        && player.fall_distance > 2.5
+        && player.velocity.y < -0.5
+        && mace_ready
+    {
+        BodyMovement::MaceFalling
+    } else if !player.ground.on_ground && player.fall_distance > 2.5 && player.velocity.y < -0.5 {
+        BodyMovement::Diving
     } else if !player.ground.on_ground {
         BodyMovement::Falling
     } else {
@@ -408,13 +480,46 @@ fn body_movement_clip(game: &Game<'_>, state: &mut State) -> Option<(Arc<Clip>, 
         .map(|clip| (clip, state.body_motion_started_age))
 }
 
-fn body_clip_part_rotations(playback: &Playback, alpha: f32) -> Option<([Vec3; 2], f32)> {
+fn body_clip_part_rotations(playback: &Playback, alpha: f32) -> Option<([Vec3; 6], f32)> {
     authored_body_part_rotations(
         &playback.clip,
         playback.time_at(alpha),
         playback.expression_at(alpha),
     )
     .map(|rotations| (rotations, playback.weight * playback.out_weight))
+}
+
+fn clip_camera_angles(clip: &Clip, time: f32, expression: f32) -> Option<(f32, f32)> {
+    let track = clip.tracks.get("camera")?;
+    if track.rotation.is_empty() {
+        return None;
+    }
+    let angles = clip.sample("camera", time, expression).euler;
+    Some((angles.y, angles.x))
+}
+
+fn active_camera_angles(game: &Game<'_>, state: &State) -> (f32, f32) {
+    let mut result = (0.0, 0.0);
+    if let Some(playback) = state.active.as_ref() {
+        if let Some((yaw, pitch)) = clip_camera_angles(
+            &playback.clip,
+            playback.time_at(state.render_alpha),
+            playback.expression_at(state.render_alpha),
+        ) {
+            let weight = (playback.weight * playback.out_weight).clamp(0.0, 1.0);
+            result.0 += yaw * weight;
+            result.1 += pitch * weight;
+        }
+    }
+    if let Some((clip, start_age)) = state.body_motion_clip.as_ref() {
+        let age = game.player_model.as_ref().map_or(state.tick as f32, |model| model.age as f32);
+        let time = clip.local_time((age - *start_age).max(0.0) / 20.0);
+        if let Some((yaw, pitch)) = clip_camera_angles(clip, time, time) {
+            result.0 += yaw;
+            result.1 += pitch;
+        }
+    }
+    (result.0.clamp(-45.0, 45.0), result.1.clamp(-35.0, 35.0))
 }
 
 fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
@@ -425,6 +530,7 @@ fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
         .as_ref()
         .and_then(|playback| body_clip_part_rotations(playback, state.render_alpha));
     let movement_clip = body_movement_clip(game, state);
+    state.body_motion_clip = movement_clip.clone();
     let Some(model) = game.player_model.as_mut() else {
         state.body_installed = None;
         return;
@@ -679,6 +785,7 @@ pub(super) fn tick(game: &mut Game<'_>) {
             s.studio_seek = 0.0;
             s.body_motion_mode = None;
             s.body_motion_started_age = 0.0;
+            s.body_motion_clip = None;
             s.body_transition = None;
             s.previous_swings = game.swings_started;
         });
@@ -947,31 +1054,33 @@ pub(super) fn camera_pose(game: &Game<'_>, yaw: &mut f32, pitch: &mut f32) {
     } else {
         0.0
     };
-    let (action_yaw, action_active) = if auto_frame {
+    let (action_yaw, action_active, clip_angles) = if auto_frame {
         STATE.with(|state| {
             let state = state.borrow();
             (
                 active_action_yaw(&state),
                 is_framing_action(state.active.as_ref()),
+                active_camera_angles(game, &state),
             )
         })
     } else {
-        (0.0, false)
+        (0.0, false, (0.0, 0.0))
     };
     let mirror = if game.camera_type.is_mirrored() { -1.0 } else { 1.0 };
-    let yaw_offset = framing_yaw_offset(manual_yaw, strafe * mirror, action_yaw * mirror);
+    let yaw_offset =
+        framing_yaw_offset(manual_yaw, strafe * mirror, action_yaw * mirror) + clip_angles.0 * mirror;
     let (key, _, default, _, min, max) = CAMERA_PITCH;
     let manual_pitch = arm_number(game, key, default).clamp(min, max);
     let player = game.player.as_ref();
-    let pitch_offset = framing_pitch_offset(
+    let pitch_offset = (framing_pitch_offset(
         manual_pitch,
         auto_frame && action_active,
         player.is_some_and(|p| p.fall_flying || p.flying),
         player.is_some_and(|p| p.swimming),
         player.is_some_and(|p| p.jumping || (!p.ground.on_ground && p.velocity.y > 0.05)),
         player.is_some_and(|p| !p.ground.on_ground && p.fall_distance > 0.2),
-    )
-    .clamp(min, max);
+    ) + clip_angles.1)
+        .clamp(min, max);
     let now = std::time::Instant::now();
     let (yaw_offset, pitch_offset) = CAMERA_ANGLES.with(|angles| {
         let mut angles = angles.borrow_mut();
@@ -1201,7 +1310,7 @@ fn scaled_camera_distance(base: f32, multiplier: f32) -> f32 {
 mod camera_tests {
     use super::{
         action, action_hand_yaw, authored_body_part_rotations, body_motion_candidates,
-        body_motion_mode, body_transition_candidates, first_person_arm_motion,
+        body_motion_mode, body_transition_candidates, clip_camera_angles, first_person_arm_motion,
         merge_resource_pack_animations, first_person_gait, framing_pitch_offset, framing_yaw_offset,
         is_framing_action_name,
         offset_camera_angles, reset_animation_state, scaled_camera_distance, smooth_towards,
@@ -1342,10 +1451,13 @@ mod camera_tests {
     #[test]
     fn body_animation_samples_authored_player_part_rotations() {
         let clips = punchy_engine::load_clips(
-            br#"{"animations":{"action":{"animation_length":1,"effects":"use_keyframes_v2","bones":{"head":{"rotation":{"0":[0,0,0],"1":[0,0,90]}},"right_arm":{"rotation":{"0":[0,0,0],"1":[90,0,0]}},"left_arm":{"rotation":{"0":[0,0,0],"1":[0,90,0]}}}}}}"#,
+            br#"{"animations":{"action":{"animation_length":1,"effects":"use_keyframes_v2","bones":{"camera":{"rotation":{"0":[0,0,0],"1":[10,20,0]}},"head":{"rotation":{"0":[0,0,0],"1":[0,0,90]}},"right_arm":{"rotation":{"0":[0,0,0],"1":[90,0,0]}},"left_arm":{"rotation":{"0":[0,0,0],"1":[0,90,0]}}}}}}"#,
         )
         .unwrap();
         let rotations = authored_body_part_rotations(&clips["action"], 0.5, 0.5).unwrap();
+        let camera = clip_camera_angles(&clips["action"], 0.5, 0.5).unwrap();
+        assert!((camera.0 - 10.0).abs() < 1e-5);
+        assert!((camera.1 - 5.0).abs() < 1e-5);
         assert!((rotations[0].z - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
         assert!((rotations[2].x - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
         assert!((rotations[3].y - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
@@ -1356,8 +1468,28 @@ mod camera_tests {
     #[test]
     fn body_motion_clips_follow_swimming_air_and_strafe_states() {
         assert_eq!(
-            body_motion_candidates(BodyMovement::Swimming, false, 0.0, 0.0, 0.0)[0],
+            body_motion_candidates(BodyMovement::UnderwaterSwimming, false, 0.0, 0.0, 0.0)[0],
             "swiming"
+        );
+        assert_eq!(
+            body_motion_candidates(BodyMovement::SurfaceSwimming, false, 0.0, 0.0, 0.0)[0],
+            "swiming_above"
+        );
+        assert_eq!(
+            body_motion_candidates(BodyMovement::Floating, false, 0.0, 0.0, 0.0)[0],
+            "punchy_moves_float"
+        );
+        assert_eq!(
+            body_motion_candidates(BodyMovement::Climbing, false, 0.0, 0.0, 0.0)[0],
+            "punchy_moves_climb"
+        );
+        assert_eq!(
+            body_motion_candidates(BodyMovement::Diving, false, 0.0, 0.0, 0.0)[0],
+            "punchy_moves_dive"
+        );
+        assert_eq!(
+            body_motion_candidates(BodyMovement::MaceFalling, false, 0.0, 0.0, 0.0)[0],
+            "punchy_moves_mace_fall"
         );
         assert_eq!(
             body_motion_candidates(BodyMovement::Rising, false, 0.0, 0.0, 0.0)[0],
@@ -1382,6 +1514,10 @@ mod camera_tests {
         assert_eq!(
             body_motion_mode(BodyMovement::Ground, true, 0.3, 0.5, 1.0),
             "sprint_left"
+        );
+        assert_eq!(
+            body_motion_mode(BodyMovement::MaceFalling, false, 0.0, 0.0, 0.0),
+            "mace_fall"
         );
         assert_eq!(
             body_transition_candidates("idle", "sprint")[0],
@@ -1481,7 +1617,7 @@ mod camera_tests {
         let mut poses = rest;
         let swim = PunchyBodyPose {
             gait: 0.0,
-            movement: BodyMovement::Swimming,
+            movement: BodyMovement::SurfaceSwimming,
             active: None,
             authored_parts: None,
             movement_clip: None,
