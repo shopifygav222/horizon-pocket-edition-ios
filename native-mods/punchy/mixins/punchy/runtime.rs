@@ -68,9 +68,9 @@ struct PunchyBodyPose {
     gait: f32,
     movement: BodyMovement,
     active: Option<(BodyAction, bool, f32)>,
-    /// Clip-authored arm Euler deltas in radians, sampled from the active
-    /// Punchy animation and layered over Horizon's third-person arm pose.
-    authored_arms: Option<([Vec3; 2], f32)>,
+    /// Clip-authored player-part Euler deltas in radians, sampled from the
+    /// active Punchy animation and layered over Horizon's third-person pose.
+    authored_parts: Option<([Vec3; 6], f32)>,
     movement_clip: Option<Arc<Clip>>,
 }
 
@@ -121,36 +121,34 @@ impl BodyPose for PunchyBodyPose {
                 poses[3][5] -= 0.28;
             }
         }
-        let movement_arms = self.movement_clip.as_ref().and_then(|clip| {
+        let movement_parts = self.movement_clip.as_ref().and_then(|clip| {
             let time = clip.local_time(age.max(0.0) / 20.0);
-            authored_body_arm_rotations(clip, time, time)
+            authored_body_part_rotations(clip, time, time)
         });
         let mut changed = gait > 0.0 || !matches!(self.movement, BodyMovement::Ground);
-        if let Some(rotations) = movement_arms {
+        if let Some(rotations) = movement_parts {
             for (index, rotation) in rotations.into_iter().enumerate() {
                 if rotation.is_finite() {
-                    let arm = index + 2;
-                    poses[arm][3] += rotation.x * 0.35;
-                    poses[arm][4] += rotation.y * 0.35;
-                    poses[arm][5] += rotation.z * 0.35;
+                    poses[index][3] += rotation.x * 0.35;
+                    poses[index][4] += rotation.y * 0.35;
+                    poses[index][5] += rotation.z * 0.35;
                     changed = true;
                 }
             }
         }
-        let authored_arms = self.authored_arms;
-        if let Some((rotations, weight)) = authored_arms {
+        let authored_parts = self.authored_parts;
+        if let Some((rotations, weight)) = authored_parts {
             let weight = if weight.is_finite() { weight.clamp(0.0, 1.0) } else { 0.0 };
             for (index, rotation) in rotations.into_iter().enumerate() {
                 if rotation.is_finite() {
-                    let arm = index + 2;
-                    poses[arm][3] += rotation.x * weight;
-                    poses[arm][4] += rotation.y * weight;
-                    poses[arm][5] += rotation.z * weight;
+                    poses[index][3] += rotation.x * weight;
+                    poses[index][4] += rotation.y * weight;
+                    poses[index][5] += rotation.z * weight;
                     changed |= weight > 0.0;
                 }
             }
         }
-        if authored_arms.is_none() {
+        if authored_parts.is_none() {
             if let Some((action, left, weight)) = self.active {
                 let weight = if weight.is_finite() {
                     weight.clamp(0.0, 1.0)
@@ -264,14 +262,17 @@ fn body_gait(game: &Game<'_>) -> (f32, BodyMovement) {
     (gait, movement)
 }
 
-fn authored_body_arm_rotations(
+fn authored_body_part_rotations(
     clip: &Clip,
     time: f32,
     expression: f32,
-) -> Option<[Vec3; 2]> {
-    let mut rotations = [Vec3::ZERO; 2];
+) -> Option<[Vec3; 6]> {
+    let mut rotations = [Vec3::ZERO; 6];
     let mut found = false;
-    for (index, bone) in ["right_arm", "left_arm"].into_iter().enumerate() {
+    for (index, bone) in ["head", "body", "right_arm", "left_arm", "right_leg", "left_leg"]
+        .into_iter()
+        .enumerate()
+    {
         let Some(track) = clip.tracks.get(bone) else {
             continue;
         };
@@ -350,8 +351,8 @@ fn body_movement_clip(game: &Game<'_>, state: &State) -> Option<Arc<Clip>> {
     .find_map(|name| state.clips.get(*name).cloned())
 }
 
-fn body_clip_arm_rotations(playback: &Playback, alpha: f32) -> Option<([Vec3; 2], f32)> {
-    authored_body_arm_rotations(
+fn body_clip_part_rotations(playback: &Playback, alpha: f32) -> Option<([Vec3; 2], f32)> {
+    authored_body_part_rotations(
         &playback.clip,
         playback.time_at(alpha),
         playback.expression_at(alpha),
@@ -362,10 +363,10 @@ fn body_clip_arm_rotations(playback: &Playback, alpha: f32) -> Option<([Vec3; 2]
 fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
     let (gait, movement) = body_gait(game);
     let active = body_action(state);
-    let authored_arms = state
+    let authored_parts = state
         .active
         .as_ref()
-        .and_then(|playback| body_clip_arm_rotations(playback, state.render_alpha));
+        .and_then(|playback| body_clip_part_rotations(playback, state.render_alpha));
     let movement_clip = body_movement_clip(game, state);
     let Some(model) = game.player_model.as_mut() else {
         state.body_installed = None;
@@ -382,7 +383,7 @@ fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
         state.body_installed = None;
         return;
     }
-    if gait <= 0.0 && active.is_none() && authored_arms.is_none() && movement_clip.is_none() {
+    if gait <= 0.0 && active.is_none() && authored_parts.is_none() && movement_clip.is_none() {
         model.emote = None;
         state.body_installed = None;
         return;
@@ -391,7 +392,7 @@ fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
         gait,
         movement,
         active,
-        authored_arms,
+        authored_parts,
         movement_clip,
     }) as Arc<dyn BodyPose>;
     model.emote = Some(pose.clone());
@@ -1139,7 +1140,7 @@ fn scaled_camera_distance(base: f32, multiplier: f32) -> f32 {
 #[cfg(test)]
 mod camera_tests {
     use super::{
-        action, action_hand_yaw, authored_body_arm_rotations, body_motion_candidates,
+        action, action_hand_yaw, authored_body_part_rotations, body_motion_candidates,
         first_person_arm_motion, merge_resource_pack_animations,
         first_person_gait, framing_pitch_offset, framing_yaw_offset, is_framing_action_name,
         offset_camera_angles, reset_animation_state, scaled_camera_distance, smooth_towards,
@@ -1219,7 +1220,7 @@ mod camera_tests {
             gait: 0.2,
             movement: BodyMovement::Ground,
             active: None,
-            authored_arms: None,
+            authored_parts: None,
             movement_clip: None,
         });
         let mut state = State {
@@ -1278,16 +1279,17 @@ mod camera_tests {
     }
 
     #[test]
-    fn body_animation_samples_authored_arm_channels_in_radians() {
+    fn body_animation_samples_authored_player_part_rotations() {
         let clips = punchy_engine::load_clips(
-            br#"{"animations":{"action":{"animation_length":1,"effects":"use_keyframes_v2","bones":{"right_arm":{"rotation":{"0":[0,0,0],"1":[90,0,0]}},"left_arm":{"rotation":{"0":[0,0,0],"1":[0,90,0]}}}}}}"#,
+            br#"{"animations":{"action":{"animation_length":1,"effects":"use_keyframes_v2","bones":{"head":{"rotation":{"0":[0,0,0],"1":[0,0,90]}},"right_arm":{"rotation":{"0":[0,0,0],"1":[90,0,0]}},"left_arm":{"rotation":{"0":[0,0,0],"1":[0,90,0]}}}}}}"#,
         )
         .unwrap();
-        let rotations = authored_body_arm_rotations(&clips["action"], 0.5, 0.5).unwrap();
-        assert!((rotations[0].x - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
-        assert!((rotations[1].y - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
-        assert_eq!(rotations[0].y, 0.0);
-        assert_eq!(rotations[1].x, 0.0);
+        let rotations = authored_body_part_rotations(&clips["action"], 0.5, 0.5).unwrap();
+        assert!((rotations[0].z - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
+        assert!((rotations[2].x - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
+        assert!((rotations[3].y - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
+        assert_eq!(rotations[2].y, 0.0);
+        assert_eq!(rotations[3].x, 0.0);
     }
 
     #[test]
@@ -1329,7 +1331,7 @@ mod camera_tests {
             gait: 0.0,
             movement: BodyMovement::Ground,
             active: None,
-            authored_arms: None,
+            authored_parts: None,
             movement_clip: Some(Arc::new(clips["move"].clone())),
         };
         assert!(pose.pose(10.0, &[[0.0; 9]; 6], &mut poses));
@@ -1346,7 +1348,7 @@ mod camera_tests {
             gait: 0.0,
             movement: BodyMovement::Ground,
             active: Some((BodyAction::Attack, false, 1.0)),
-            authored_arms: None,
+            authored_parts: None,
             movement_clip: None,
         };
         assert!(pose.pose(0.0, &rest, &mut poses));
@@ -1358,7 +1360,7 @@ mod camera_tests {
             gait: 1.0,
             movement: BodyMovement::Ground,
             active: None,
-            authored_arms: None,
+            authored_parts: None,
             movement_clip: None,
         };
         assert!(pose.pose(std::f32::consts::FRAC_PI_2 / 0.55, &rest, &mut poses));
@@ -1371,7 +1373,7 @@ mod camera_tests {
             gait: 0.0,
             movement: BodyMovement::Ground,
             active: Some((BodyAction::Bow, false, 1.0)),
-            authored_arms: None,
+            authored_parts: None,
             movement_clip: None,
         };
         assert!(bow.pose(0.0, &rest, &mut poses));
@@ -1383,8 +1385,15 @@ mod camera_tests {
             gait: 0.0,
             movement: BodyMovement::Ground,
             active: Some((BodyAction::Attack, false, 1.0)),
-            authored_arms: Some((
-                [glam::Vec3::new(0.2, -0.1, 0.3), glam::Vec3::new(-0.4, 0.5, -0.6)],
+            authored_parts: Some((
+                [
+                    glam::Vec3::new(0.6, 0.2, -0.3),
+                    glam::Vec3::ZERO,
+                    glam::Vec3::new(0.2, -0.1, 0.3),
+                    glam::Vec3::new(-0.4, 0.5, -0.6),
+                    glam::Vec3::ZERO,
+                    glam::Vec3::ZERO,
+                ],
                 0.5,
             )),
             movement_clip: None,
@@ -1393,13 +1402,14 @@ mod camera_tests {
         assert!((poses[2][3] - 0.1).abs() < 1e-6);
         assert!((poses[2][4] + 0.05).abs() < 1e-6);
         assert!((poses[3][5] + 0.3).abs() < 1e-6);
+        assert!((poses[0][3] - 0.3).abs() < 1e-6);
 
         let mut poses = rest;
         let swim = PunchyBodyPose {
             gait: 0.0,
             movement: BodyMovement::Swimming,
             active: None,
-            authored_arms: None,
+            authored_parts: None,
             movement_clip: None,
         };
         assert!(swim.pose(std::f32::consts::FRAC_PI_2 / 0.42, &rest, &mut poses));
@@ -1411,7 +1421,7 @@ mod camera_tests {
             gait: 0.0,
             movement: BodyMovement::Flying,
             active: None,
-            authored_arms: None,
+            authored_parts: None,
             movement_clip: None,
         };
         assert!(flight.pose(0.0, &rest, &mut poses));
