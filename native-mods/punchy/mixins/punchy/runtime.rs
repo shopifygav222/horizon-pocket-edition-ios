@@ -296,6 +296,11 @@ const ARM_SETTINGS: [(&str, &str, f32, f32, f32, f32); 5] = [
 const ITEM_SCALE: (&str, &str, f32, f32, f32, f32) =
     ("item_scale", "Held item size", 1.0, 0.1, 0.5, 1.5);
 
+// Punchy! Moves' camera placement begins with a player-tunable third-person distance.
+// The game's collision rays still clip this requested distance against the world.
+const CAMERA_DISTANCE: (&str, &str, f32, f32, f32, f32) =
+    ("camera_distance", "Third-person camera distance", 1.0, 0.25, 0.5, 2.5);
+
 pub(super) fn held_item_scale(game: &Game<'_>) -> f32 {
     let (key, _, default, _, min, max) = ITEM_SCALE;
     arm_number(game, key, default).clamp(min, max)
@@ -306,6 +311,41 @@ fn arm_number(game: &Game<'_>, key: &str, default: f32) -> f32 {
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|v| v.is_finite())
         .unwrap_or(default)
+}
+
+pub(super) fn camera_distance(game: &Game<'_>, distance: &mut f32) {
+    if !enabled(game) || game.camera_type.is_first_person() {
+        return;
+    }
+    let (key, _, default, _, min, max) = CAMERA_DISTANCE;
+    let multiplier = arm_number(game, key, default).clamp(min, max);
+    *distance = scaled_camera_distance(*distance, multiplier);
+}
+
+fn scaled_camera_distance(base: f32, multiplier: f32) -> f32 {
+    if !base.is_finite() || !multiplier.is_finite() {
+        return base;
+    }
+    (base * multiplier).clamp(0.0, 1024.0)
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::scaled_camera_distance;
+
+    #[test]
+    fn camera_multiplier_is_bounded_and_preserves_vanilla_distance_at_one() {
+        assert_eq!(scaled_camera_distance(4.0, 1.0), 4.0);
+        assert_eq!(scaled_camera_distance(4.0, 1.5), 6.0);
+        assert_eq!(scaled_camera_distance(800.0, 2.5), 1024.0);
+        assert_eq!(scaled_camera_distance(4.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn camera_multiplier_leaves_invalid_input_alone() {
+        assert!(scaled_camera_distance(f32::NAN, 1.0).is_nan());
+        assert_eq!(scaled_camera_distance(4.0, f32::INFINITY), 4.0);
+    }
 }
 
 pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
@@ -325,6 +365,8 @@ pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
         buttons.push(format!("{label}: {:.3}", arm_number(game, key, default)));
     }
     let (key, label, default, ..) = ITEM_SCALE;
+    buttons.push(format!("{label}: {:.2}×", arm_number(game, key, default)));
+    let (key, label, default, ..) = CAMERA_DISTANCE;
     buttons.push(format!("{label}: {:.2}×", arm_number(game, key, default)));
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -366,6 +408,12 @@ pub(super) fn click(game: &Game<'_>, button: usize) {
         9 => {
             let (key, _, default, step, min, max) = ITEM_SCALE;
             let value = held_item_scale(game) + step;
+            let value = if value > max + 1e-4 { min } else { value };
+            game.native_set_setting(ID, key, &format!("{value:.2}"));
+        }
+        10 => {
+            let (key, _, default, step, min, max) = CAMERA_DISTANCE;
+            let value = arm_number(game, key, default) + step;
             let value = if value > max + 1e-4 { min } else { value };
             game.native_set_setting(ID, key, &format!("{value:.2}"));
         }

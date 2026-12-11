@@ -1,6 +1,6 @@
 [mod]
 id = "punchy"
-version = "0.1.6"
+version = "0.1.7"
 priority = 100
 
 [compatibility]
@@ -92,3 +92,14 @@ kind = "HEAD"
 target = "horizon_client::game::remote::Game<'_>::remote_mining"
 helper = "mining.rs"
 bindings = [{ name="game", ty="&crate::game::Game<'_>", value="&*self" },{ name="start", ty="bool", value="start" }]
+
+# First third-person framing control: user distance multiplier before Horizon's collision clip.
+[[injection]]
+id = "third_person_camera_distance"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::native_camera_distance"
+helper = "camera_distance.rs"
+bindings = [
+  { name="game", ty="&crate::game::Game<'_>", value="&*self" },
+  { name="distance", ty="&mut f32", value="&mut *distance" },
+]
