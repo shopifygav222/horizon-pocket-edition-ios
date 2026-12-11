@@ -1163,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn buckets_and_vanilla_throwables_resolve_to_distinct_use_kinds() {
+    fn buckets_throwables_and_fishing_rods_resolve_to_distinct_use_kinds() {
         assert_eq!(ItemKind::from_id("minecraft:water_bucket"), ItemKind::Bucket);
         assert_eq!(ItemKind::from_id("powder_snow_bucket"), ItemKind::Bucket);
         assert_eq!(ItemKind::from_id("minecraft:snowball"), ItemKind::Throwable);
@@ -1198,27 +1198,41 @@ mod tests {
     }
 
     #[test]
-    fn held_bucket_or_throwable_use_does_not_restart_after_one_shot_finishes() {
-        let mut machine = ActionMachine::default();
-        let mut input = Input {
-            use_down: true,
-            using: Some(UseState { kind: ItemKind::Throwable, ..Default::default() }),
-            ..Default::default()
-        };
-        let first = selected(machine.tick(&input, &Catalog(&["throw_item"])).unwrap());
-        assert_eq!(first.kind, ActionKind::Throw);
+    fn held_bucket_throwable_and_rod_use_does_not_restart_one_shot_clips() {
+        for (item, action_kind) in [
+            (ItemKind::Bucket, ActionKind::Bucket),
+            (ItemKind::Throwable, ActionKind::Throw),
+            (ItemKind::FishingRod, ActionKind::Throw),
+        ] {
+            let mut machine = ActionMachine::default();
+            let mut input = Input {
+                use_down: true,
+                using: Some(UseState { kind: item, ..Default::default() }),
+                ..Default::default()
+            };
+            let clip_names: &'static [&'static str] = match item {
+                ItemKind::Bucket => &["use_bucket"],
+                ItemKind::Throwable => &["throw_item"],
+                ItemKind::FishingRod => &["throw_fishing_rod"],
+                _ => unreachable!(),
+            };
+            let clips = Catalog(clip_names);
+            let first = selected(machine.tick(&input, &clips).unwrap());
+            assert_eq!(first.kind, action_kind);
+            assert!(!first.looping);
 
-        input.playback_active = false;
-        input.playback_clip = None;
-        assert!(machine.tick(&input, &Catalog(&["throw_item"])).is_none());
+            input.playback_active = false;
+            input.playback_clip = None;
+            assert!(machine.tick(&input, &clips).is_none());
 
-        input.use_down = false;
-        input.using = None;
-        let _ = machine.tick(&input, &Catalog(&["throw_item"]));
-        input.use_down = true;
-        input.using = Some(UseState { kind: ItemKind::Throwable, ..Default::default() });
-        let next = selected(machine.tick(&input, &Catalog(&["throw_item"])).unwrap());
-        assert_eq!(next.kind, ActionKind::Throw);
+            input.use_down = false;
+            input.using = None;
+            let _ = machine.tick(&input, &clips);
+            input.use_down = true;
+            input.using = Some(UseState { kind: item, ..Default::default() });
+            let next = selected(machine.tick(&input, &clips).unwrap());
+            assert_eq!(next.kind, action_kind);
+        }
     }
 
     #[test]
