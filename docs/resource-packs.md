@@ -4,6 +4,12 @@ Java Edition resource packs load in Horizon: put the folder or `.zip` in `resour
 screen (the same screen as vanilla's) or in game, and every loader reloads from it. This page lists everything a
 26.3 resource pack can change and whether Horizon honours it, with the proof.
 
+## On iOS: add a pack
+
+Resource packs are data, not executable Java mods, so they do not need a Rust rewrite. In Files, copy the pack's original `.zip` into **On My iPhone > Horizon PE > resourcepacks** (create `resourcepacks` if it is not there), then open Horizon and enable it on the Resource Packs screen. Move it above packs whose textures it should override. Keep a backup of the original archive; do not unzip it unless the pack author requires a folder install.
+
+A resource pack does not bundle or enable a shader pack. Whether a particular pack works with a shader depends on the resource files and shader; Horizon's general pack support is not proof that every third-party pack has been tested.
+
 ## How it works
 
 `packs.rs` finds the packs (`FolderRepositorySource`: folders and zips, plus the built-in Programmer Art and High

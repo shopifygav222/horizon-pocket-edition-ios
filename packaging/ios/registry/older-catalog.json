@@ -1188,14 +1188,14 @@
    ],
    "versions": [
     {
-     "version": "1.0.0",
+     "version": "1.0.1",
      "api": "native-1/fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca/5a64af938ec86b00d53d16a408aabc0038fb3e57",
      "game": "26.3",
      "file": {
-      "name": "lively_hands-1.0.0.hnmod",
-      "url": "https://raw.githubusercontent.com/{repo}/{ref}/packaging/ios/older-bundles/lively_hands-1.0.0.hnmod",
-      "size": 7783,
-      "sha256": "8f8205be9a4426662df6d3de73cbbe5ee9ca45028424c89449fc2838eb719e02"
+      "name": "lively_hands-1.0.1.hnmod",
+      "url": "https://raw.githubusercontent.com/{repo}/{ref}/packaging/ios/older-bundles/lively_hands-1.0.1.hnmod",
+      "size": 8120,
+      "sha256": "d9258941211a307d06e726fff8d224c7bdd2e2196eb9e4918ca3d63edd54d95c"
      }
     }
    ],

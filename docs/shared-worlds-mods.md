@@ -39,7 +39,7 @@ or open it to change its settings and keys. Their sources, as built, are in the 
 | Freelook | 1.0.0 | Hold Left Alt to look around while walking on | this fork | MIT | [`native-mods/freelook`](../native-mods/freelook) |
 | Vein Miner | 1.0.0 | Sneak and mine one ore: the whole vein comes out | this fork | MIT | [`native-mods/vein_miner`](../native-mods/vein_miner) |
 | Footsteps | 1.0.0 | Heel and toe steps, armour that clinks, plants that rustle, wet feet (after Presence Footsteps) | this fork | MIT | [`native-mods/footsteps`](../native-mods/footsteps) |
-| Lively Hands | 1.0.0 | First-person hands that sway, bob, lean and punch as you move (after Punchy!) | this fork | MIT | [`native-mods/lively_hands`](../native-mods/lively_hands) |
+| Lively Hands | 1.0.1 | First-person hands that sway, bob, lean and punch as you move (after Punchy!); stable spring steps at low mobile frame rates | this fork | MIT | [`native-mods/lively_hands`](../native-mods/lively_hands) |
 | Death Coordinates | 1.0.0 | Remembers where you died (each world), tells it in the chat and shows it in a corner with the distance and direction | this fork | MIT | [`native-mods/death_coords`](../native-mods/death_coords) |
 | Durability Notifier | 1.0.0 | A line and a sound when a tool, weapon or armour piece wears down, and again before it breaks | this fork | MIT | [`native-mods/durability_notifier`](../native-mods/durability_notifier) |
 | Day Clock | 1.0.0 | The world's day number and time of day in a corner, with the real time if wanted | this fork | MIT | [`native-mods/day_clock`](../native-mods/day_clock) |
@@ -57,8 +57,8 @@ this edition, with LiteMiner; Install one, then Build, and the build service com
 | FPS & CPS HUD | 1.0.0 | Frames a second coloured by how smooth, the 1% low and clicks a second | this fork | MIT | [`native-mods/fps_hud`](../native-mods/fps_hud) |
 | Accurate Block Placement Reborn | 1.0.0 | Hold Use with a block: every new spot you look at gets its block at once, none pile up while you look still (after Accurate Block Placement: Reborn) | this fork | MIT | [`native-mods/accurate_block_placement`](../native-mods/accurate_block_placement) |
 | Bridging Mod | 1.0.0 | Bedrock-style bridging: look past a block's edge and Use places against its side, with a preview outline (after squeeglii's Bridging Mod) | this fork | MIT | [`native-mods/bridgingmod_pe`](../native-mods/bridgingmod_pe) |
-| Punchy PE | 1.0.0 | First-person clips after Punchy!: sword combo, critical hit, mining by tool, chewing, placing reach, switch dip, lantern swing, idle inspect | this fork | MIT | [`native-mods/punchy_pe`](../native-mods/punchy_pe) |
-| Actions & Stuff PE | 1.0.0 | First-person actions after the Actions & Stuff add-on: climbing, swimming, crawling, gliding, falling, hurt flinch, cold, fire, riding | this fork | MIT | [`native-mods/actions_stuff_pe`](../native-mods/actions_stuff_pe) |
+| Punchy PE | 1.0.1 | First-person clips after Punchy!: sword combo, critical hit, mining by tool, chewing, placing reach, switch dip, lantern swing, idle inspect | this fork | MIT | [`native-mods/punchy_pe`](../native-mods/punchy_pe) |
+| Actions & Stuff PE | 1.0.1 | First-person actions after the Actions & Stuff add-on: climbing, swimming, crawling, gliding, falling, hurt flinch, cold, fire, riding | this fork | MIT | [`native-mods/actions_stuff_pe`](../native-mods/actions_stuff_pe) |
 
 Nine of them differ from their authors' releases here, each marked "Horizon PE" in its source:
 Coordinates HUD, Armor Status and Enchantment Hints ([below](#what-was-changed-in-three-mods)), and

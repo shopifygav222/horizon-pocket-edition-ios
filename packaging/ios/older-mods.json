@@ -195,7 +195,7 @@
   "lively_hands": {
    "route": "full",
    "sha256": "native-mods",
-   "version": "1.0.0"
+   "version": "1.0.1"
   },
   "lookat": {
    "route": "fast",
