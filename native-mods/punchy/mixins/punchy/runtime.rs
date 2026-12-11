@@ -291,6 +291,16 @@ const ARM_SETTINGS: [(&str, &str, f32, f32, f32, f32); 5] = [
     ("arm_z", "Arm Z", -0.537, 0.1, -1.0, 0.5),
 ];
 
+// The held model has its own scale, separate from the arm skeleton controls above.
+// Keep the value bounded even if a settings file was edited by hand.
+const ITEM_SCALE: (&str, &str, f32, f32, f32, f32) =
+    ("item_scale", "Held item size", 1.0, 0.1, 0.5, 1.5);
+
+pub(super) fn held_item_scale(game: &Game<'_>) -> f32 {
+    let (key, _, default, _, min, max) = ITEM_SCALE;
+    arm_number(game, key, default).clamp(min, max)
+}
+
 fn arm_number(game: &Game<'_>, key: &str, default: f32) -> f32 {
     game.native_setting(ID, key)
         .and_then(|v| v.parse::<f32>().ok())
@@ -314,6 +324,8 @@ pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
     for (key, label, default, ..) in ARM_SETTINGS {
         buttons.push(format!("{label}: {:.3}", arm_number(game, key, default)));
     }
+    let (key, label, default, ..) = ITEM_SCALE;
+    buttons.push(format!("{label}: {:.2}×", arm_number(game, key, default)));
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         load(&mut s);
@@ -350,6 +362,12 @@ pub(super) fn click(game: &Game<'_>, button: usize) {
             let value = arm_number(game, key, default) + step;
             let value = if value > max + 1e-4 { min } else { value };
             game.native_set_setting(ID, key, &format!("{value:.3}"));
+        }
+        9 => {
+            let (key, _, default, step, min, max) = ITEM_SCALE;
+            let value = held_item_scale(game) + step;
+            let value = if value > max + 1e-4 { min } else { value };
+            game.native_set_setting(ID, key, &format!("{value:.2}"));
         }
         _ => {}
     }
