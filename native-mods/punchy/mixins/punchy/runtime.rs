@@ -263,7 +263,12 @@ fn body_action(state: &State) -> Option<(BodyAction, bool, f32)> {
     Some((kind, left, playback.weight * playback.out_weight))
 }
 
-fn body_gait(game: &Game<'_>) -> (f32, BodyMovement) {
+fn mace_ready(state: &State) -> bool {
+    state.last_items.iter().any(|item| item == "minecraft:mace")
+        || state.active.as_ref().is_some_and(|playback| playback.clip.name.contains("mace"))
+}
+
+fn body_gait(game: &Game<'_>, state: &State) -> (f32, BodyMovement) {
     let Some(player) = game.player.as_ref() else {
         return (0.0, BodyMovement::Ground);
     };
@@ -281,6 +286,12 @@ fn body_gait(game: &Game<'_>) -> (f32, BodyMovement) {
         BodyMovement::Floating
     } else if !player.ground.on_ground && player.velocity.y > 0.05 {
         BodyMovement::Rising
+    } else if !player.ground.on_ground
+        && player.fall_distance > 2.5
+        && player.velocity.y < -0.5
+        && mace_ready(state)
+    {
+        BodyMovement::MaceFalling
     } else if !player.ground.on_ground && player.fall_distance > 2.5 && player.velocity.y < -0.5 {
         BodyMovement::Diving
     } else if !player.ground.on_ground {
@@ -444,8 +455,7 @@ fn body_movement_clip(game: &Game<'_>, state: &mut State) -> Option<(Arc<Clip>, 
     let speed =
         (player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z).sqrt() as f32;
     let speed = if speed.is_finite() { speed } else { 0.0 };
-    let mace_ready = state.last_items.iter().any(|item| item == "minecraft:mace")
-        || state.active.as_ref().is_some_and(|playback| playback.clip.name.contains("mace"));
+    let mace_ready = mace_ready(state);
     let movement = if player.fall_flying || player.flying {
         BodyMovement::Flying
     } else if player.on_climbable {
@@ -546,7 +556,7 @@ fn active_camera_angles(game: &Game<'_>, state: &State) -> (f32, f32) {
 }
 
 fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
-    let (gait, movement) = body_gait(game);
+    let (gait, movement) = body_gait(game, state);
     let active = body_action(state);
     let authored_parts = state
         .active
