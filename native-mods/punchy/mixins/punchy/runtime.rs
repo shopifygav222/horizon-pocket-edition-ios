@@ -419,7 +419,23 @@ fn body_motion_mode(
 }
 
 fn body_transition_candidates(from: &str, to: &str) -> &'static [&'static str] {
-    if to.starts_with("sprint") && !from.starts_with("sprint") {
+    if to == "surface_swim" && from != "surface_swim" {
+        &[
+            "new_walk_on_water_start",
+            "walk_on_water_start_right",
+            "walk_on_water_start_left",
+        ]
+    } else if from == "surface_swim" && to != "surface_swim" {
+        &[
+            "new_walk_on_water_end",
+            "walk_on_water_end_right",
+            "walk_on_water_end_left",
+        ]
+    } else if matches!(from, "fall" | "jump" | "dive" | "mace_fall")
+        && (to == "idle" || to.starts_with("walk") || to.starts_with("sprint"))
+    {
+        &["punchy_moves_land", "landing", "land"]
+    } else if to.starts_with("sprint") && !from.starts_with("sprint") {
         &["punchy_moves_sprint_start", "punchy_moves_run_start", "run_start", "sprint_start"]
     } else if from.starts_with("sprint") && !to.starts_with("sprint") {
         &["punchy_moves_sprint_stop", "punchy_moves_run_stop", "run_stop", "sprint_stop"]
@@ -1578,6 +1594,18 @@ mod camera_tests {
         assert_eq!(
             body_motion_mode(BodyMovement::MaceFalling, false, 0.0, 0.0, 0.0),
             "mace_fall"
+        );
+        assert_eq!(
+            body_transition_candidates("idle", "surface_swim")[0],
+            "new_walk_on_water_start"
+        );
+        assert_eq!(
+            body_transition_candidates("surface_swim", "underwater_swim")[0],
+            "new_walk_on_water_end"
+        );
+        assert_eq!(
+            body_transition_candidates("fall", "idle")[0],
+            "punchy_moves_land"
         );
         assert_eq!(
             body_transition_candidates("idle", "sprint")[0],
