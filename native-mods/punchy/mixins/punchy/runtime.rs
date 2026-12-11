@@ -866,6 +866,8 @@ fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
         .and_then(|playback| body_clip_part_poses(playback, state.render_alpha));
     let movement_clip = body_movement_clip(game, state);
     state.body_motion_clip = movement_clip.clone();
+    let (_, _, default_blend, _, min_blend, max_blend) = MOTION_BLEND;
+    let movement_blend = arm_number(game, MOTION_BLEND.0, default_blend).clamp(min_blend, max_blend);
     let Some(model) = game.player_model.as_mut() else {
         state.body_installed = None;
         return;
@@ -886,8 +888,6 @@ fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
         state.body_installed = None;
         return;
     }
-    let (_, _, default_blend, _, min_blend, max_blend) = MOTION_BLEND;
-    let movement_blend = arm_number(game, MOTION_BLEND.0, default_blend).clamp(min_blend, max_blend);
     let pose = Arc::new(PunchyBodyPose {
         gait,
         movement,
@@ -1048,7 +1048,7 @@ impl action::ClipCatalog for Catalog<'_> {
 fn merge_resource_pack_animations(
     clips: &mut BTreeMap<String, Clip>,
     bytes: &[u8],
-) -> Result<(usize, usize), String> {
+) -> std::result::Result<(usize, usize), String> {
     let overlays = punchy_engine::load_clips(bytes)?;
     let mut replaced = 0;
     let mut added = 0;
@@ -1106,7 +1106,7 @@ fn merge_tuning_value(base: &mut serde_json::Value, overlay: serde_json::Value, 
 fn merge_resource_pack_tuning(
     tuning: &mut serde_json::Value,
     bytes: &[u8],
-) -> Result<(), String> {
+) -> std::result::Result<(), String> {
     let overlay: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     if !overlay.is_object() {
         return Err("Punchy tuning overlay root must be an object".into());
