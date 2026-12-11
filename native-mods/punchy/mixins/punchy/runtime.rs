@@ -43,6 +43,9 @@ struct State {
     studio_playback: bool,
     studio_paused: bool,
     studio_seek: f32,
+    body_motion_mode: Option<&'static str>,
+    body_motion_started_age: f32,
+    body_transition: Option<(Arc<Clip>, f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,7 +74,7 @@ struct PunchyBodyPose {
     /// Clip-authored player-part Euler deltas in radians, sampled from the
     /// active Punchy animation and layered over Horizon's third-person pose.
     authored_parts: Option<([Vec3; 6], f32)>,
-    movement_clip: Option<Arc<Clip>>,
+    movement_clip: Option<(Arc<Clip>, f32)>,
 }
 
 impl BodyPose for PunchyBodyPose {
@@ -121,8 +124,8 @@ impl BodyPose for PunchyBodyPose {
                 poses[3][5] -= 0.28;
             }
         }
-        let movement_parts = self.movement_clip.as_ref().and_then(|clip| {
-            let time = clip.local_time(age.max(0.0) / 20.0);
+        let movement_parts = self.movement_clip.as_ref().and_then(|(clip, start_age)| {
+            let time = clip.local_time((age - *start_age).max(0.0) / 20.0);
             authored_body_part_rotations(clip, time, time)
         });
         let mut changed = gait > 0.0 || !matches!(self.movement, BodyMovement::Ground);
@@ -324,7 +327,45 @@ fn body_motion_candidates(
     }
 }
 
-fn body_movement_clip(game: &Game<'_>, state: &State) -> Option<Arc<Clip>> {
+fn body_motion_mode(
+    movement: BodyMovement,
+    sprinting: bool,
+    speed: f32,
+    strafe: f32,
+    forward: f32,
+) -> &'static str {
+    match movement {
+        BodyMovement::Flying => "flight",
+        BodyMovement::Swimming => "swim",
+        BodyMovement::Rising => "jump",
+        BodyMovement::Falling => "fall",
+        BodyMovement::Ground if speed <= 0.04 => "idle",
+        BodyMovement::Ground if sprinting && strafe > 0.1 => "sprint_left",
+        BodyMovement::Ground if sprinting && strafe < -0.1 => "sprint_right",
+        BodyMovement::Ground if sprinting && forward < -0.1 => "sprint_backward",
+        BodyMovement::Ground if sprinting => "sprint",
+        BodyMovement::Ground if strafe > 0.1 => "walk_left",
+        BodyMovement::Ground if strafe < -0.1 => "walk_right",
+        BodyMovement::Ground if forward < -0.1 => "walk_backward",
+        BodyMovement::Ground => "walk",
+    }
+}
+
+fn body_transition_candidates(from: &str, to: &str) -> &'static [&'static str] {
+    if to.starts_with("sprint") && !from.starts_with("sprint") {
+        &["punchy_moves_sprint_start", "punchy_moves_run_start", "run_start", "sprint_start"]
+    } else if from.starts_with("sprint") && !to.starts_with("sprint") {
+        &["punchy_moves_sprint_stop", "punchy_moves_run_stop", "run_stop", "sprint_stop"]
+    } else if to.starts_with("walk") && !from.starts_with("walk") {
+        &["punchy_moves_walk_start", "walk_start"]
+    } else if from.starts_with("walk") && !to.starts_with("walk") {
+        &["punchy_moves_walk_stop", "walk_stop"]
+    } else {
+        &[]
+    }
+}
+
+fn body_movement_clip(game: &Game<'_>, state: &mut State) -> Option<(Arc<Clip>, f32)> {
     let player = game.player.as_ref()?;
     let speed =
         (player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z).sqrt() as f32;
@@ -340,15 +381,31 @@ fn body_movement_clip(game: &Game<'_>, state: &State) -> Option<Arc<Clip>> {
     } else {
         BodyMovement::Ground
     };
-    body_motion_candidates(
-        movement,
-        player.sprinting,
-        speed,
-        player.applied_input[0],
-        player.applied_input[1],
-    )
-    .iter()
-    .find_map(|name| state.clips.get(*name).cloned())
+    let strafe = player.applied_input[0];
+    let forward = player.applied_input[1];
+    let mode = body_motion_mode(movement, player.sprinting, speed, strafe, forward);
+    let age = game.player_model.as_ref().map_or(state.tick as f32, |model| model.age as f32);
+    if state.body_motion_mode != Some(mode) {
+        let previous = state.body_motion_mode.replace(mode);
+        state.body_motion_started_age = age;
+        state.body_transition = previous.and_then(|from| {
+            body_transition_candidates(from, mode)
+                .iter()
+                .find_map(|name| state.clips.get(*name).cloned())
+                .filter(|clip| clip.length.is_finite() && clip.length > 0.0)
+                .map(|clip| (clip, age))
+        });
+    }
+    if let Some((clip, start_age)) = state.body_transition.as_ref() {
+        if (age - *start_age).max(0.0) / 20.0 < clip.length {
+            return Some((clip.clone(), *start_age));
+        }
+        state.body_transition = None;
+    }
+    body_motion_candidates(movement, player.sprinting, speed, strafe, forward)
+        .iter()
+        .find_map(|name| state.clips.get(*name).cloned())
+        .map(|clip| (clip, state.body_motion_started_age))
 }
 
 fn body_clip_part_rotations(playback: &Playback, alpha: f32) -> Option<([Vec3; 2], f32)> {
@@ -620,6 +677,9 @@ pub(super) fn tick(game: &mut Game<'_>) {
             s.studio_playback = false;
             s.studio_paused = false;
             s.studio_seek = 0.0;
+            s.body_motion_mode = None;
+            s.body_motion_started_age = 0.0;
+            s.body_transition = None;
             s.previous_swings = game.swings_started;
         });
         return;
@@ -1141,8 +1201,9 @@ fn scaled_camera_distance(base: f32, multiplier: f32) -> f32 {
 mod camera_tests {
     use super::{
         action, action_hand_yaw, authored_body_part_rotations, body_motion_candidates,
-        first_person_arm_motion, merge_resource_pack_animations,
-        first_person_gait, framing_pitch_offset, framing_yaw_offset, is_framing_action_name,
+        body_motion_mode, body_transition_candidates, first_person_arm_motion,
+        merge_resource_pack_animations, first_person_gait, framing_pitch_offset, framing_yaw_offset,
+        is_framing_action_name,
         offset_camera_angles, reset_animation_state, scaled_camera_distance, smooth_towards,
         studio_preview_next, BodyAction, BodyMovement, BodyPose, Clip, PunchyBodyPose, State,
     };
@@ -1318,6 +1379,19 @@ mod camera_tests {
             body_motion_candidates(BodyMovement::Ground, false, 0.0, 0.0, 0.0)[0],
             "punchy_moves_idle"
         );
+        assert_eq!(
+            body_motion_mode(BodyMovement::Ground, true, 0.3, 0.5, 1.0),
+            "sprint_left"
+        );
+        assert_eq!(
+            body_transition_candidates("idle", "sprint")[0],
+            "punchy_moves_sprint_start"
+        );
+        assert_eq!(
+            body_transition_candidates("sprint", "idle")[0],
+            "punchy_moves_sprint_stop"
+        );
+        assert_eq!(body_transition_candidates("sprint", "sprint_left"), &[]);
     }
 
     #[test]
@@ -1332,7 +1406,7 @@ mod camera_tests {
             movement: BodyMovement::Ground,
             active: None,
             authored_parts: None,
-            movement_clip: Some(Arc::new(clips["move"].clone())),
+            movement_clip: Some((Arc::new(clips["move"].clone()), 0.0)),
         };
         assert!(pose.pose(10.0, &[[0.0; 9]; 6], &mut poses));
         let expected = 0.35 * std::f32::consts::FRAC_PI_4;
