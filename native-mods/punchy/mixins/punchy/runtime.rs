@@ -89,6 +89,7 @@ struct PunchyBodyPose {
     /// animation and layered over Horizon's third-person pose.
     authored_parts: Option<([Pose; 6], f32)>,
     movement_clip: Option<(Arc<Clip>, f32)>,
+    movement_blend: f32,
 }
 
 impl BodyPose for PunchyBodyPose {
@@ -179,7 +180,12 @@ impl BodyPose for PunchyBodyPose {
         });
         let mut changed = gait > 0.0 || !matches!(self.movement, BodyMovement::Ground);
         if let Some(parts) = movement_parts {
-            changed |= apply_authored_body_parts(poses, parts, 0.35);
+            let blend = if self.movement_blend.is_finite() {
+                self.movement_blend.clamp(0.0, 1.0)
+            } else {
+                0.35
+            };
+            changed |= apply_authored_body_parts(poses, parts, blend);
         }
         let authored_parts = self.authored_parts;
         if let Some((parts, weight)) = authored_parts {
@@ -880,12 +886,15 @@ fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
         state.body_installed = None;
         return;
     }
+    let (_, _, default_blend, _, min_blend, max_blend) = MOTION_BLEND;
+    let movement_blend = arm_number(game, MOTION_BLEND.0, default_blend).clamp(min_blend, max_blend);
     let pose = Arc::new(PunchyBodyPose {
         gait,
         movement,
         active,
         authored_parts,
         movement_clip,
+        movement_blend,
     }) as Arc<dyn BodyPose>;
     model.emote = Some(pose.clone());
     state.body_installed = Some(pose);
@@ -911,28 +920,7 @@ fn reset_animation_state(state: &mut State) {
     };
 }
 
-fn studio_preview_next(state: &mut State) {
-    let candidates: Vec<String> = state
-        .clips
-        .iter()
-        .filter(|(name, clip)| {
-            !name.starts_with("disable_punchy_moves_")
-                && !name.ends_with("-bk")
-                && clip.length.is_finite()
-                && clip.length > 0.0
-        })
-        .map(|(name, _)| name.clone())
-        .collect();
-    if candidates.is_empty() {
-        state.status = "Studio preview: no clips available".into();
-        return;
-    }
-    let index = state.studio_cursor % candidates.len();
-    state.studio_cursor = (index + 1) % candidates.len();
-    let name = &candidates[index];
-    let Some(clip) = state.clips.get(name).cloned() else {
-        return;
-    };
+fn studio_start_clip(state: &mut State, name: &str, clip: Arc<Clip>) {
     state.playback_id = state.playback_id.wrapping_add(1);
     let from = state.active.take().map(Box::new);
     state.studio_playback = true;
@@ -961,6 +949,44 @@ fn studio_preview_next(state: &mut State) {
         previous_weight: 0.0,
     });
     state.status = format!("Studio preview: {name}");
+}
+
+fn studio_preview_next(state: &mut State) {
+    let candidates: Vec<String> = state
+        .clips
+        .iter()
+        .filter(|(name, clip)| {
+            !name.starts_with("disable_punchy_moves_")
+                && !name.ends_with("-bk")
+                && clip.length.is_finite()
+                && clip.length > 0.0
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    if candidates.is_empty() {
+        state.status = "Studio preview: no clips available".into();
+        return;
+    }
+    let index = state.studio_cursor % candidates.len();
+    state.studio_cursor = (index + 1) % candidates.len();
+    let name = &candidates[index];
+    if let Some(clip) = state.clips.get(name).cloned() {
+        studio_start_clip(state, name, clip);
+    }
+}
+
+fn studio_preview_motion(state: &mut State, label: &str, aliases: &[&str]) {
+    let found = aliases.iter().find_map(|alias| {
+        state.clips.get(*alias).and_then(|clip| {
+            (clip.length.is_finite() && clip.length > 0.0).then(|| ((*alias).to_owned(), clip.clone()))
+        })
+    });
+    if let Some((name, clip)) = found {
+        studio_start_clip(state, &name, clip);
+        state.status = format!("Studio preview · {label}: {name}");
+    } else {
+        state.status = format!("Studio preview · {label}: no matching clip");
+    }
 }
 
 struct Catalog<'a> {
@@ -1428,6 +1454,25 @@ const CAMERA_YAW: (&str, &str, f32, f32, f32, f32) =
 const CAMERA_PITCH: (&str, &str, f32, f32, f32, f32) =
     ("camera_pitch", "Camera framing pitch", 0.0, 5.0, -35.0, 35.0);
 const ACTION_FRAMING: (&str, &str) = ("action_framing", "Action-follow framing");
+const MOTION_BLEND: (&str, &str, f32, f32, f32, f32) =
+    ("movement_blend", "Body motion clip influence", 0.35, 0.05, 0.0, 1.0);
+const MOTION_EDITOR_BUTTON_START: usize = 21;
+const MOTION_PREVIEWS: [(&str, &[&str]); 13] = [
+    ("Idle", &["punchy_moves_idle", "idle", "idle_loop"]),
+    ("Walk", &["punchy_moves_walk", "walk", "walk_loop"]),
+    ("Trot", &["punchy_moves_trot", "trot"]),
+    ("Run / sprint", &["punchy_moves_sprint", "sprint", "run"]),
+    ("Jump / hoprun", &["punchy_moves_jump", "jump", "hoprun"]),
+    ("Fall", &["punchy_moves_fall", "falling", "fall"]),
+    ("Surface swim", &["swiming_above", "new_walk_on_water_loop", "walk_on_water_loop"]),
+    ("Underwater swim", &["swiming", "rowing", "crawl", "swim"]),
+    ("Flight", &["punchy_moves_creative_flight", "creative_flight", "punchy_moves_flight", "flight"]),
+    ("Float", &["punchy_moves_float", "floating", "float"]),
+    ("Climb", &["punchy_moves_climb", "climb", "climb2"]),
+    ("Dive", &["punchy_moves_dive", "dive", "fall_dive", "falling_in_water"]),
+    ("Mace fall", &["punchy_moves_mace_fall", "mace_fall"]),
+];
+const MOTION_BLEND_BUTTON: usize = MOTION_EDITOR_BUTTON_START + MOTION_PREVIEWS.len();
 
 thread_local! {
     static CAMERA_FRAME: RefCell<(f32, Option<std::time::Instant>)> =
@@ -1826,6 +1871,7 @@ mod camera_tests {
             active: None,
             authored_parts: None,
             movement_clip: None,
+            movement_blend: 0.35,
         });
         let mut state = State {
             body_installed: Some(body.clone()),
@@ -2144,11 +2190,19 @@ mod camera_tests {
             active: None,
             authored_parts: None,
             movement_clip: Some((Arc::new(clips["move"].clone()), 0.0)),
+            movement_blend: 0.35,
         };
         assert!(pose.pose(10.0, &[[0.0; 9]; 6], &mut poses));
         let expected = 0.35 * std::f32::consts::FRAC_PI_4;
         assert!((poses[2][3] - expected).abs() < 1e-5);
         assert!((poses[3][3] + expected).abs() < 1e-5);
+
+        let mut poses = [[0.0; 9]; 6];
+        let tuned = PunchyBodyPose { movement_blend: 0.7, ..pose };
+        assert!(tuned.pose(10.0, &[[0.0; 9]; 6], &mut poses));
+        let tuned_expected = 0.7 * std::f32::consts::FRAC_PI_4;
+        assert!((poses[2][3] - tuned_expected).abs() < 1e-5);
+        assert!((poses[3][3] + tuned_expected).abs() < 1e-5);
     }
 
     #[test]
@@ -2161,6 +2215,7 @@ mod camera_tests {
             active: Some((BodyAction::Attack, false, 1.0)),
             authored_parts: None,
             movement_clip: None,
+            movement_blend: 0.35,
         };
         assert!(pose.pose(0.0, &rest, &mut poses));
         assert_eq!(poses[2][3], -0.75);
@@ -2173,6 +2228,7 @@ mod camera_tests {
             active: None,
             authored_parts: None,
             movement_clip: None,
+            movement_blend: 0.35,
         };
         assert!(pose.pose(std::f32::consts::FRAC_PI_2 / 0.55, &rest, &mut poses));
         assert!(poses[2][3] > 0.13);
@@ -2186,6 +2242,7 @@ mod camera_tests {
             active: Some((BodyAction::Bow, false, 1.0)),
             authored_parts: None,
             movement_clip: None,
+            movement_blend: 0.35,
         };
         assert!(bow.pose(0.0, &rest, &mut poses));
         assert_eq!(poses[2][3], -0.85);
@@ -2198,6 +2255,7 @@ mod camera_tests {
             active: Some((BodyAction::Bucket, false, 1.0)),
             authored_parts: None,
             movement_clip: None,
+            movement_blend: 0.35,
         };
         assert!(bucket.pose(0.0, &rest, &mut poses));
         assert_eq!(poses[2][3], -0.42);
@@ -2225,6 +2283,7 @@ mod camera_tests {
                 0.5,
             )),
             movement_clip: None,
+            movement_blend: 0.35,
         };
         assert!(authored.pose(0.0, &rest, &mut poses));
         assert!((poses[0][0] - 1.0).abs() < 1e-6);
@@ -2247,6 +2306,7 @@ mod camera_tests {
             active: None,
             authored_parts: None,
             movement_clip: None,
+            movement_blend: 0.35,
         };
         assert!(swim.pose(std::f32::consts::FRAC_PI_2 / 0.42, &rest, &mut poses));
         assert!(poses[2][3] > 0.21);
@@ -2259,6 +2319,7 @@ mod camera_tests {
             active: None,
             authored_parts: None,
             movement_clip: None,
+            movement_blend: 0.35,
         };
         assert!(mace_fall.pose(0.0, &rest, &mut poses));
         assert_eq!(poses[2][3], -0.5);
@@ -2271,6 +2332,7 @@ mod camera_tests {
             active: None,
             authored_parts: None,
             movement_clip: None,
+            movement_blend: 0.35,
         };
         assert!(flight.pose(0.0, &rest, &mut poses));
         assert_eq!(poses[2][5], 0.28);
@@ -2320,6 +2382,12 @@ pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
         load(game, &mut s);
         buttons.push(s.error.clone().unwrap_or_else(|| s.status.clone()));
     });
+    buttons.push("Movement clip audition · select a motion:".into());
+    for (label, _) in MOTION_PREVIEWS {
+        buttons.push(format!("Preview motion: {label}"));
+    }
+    let (key, label, default, ..) = MOTION_BLEND;
+    buttons.push(format!("{label}: {:.2}", arm_number(game, key, default)));
 }
 pub(super) fn click(game: &Game<'_>, button: usize) {
     match button {
@@ -2417,6 +2485,20 @@ pub(super) fn click(game: &Game<'_>, button: usize) {
                 }
             }
         }),
+        MOTION_EDITOR_BUTTON_START..MOTION_BLEND_BUTTON if enabled(game) => {
+            let (label, aliases) = MOTION_PREVIEWS[button - MOTION_EDITOR_BUTTON_START];
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                load(game, &mut state);
+                studio_preview_motion(&mut state, label, aliases);
+            });
+        }
+        MOTION_BLEND_BUTTON => {
+            let (key, _, default, step, min, max) = MOTION_BLEND;
+            let value = arm_number(game, key, default) + step;
+            let value = if value > max + 1e-4 { min } else { value };
+            game.native_set_setting(ID, key, &format!("{value:.2}"));
+        }
         _ => {}
     }
 }
