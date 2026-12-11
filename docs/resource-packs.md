@@ -10,6 +10,8 @@ Resource packs are data, not executable Java mods, so they do not need a Rust re
 
 A resource pack does not bundle or enable a shader pack. Whether a particular pack works with a shader depends on the resource files and shader; Horizon's general pack support is not proof that every third-party pack has been tested.
 
+**Fluid Foolish is not standalone:** as the pack owner specifies, it needs its companion mods as well as the resource-pack zip. Install those mods from the Catalog and build them into the app before enabling the pack; the zip alone cannot provide mod behaviour. The pack and its authoritative dependency list are not present in this repository, so verify its exact required mod IDs and versions against the release you install rather than guessing.
+
 ## How it works
 
 `packs.rs` finds the packs (`FolderRepositorySource`: folders and zips, plus the built-in Programmer Art and High

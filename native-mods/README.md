@@ -1,13 +1,13 @@
 # The native mods in this folder
 
 `wrench` is Starling's own example. `sound_physics`, `block_debris`, `physics`, `orbital`,
-`freecam`, `freelook`, `vein_miner`, `footsteps`, `lively_hands`, `death_coords`,
-`durability_notifier`, `day_clock`, `light_overlay` and `auto_tool` are this fork's own
+`freecam`, `freelook`, `vein_miner`, `footsteps`, `death_coords`, `durability_notifier`,
+`day_clock`, `light_overlay` and `auto_tool` are this fork's own
 (below). `liteminer` is
 bartekchomik26-dotcom's LiteMiner 1.0.0 for Horizon
 (https://github.com/bartekchomik26-dotcom/Liteminer-rust, a port of iamkaf's Liteminer), ported to
 this fork (below). `block_counter`, `low_health_alert`, `fps_hud`, `accurate_block_placement`,
-`bridgingmod_pe`, `punchy_pe` and `actions_stuff_pe` are this fork's mods of the
+`bridgingmod_pe`, `punchy_pe`, `actions_stuff_pe` and `lively_hands` are this fork's mods of the
 Catalog's HNMod channel (below): not in every build, a player installs them and presses Build.
 The other fifteen are the mods Horizon PE: Shared Worlds + Mods
 is built with (`docs/shared-worlds-mods.md`): each folder is its author's bundle for Minecraft 26.3
@@ -46,7 +46,7 @@ edition is built from exactly these sources.
 | `freelook` | Freelook 1.0.0 | Hold Left Alt (or toggle) to look around the player while they keep their direction; the view eases back when let go | MIT |
 | `vein_miner` | Vein Miner 1.0.0 | Sneak and break an ore: the touching blocks of it (deepslate too) are broken as the player breaks them, through the game's own player break (tool wear, drops, experience), when the held tool is right for them; a block limit, always-on, any-block veins and tool protection can be set | MIT |
 | `footsteps` | Footsteps 1.0.0 | Layers over the player's own steps, in the spirit of Presence Footsteps: a heel and a toe, armour that clinks by its material, plants that rustle, wading and wet feet, a thud on landing | MIT |
-| `lively_hands` | Lively Hands 1.0.1 | The first-person hands sway and bob with the steps, lean in when sprinting, sink when sneaking, float on a jump, dip on landing, trail a quick turn, punch with each swing and breathe when still (spring physics on the hands' view space, `HandSway::to_world`); stable substeps keep the spring bounded after slow mobile frames. In the spirit of Punchy! and living-hands | MIT |
+| `lively_hands` | Lively Hands 1.0.1 | HNMod Catalog only, not built in. The first-person hands sway and bob with the steps, lean in when sprinting, sink when sneaking, float on a jump, dip on landing, trail a quick turn, punch with each swing and breathe when still (spring physics on the hands' view space, `HandSway::to_world`); stable substeps keep the spring bounded after slow mobile frames. In the spirit of Punchy! and living-hands | MIT |
 | `death_coords` | Death Coordinates 1.0.0 | On dying, where it happened is kept for that world, told in the chat and shown in a corner (any of four) with the distance and compass direction, hidden again once the player is back there; in the spirit of Death Coordinates and Death Finder | MIT |
 | `durability_notifier` | Durability Notifier 1.0.0 | The held tools and the armour are watched: wearing down past a share (5 to 25%) and again when about to break, a line in the action bar and a sound say so; in the spirit of Durability Notifier and Durability Ping | MIT |
 | `day_clock` | Day Clock 1.0.0 | The world's day number and time of day (as a clock reads it; only the day outside the Overworld) in a corner, 24- or 12-hour, with the real time if wanted; in the spirit of Day Counter and Better Clock | MIT |
