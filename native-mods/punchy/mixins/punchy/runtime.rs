@@ -3,6 +3,7 @@ use super::*;
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use punchy_engine::player::Playback;
 use punchy_engine::{Clip, Pose, actions as action, phases, resources};
+use horizon_client::mobs::anim::BodyPose;
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 pub(super) const ID: &str = "punchy";
@@ -36,7 +37,303 @@ struct State {
     tuning: Option<punchy_engine::tuning::Tuning>,
     status: String,
     render_count: u64,
+    body_installed: Option<Arc<dyn BodyPose>>,
+    studio_cursor: usize,
+    studio_pending: bool,
+    studio_playback: bool,
+    studio_paused: bool,
+    studio_seek: f32,
 }
+
+#[derive(Clone, Copy, Debug)]
+enum BodyMovement {
+    Ground,
+    Rising,
+    Falling,
+    Swimming,
+    Flying,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum BodyAction {
+    Attack,
+    Mining,
+    Use,
+    Throw,
+    Bow,
+}
+
+#[derive(Debug)]
+struct PunchyBodyPose {
+    gait: f32,
+    movement: BodyMovement,
+    active: Option<(BodyAction, bool, f32)>,
+}
+
+impl BodyPose for PunchyBodyPose {
+    fn pose(&self, age: f32, _at_rest: &[[f32; 9]; 6], poses: &mut [[f32; 9]; 6]) -> bool {
+        if !age.is_finite() {
+            return false;
+        }
+        let gait = if self.gait.is_finite() {
+            self.gait.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let breath = (age * 0.08).sin() * 0.008;
+        poses[1][3] += breath;
+        let swing = (age * 0.55).sin() * gait * 0.14;
+        poses[2][3] += swing;
+        poses[3][3] -= swing;
+        poses[4][3] -= swing * 1.25;
+        poses[5][3] += swing * 1.25;
+        match self.movement {
+            BodyMovement::Ground => {}
+            BodyMovement::Rising => {
+                poses[1][3] -= 0.05;
+                poses[2][3] -= 0.1;
+                poses[3][3] -= 0.1;
+                poses[4][3] -= 0.08;
+                poses[5][3] -= 0.08;
+            }
+            BodyMovement::Falling => {
+                poses[1][3] += 0.08;
+                poses[2][3] += 0.1;
+                poses[3][3] += 0.1;
+                poses[4][3] += 0.1;
+                poses[5][3] += 0.1;
+            }
+            BodyMovement::Swimming => {
+                let stroke = (age * 0.42).sin() * 0.22;
+                poses[2][3] += stroke;
+                poses[3][3] -= stroke;
+                poses[4][3] += (age * 0.42 + 1.2).sin() * 0.16;
+                poses[5][3] -= (age * 0.42 + 1.2).sin() * 0.16;
+            }
+            BodyMovement::Flying => {
+                poses[2][3] -= 0.18;
+                poses[3][3] -= 0.18;
+                poses[2][5] += 0.28;
+                poses[3][5] -= 0.28;
+            }
+        }
+        let mut changed = gait > 0.0 || !matches!(self.movement, BodyMovement::Ground);
+        if let Some((action, left, weight)) = self.active {
+            let weight = if weight.is_finite() {
+                weight.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (head, left_body) = poses.split_at_mut(3);
+            match action {
+                BodyAction::Bow => {
+                    head[2][3] -= 0.85 * weight;
+                    left_body[0][3] -= 0.85 * weight;
+                    head[2][4] += 0.12 * weight;
+                    left_body[0][4] -= 0.12 * weight;
+                }
+                BodyAction::Attack => {
+                    if left {
+                        left_body[0][3] -= 0.75 * weight;
+                    } else {
+                        head[2][3] -= 0.75 * weight;
+                    }
+                }
+                BodyAction::Mining => {
+                    if left {
+                        left_body[0][3] -= 0.28 * weight;
+                    } else {
+                        head[2][3] -= 0.28 * weight;
+                    }
+                }
+                BodyAction::Use => {
+                    if left {
+                        left_body[0][3] -= 0.38 * weight;
+                    } else {
+                        head[2][3] -= 0.38 * weight;
+                    }
+                }
+                BodyAction::Throw => {
+                    if left {
+                        left_body[0][3] -= 0.55 * weight;
+                        left_body[0][4] -= 0.18 * weight;
+                    } else {
+                        head[2][3] -= 0.55 * weight;
+                        head[2][4] += 0.18 * weight;
+                    }
+                }
+            }
+            changed |= weight > 0.0;
+        }
+        changed
+    }
+}
+
+fn body_action(state: &State) -> Option<(BodyAction, bool, f32)> {
+    let playback = state
+        .active
+        .as_ref()
+        .filter(|playback| is_framing_action(Some(playback)))?;
+    let name = playback.clip.name.to_ascii_lowercase();
+    let kind = if name.contains("bow") || name.contains("crossbow") {
+        BodyAction::Bow
+    } else if name.contains("throw") {
+        BodyAction::Throw
+    } else if name.contains("mining") || name.contains("mine") {
+        BodyAction::Mining
+    } else if name.contains("attack") || name.contains("swing") || name.contains("critical") {
+        BodyAction::Attack
+    } else {
+        BodyAction::Use
+    };
+    let left = if playback.hand == action::Hand::Main {
+        state.main_left
+    } else {
+        !state.main_left
+    };
+    Some((kind, left, playback.weight * playback.out_weight))
+}
+
+fn body_gait(game: &Game<'_>) -> (f32, BodyMovement) {
+    let Some(player) = game.player.as_ref() else {
+        return (0.0, BodyMovement::Ground);
+    };
+    let movement = if player.fall_flying || player.flying {
+        BodyMovement::Flying
+    } else if player.swimming {
+        BodyMovement::Swimming
+    } else if !player.ground.on_ground && player.velocity.y > 0.05 {
+        BodyMovement::Rising
+    } else if !player.ground.on_ground {
+        BodyMovement::Falling
+    } else {
+        BodyMovement::Ground
+    };
+    let speed = (player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z)
+        .sqrt() as f32;
+    if !speed.is_finite() {
+        return (0.0, movement);
+    }
+    let mut gait = 0.08 + (speed / 0.22).clamp(0.0, 1.0) * 0.92;
+    if !player.ground.on_ground {
+        gait *= 0.25;
+    }
+    if player.swimming {
+        gait *= 0.5;
+    }
+    if player.sprinting {
+        gait = (gait * 1.2).min(1.0);
+    }
+    if player.flying || player.fall_flying {
+        gait *= 0.2;
+    }
+    (gait, movement)
+}
+
+fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
+    let (gait, movement) = body_gait(game);
+    let active = body_action(state);
+    let Some(model) = game.player_model.as_mut() else {
+        state.body_installed = None;
+        return;
+    };
+    let current = model.emote.take();
+    let ours = current
+        .as_ref()
+        .zip(state.body_installed.as_ref())
+        .is_some_and(|(current, installed)| Arc::ptr_eq(current, installed));
+    if !ours && current.is_some() {
+        // Preserve other mods' poses and Horizon emotes rather than replacing them.
+        model.emote = current;
+        state.body_installed = None;
+        return;
+    }
+    if gait <= 0.0 && active.is_none() {
+        model.emote = None;
+        state.body_installed = None;
+        return;
+    }
+    let pose = Arc::new(PunchyBodyPose {
+        gait,
+        movement,
+        active,
+    }) as Arc<dyn BodyPose>;
+    model.emote = Some(pose.clone());
+    state.body_installed = Some(pose);
+}
+
+fn clear_body_pose(game: &mut Game<'_>, state: &mut State) {
+    if let (Some(model), Some(installed)) = (game.player_model.as_mut(), state.body_installed.as_ref())
+        && model
+            .emote
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, installed))
+    {
+        model.emote = None;
+    }
+    state.body_installed = None;
+}
+
+fn reset_animation_state(state: &mut State) {
+    let body_installed = state.body_installed.take();
+    *state = State {
+        body_installed,
+        ..State::default()
+    };
+}
+
+fn studio_preview_next(state: &mut State) {
+    let candidates: Vec<String> = state
+        .clips
+        .iter()
+        .filter(|(name, clip)| {
+            !name.starts_with("disable_punchy_moves_")
+                && !name.ends_with("-bk")
+                && clip.length.is_finite()
+                && clip.length > 0.0
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    if candidates.is_empty() {
+        state.status = "Studio preview: no clips available".into();
+        return;
+    }
+    let index = state.studio_cursor % candidates.len();
+    state.studio_cursor = (index + 1) % candidates.len();
+    let name = &candidates[index];
+    let Some(clip) = state.clips.get(name).cloned() else {
+        return;
+    };
+    state.playback_id = state.playback_id.wrapping_add(1);
+    let from = state.active.take().map(Box::new);
+    state.studio_playback = true;
+    state.studio_paused = false;
+    state.studio_seek = 0.0;
+    state.active = Some(Playback {
+        from,
+        out_weight: 1.0,
+        previous_out_weight: 1.0,
+        id: state.playback_id,
+        expression: 0.0,
+        previous_expression: 0.0,
+        return_fade: 0.25,
+        skip_tick: false,
+        clip,
+        hand: action::Hand::Main,
+        previous: 0.0,
+        time: 0.0,
+        multiplier: 1.0,
+        looping: false,
+        released: false,
+        hold: false,
+        fade: 0.18,
+        stopping: false,
+        weight: 0.0,
+        previous_weight: 0.0,
+    });
+    state.status = format!("Studio preview: {name}");
+}
+
 struct Catalog<'a> {
     state: &'a State,
 }
@@ -130,11 +427,16 @@ fn hand(h: Hand) -> action::Hand {
 
 pub(super) fn tick(game: &mut Game<'_>) {
     if !game.native_window() {
+        STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            clear_body_pose(game, &mut state);
+        });
         return;
     }
     if !enabled(game) || game.player.is_none() {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
+            clear_body_pose(game, &mut s);
             s.active = None;
             s.machine = Default::default();
             s.consume = Default::default();
@@ -142,6 +444,10 @@ pub(super) fn tick(game: &mut Game<'_>) {
             s.forced_stack = None;
             s.successful_use = None;
             s.mining_attempt = false;
+            s.studio_pending = false;
+            s.studio_playback = false;
+            s.studio_paused = false;
+            s.studio_seek = 0.0;
             s.previous_swings = game.swings_started;
         });
         return;
@@ -154,7 +460,10 @@ pub(super) fn tick(game: &mut Game<'_>) {
     let speed = global_speed(game);
     STATE.with(|cell| {
         let mut s=cell.borrow_mut();load(&mut s);
-        if s.source.is_none() {return;}
+        if s.source.is_none() {
+            clear_body_pose(game, &mut s);
+            return;
+        }
         s.main_left=game.settings.main_hand_left;
         s.offhand_item=items[1].is_some();
         let mut input=action::Input { animation_speed:speed, use_down,
@@ -226,6 +535,9 @@ pub(super) fn tick(game: &mut Game<'_>) {
         if let Some(intent)=intent {
             match intent.operation {
                 action::Operation::Play(p) => {
+                    s.studio_playback = false;
+                    s.studio_paused = false;
+                    s.studio_seek = 0.0;
                     if let Some(clip)=s.clips.get(&p.clip.name).cloned() {
 
                         s.status=format!("Playing {}",clip.name);
@@ -248,10 +560,45 @@ pub(super) fn tick(game: &mut Game<'_>) {
         if !core_won {
             if let Some((consume, request)) = phase_request { apply_phase(&mut s, consume, &request, speed); }
         }
-        if let Some(p)=s.active.as_mut() {
-            p.advance(speed);
-            if p.stopping && p.out_weight<=0. {s.active=None;}
+        if std::mem::take(&mut s.studio_pending) {
+            studio_preview_next(&mut s);
         }
+        let seek = std::mem::take(&mut s.studio_seek);
+        if s.studio_playback && seek.is_finite() && seek != 0.0 {
+            if let Some(playback) = s.active.as_mut() {
+                let length = playback.clip.length.max(0.0);
+                let time = (playback.time + seek * length).clamp(0.0, length);
+                playback.previous = time;
+                playback.time = time;
+                playback.previous_expression = time;
+                playback.expression = time;
+                playback.stopping = false;
+                playback.out_weight = 1.0;
+            }
+        }
+        let pause_preview = s.studio_playback && s.studio_paused;
+        let ended = if let Some(playback) = s.active.as_mut() {
+            let previous_time = playback.time;
+            let previous_expression = playback.expression;
+            let previous_stopping = playback.stopping;
+            let previous_out_weight = playback.out_weight;
+            playback.advance(speed);
+            if pause_preview {
+                playback.time = previous_time;
+                playback.expression = previous_expression;
+                playback.stopping = previous_stopping;
+                playback.out_weight = previous_out_weight;
+            }
+            playback.stopping && playback.out_weight <= 0.0
+        } else {
+            false
+        };
+        if ended {
+            s.active = None;
+            s.studio_playback = false;
+            s.studio_paused = false;
+        }
+        publish_body_pose(game, &mut s);
         if let Some(path)=std::env::var_os("PUNCHY_DIAGNOSTICS") {
             let value=serde_json::json!({"loaded":s.source.is_some(),"resource_source":"embedded","clips":s.clips.len(),"error":s.error,
                 "active":s.active.as_ref().map(|p|serde_json::json!({"name":p.clip.name,"time":p.time,"weight":p.weight,"speed":punchy_engine::playback::rate(&p.clip,p.time,speed,p.multiplier,1.)})),
@@ -278,7 +625,10 @@ pub(super) fn key(game: &mut Game<'_>, key: &str, pressed: bool) {
         STATE.with(|s| s.borrow_mut().inspect = true);
     }
     if key == game.native_mod_key(ID, "reload", "key.keyboard.f8") {
-        STATE.with(|s| *s.borrow_mut() = State::default());
+        STATE.with(|s| {
+            let mut state = s.borrow_mut();
+            reset_animation_state(&mut state);
+        });
     }
 }
 /// Every hand is drawn as one holding a sword, tuned from Options > Mods > Punchy: key, label,
@@ -300,6 +650,20 @@ const ITEM_SCALE: (&str, &str, f32, f32, f32, f32) =
 // The game's collision rays still clip this requested distance against the world.
 const CAMERA_DISTANCE: (&str, &str, f32, f32, f32, f32) =
     ("camera_distance", "Third-person camera distance", 1.0, 0.25, 0.5, 2.5);
+const CAMERA_YAW: (&str, &str, f32, f32, f32, f32) =
+    ("camera_yaw", "Camera framing yaw", 0.0, 5.0, -45.0, 45.0);
+const CAMERA_PITCH: (&str, &str, f32, f32, f32, f32) =
+    ("camera_pitch", "Camera framing pitch", 0.0, 5.0, -35.0, 35.0);
+const ACTION_FRAMING: (&str, &str) = ("action_framing", "Action-follow framing");
+
+thread_local! {
+    static CAMERA_FRAME: RefCell<(f32, Option<std::time::Instant>)> =
+        const { RefCell::new((1.0, None)) };
+    static CAMERA_ANGLES: RefCell<([f32; 2], Option<std::time::Instant>)> =
+        const { RefCell::new(([0.0, 0.0], None)) };
+    static LOCOMOTION_PHASE: RefCell<(f32, Option<std::time::Instant>)> =
+        const { RefCell::new((0.0, None)) };
+}
 
 pub(super) fn held_item_scale(game: &Game<'_>) -> f32 {
     let (key, _, default, _, min, max) = ITEM_SCALE;
@@ -313,13 +677,285 @@ fn arm_number(game: &Game<'_>, key: &str, default: f32) -> f32 {
         .unwrap_or(default)
 }
 
-pub(super) fn camera_distance(game: &Game<'_>, distance: &mut f32) {
+pub(super) fn camera_distance(game: &Game<'_>, _partial: f32, distance: &mut f32) {
     if !enabled(game) || game.camera_type.is_first_person() {
         return;
     }
     let (key, _, default, _, min, max) = CAMERA_DISTANCE;
     let multiplier = arm_number(game, key, default).clamp(min, max);
-    *distance = scaled_camera_distance(*distance, multiplier);
+    let action_zoom = STATE.with(|state| {
+        let state = state.borrow();
+        let target = framing_target(game, &state);
+        CAMERA_FRAME.with(|camera| {
+            let now = std::time::Instant::now();
+            let mut camera = camera.borrow_mut();
+            let dt = camera
+                .1
+                .replace(now)
+                .map_or(1.0 / 60.0, |last| now.duration_since(last).as_secs_f32())
+                .clamp(0.0, 0.1);
+            camera.0 = smooth_towards(camera.0, target, dt, 8.0);
+            camera.0
+        })
+    });
+    *distance = scaled_camera_distance(*distance, multiplier * action_zoom);
+}
+
+pub(super) fn camera_pose(game: &Game<'_>, yaw: &mut f32, pitch: &mut f32) {
+    if !enabled(game) || game.camera_type.is_first_person() {
+        return;
+    }
+    let (key, _, default, _, min, max) = CAMERA_YAW;
+    let manual_yaw = arm_number(game, key, default).clamp(min, max);
+    let auto_frame = action_framing(game);
+    let strafe = if auto_frame {
+        game.player
+            .as_ref()
+            .map_or(0.0, |player| player.applied_input[0])
+    } else {
+        0.0
+    };
+    let (action_yaw, action_active) = if auto_frame {
+        STATE.with(|state| {
+            let state = state.borrow();
+            (
+                active_action_yaw(&state),
+                is_framing_action(state.active.as_ref()),
+            )
+        })
+    } else {
+        (0.0, false)
+    };
+    let mirror = if game.camera_type.is_mirrored() { -1.0 } else { 1.0 };
+    let yaw_offset = framing_yaw_offset(manual_yaw, strafe * mirror, action_yaw * mirror);
+    let (key, _, default, _, min, max) = CAMERA_PITCH;
+    let manual_pitch = arm_number(game, key, default).clamp(min, max);
+    let player = game.player.as_ref();
+    let pitch_offset = framing_pitch_offset(
+        manual_pitch,
+        auto_frame && action_active,
+        player.is_some_and(|p| p.fall_flying || p.flying),
+        player.is_some_and(|p| p.swimming),
+        player.is_some_and(|p| p.jumping || (!p.ground.on_ground && p.velocity.y > 0.05)),
+        player.is_some_and(|p| !p.ground.on_ground && p.fall_distance > 0.2),
+    )
+    .clamp(min, max);
+    let now = std::time::Instant::now();
+    let (yaw_offset, pitch_offset) = CAMERA_ANGLES.with(|angles| {
+        let mut angles = angles.borrow_mut();
+        let dt = angles
+            .1
+            .replace(now)
+            .map_or(1.0 / 60.0, |last| now.duration_since(last).as_secs_f32())
+            .clamp(0.0, 0.1);
+        angles.0[0] = smooth_towards(angles.0[0], yaw_offset, dt, 10.0);
+        angles.0[1] = smooth_towards(angles.0[1], pitch_offset, dt, 10.0);
+        (angles.0[0], angles.0[1])
+    });
+    (*yaw, *pitch) = offset_camera_angles(*yaw, *pitch, yaw_offset, pitch_offset);
+}
+
+fn offset_camera_angles(yaw: f32, pitch: f32, yaw_offset: f32, pitch_offset: f32) -> (f32, f32) {
+    (yaw + yaw_offset, (pitch + pitch_offset).clamp(-89.0, 89.0))
+}
+
+fn framing_pitch_offset(
+    manual: f32,
+    action: bool,
+    flying: bool,
+    swimming: bool,
+    rising: bool,
+    falling: bool,
+) -> f32 {
+    let movement = if action {
+        -2.0
+    } else if flying {
+        2.5
+    } else if swimming {
+        1.5
+    } else if rising {
+        0.75
+    } else if falling {
+        -1.5
+    } else {
+        0.0
+    };
+    manual + movement
+}
+
+fn framing_yaw_offset(manual: f32, strafe: f32, action: f32) -> f32 {
+    let movement = if strafe.is_finite() {
+        strafe.clamp(-1.0, 1.0) * 3.5
+    } else {
+        0.0
+    };
+    let active_hand = if action.is_finite() {
+        action.clamp(-5.0, 5.0)
+    } else {
+        0.0
+    };
+    manual + movement + active_hand
+}
+
+fn active_action_yaw(state: &State) -> f32 {
+    let Some(playback) = state
+        .active
+        .as_ref()
+        .filter(|playback| is_framing_action(Some(playback)))
+    else {
+        return 0.0;
+    };
+    action_hand_yaw(playback.hand, state.main_left)
+}
+
+fn action_hand_yaw(hand: action::Hand, main_left: bool) -> f32 {
+    let left = if hand == action::Hand::Main {
+        main_left
+    } else {
+        !main_left
+    };
+    if left { -4.0 } else { 4.0 }
+}
+
+fn first_person_locomotion(game: &Game<'_>, action_active: bool) -> (Mat4, [Mat4; 2]) {
+    if !game.camera_type.first_person() {
+        return (Mat4::IDENTITY, [Mat4::IDENTITY; 2]);
+    }
+    let Some(player) = game.player.as_ref() else {
+        return (Mat4::IDENTITY, [Mat4::IDENTITY; 2]);
+    };
+    let horizontal_speed = (player.velocity.x * player.velocity.x
+        + player.velocity.z * player.velocity.z)
+        .sqrt() as f32;
+    if !horizontal_speed.is_finite() {
+        return (Mat4::IDENTITY, [Mat4::IDENTITY; 2]);
+    }
+    let phase = LOCOMOTION_PHASE.with(|phase| {
+        let now = std::time::Instant::now();
+        let mut phase = phase.borrow_mut();
+        let dt = phase
+            .1
+            .replace(now)
+            .map_or(1.0 / 60.0, |last| now.duration_since(last).as_secs_f32())
+            .clamp(0.0, 0.1);
+        let rate = (1.5 + horizontal_speed * 120.0).clamp(1.5, 18.0);
+        phase.0 = (phase.0 + rate * dt).rem_euclid(std::f32::consts::TAU);
+        phase.0
+    });
+    let mut intensity = 0.08 + (horizontal_speed / 0.22).clamp(0.0, 1.0) * 0.92;
+    if !player.ground.on_ground {
+        intensity *= 0.25;
+    }
+    if player.swimming {
+        intensity *= 0.35;
+    }
+    if player.flying || player.fall_flying {
+        intensity *= 0.2;
+    }
+    if action_active {
+        intensity *= 0.4;
+    }
+    let movement_deltas = first_person_arm_motion(
+        player.swimming,
+        player.flying || player.fall_flying,
+        !player.ground.on_ground,
+        phase,
+        action_active,
+    );
+    (first_person_gait(phase, intensity), movement_deltas)
+}
+
+fn first_person_arm_motion(
+    swimming: bool,
+    flying: bool,
+    airborne: bool,
+    phase: f32,
+    action_active: bool,
+) -> [Mat4; 2] {
+    if !phase.is_finite() {
+        return [Mat4::IDENTITY; 2];
+    }
+    let weight = if action_active { 0.3 } else { 1.0 };
+    if flying {
+        [
+            Mat4::from_rotation_z(0.18 * weight) * Mat4::from_rotation_x(-0.1 * weight),
+            Mat4::from_rotation_z(-0.18 * weight) * Mat4::from_rotation_x(-0.1 * weight),
+        ]
+    } else if swimming {
+        let stroke = (phase * 0.7).sin() * 0.16 * weight;
+        [Mat4::from_rotation_x(stroke), Mat4::from_rotation_x(-stroke)]
+    } else if airborne {
+        [Mat4::from_rotation_x(-0.08 * weight); 2]
+    } else {
+        [Mat4::IDENTITY; 2]
+    }
+}
+
+fn first_person_gait(phase: f32, intensity: f32) -> Mat4 {
+    if !phase.is_finite() || !intensity.is_finite() {
+        return Mat4::IDENTITY;
+    }
+    let intensity = intensity.clamp(0.0, 1.0);
+    let side = phase.cos() * 0.003 * intensity;
+    let bob = (phase * 2.0).sin() * 0.008 * intensity;
+    let roll = phase.sin() * 0.012 * intensity;
+    Mat4::from_translation(Vec3::new(side, bob, 0.0)) * Mat4::from_rotation_z(roll)
+}
+
+fn smooth_towards(current: f32, target: f32, dt: f32, rate: f32) -> f32 {
+    if !current.is_finite() || !target.is_finite() || !dt.is_finite() || !rate.is_finite() {
+        return current;
+    }
+    let blend = 1.0 - (-rate.max(0.0) * dt.clamp(0.0, 0.1)).exp();
+    current + (target - current) * blend
+}
+
+fn setting_flag(game: &Game<'_>, key: &str, default: bool) -> bool {
+    game.native_setting(ID, key)
+        .map(|value| value == "true")
+        .unwrap_or(default)
+}
+
+fn action_framing(game: &Game<'_>) -> bool {
+    let (key, _) = ACTION_FRAMING;
+    setting_flag(game, key, true)
+}
+
+fn framing_target(game: &Game<'_>, state: &State) -> f32 {
+    if !action_framing(game) {
+        return 1.0;
+    }
+    if is_framing_action(state.active.as_ref()) {
+        return 0.84;
+    }
+    let Some(player) = game.player.as_ref() else { return 1.0 };
+    if player.fall_flying || player.flying {
+        1.12
+    } else if player.swimming {
+        0.92
+    } else if player.sprinting {
+        0.90
+    } else if player.jumping || (!player.ground.on_ground && player.velocity.y > 0.05) {
+        0.94
+    } else if !player.ground.on_ground && player.fall_distance > 0.2 {
+        1.04
+    } else {
+        1.0
+    }
+}
+
+fn is_framing_action(playback: Option<&Playback>) -> bool {
+    playback.is_some_and(|p| is_framing_action_name(&p.clip.name))
+}
+
+fn is_framing_action_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "attack", "swing", "mining", "mine", "eat", "drink", "use", "throw", "bucket",
+        "critical", "inspect", "equip",
+    ]
+        .iter()
+        .any(|part| name.contains(part))
 }
 
 fn scaled_camera_distance(base: f32, multiplier: f32) -> f32 {
@@ -331,7 +967,14 @@ fn scaled_camera_distance(base: f32, multiplier: f32) -> f32 {
 
 #[cfg(test)]
 mod camera_tests {
-    use super::scaled_camera_distance;
+    use super::{
+        action, action_hand_yaw, first_person_arm_motion, first_person_gait,
+        framing_pitch_offset, framing_yaw_offset,
+        is_framing_action_name, offset_camera_angles, reset_animation_state,
+        scaled_camera_distance, smooth_towards, studio_preview_next, BodyAction, BodyMovement,
+        BodyPose, Clip, PunchyBodyPose, State,
+    };
+    use std::sync::Arc;
 
     #[test]
     fn camera_multiplier_is_bounded_and_preserves_vanilla_distance_at_one() {
@@ -345,6 +988,158 @@ mod camera_tests {
     fn camera_multiplier_leaves_invalid_input_alone() {
         assert!(scaled_camera_distance(f32::NAN, 1.0).is_nan());
         assert_eq!(scaled_camera_distance(4.0, f32::INFINITY), 4.0);
+    }
+
+    #[test]
+    fn framing_angles_apply_offsets_and_keep_pitch_inside_camera_limits() {
+        assert_eq!(offset_camera_angles(90.0, 10.0, -15.0, 5.0), (75.0, 15.0));
+        assert_eq!(offset_camera_angles(0.0, 87.0, 0.0, 10.0), (0.0, 89.0));
+        assert_eq!(framing_yaw_offset(0.0, 1.0, 0.0), 3.5);
+        assert_eq!(framing_yaw_offset(0.0, -1.0, 0.0), -3.5);
+        assert_eq!(framing_yaw_offset(0.0, 9.0, 0.0), 3.5);
+        assert_eq!(framing_yaw_offset(0.0, 0.0, 4.0), 4.0);
+        assert_eq!(framing_yaw_offset(0.0, 0.0, 12.0), 5.0);
+        assert_eq!(framing_pitch_offset(0.0, true, true, true, true, true), -2.0);
+        assert_eq!(framing_pitch_offset(0.0, false, true, false, false, false), 2.5);
+        assert_eq!(framing_pitch_offset(0.0, false, false, false, false, true), -1.5);
+        assert_eq!(action_hand_yaw(action::Hand::Main, false), 4.0);
+        assert_eq!(action_hand_yaw(action::Hand::Off, false), -4.0);
+        assert_eq!(action_hand_yaw(action::Hand::Main, true), -4.0);
+        assert_eq!(smooth_towards(1.0, 2.0, 0.0, 8.0), 1.0);
+        assert_eq!(first_person_gait(0.0, 0.0), glam::Mat4::IDENTITY);
+        assert_ne!(first_person_gait(1.0, 1.0), glam::Mat4::IDENTITY);
+        assert_eq!(first_person_gait(f32::NAN, 1.0), glam::Mat4::IDENTITY);
+        let swim_arms = first_person_arm_motion(
+            true,
+            false,
+            false,
+            std::f32::consts::FRAC_PI_2 / 0.7,
+            false,
+        );
+        assert_ne!(swim_arms[0], swim_arms[1]);
+        let flight_arms = first_person_arm_motion(false, true, false, 0.0, false);
+        assert_ne!(flight_arms, [glam::Mat4::IDENTITY; 2]);
+        let eased = smooth_towards(1.0, 0.84, 1.0 / 60.0, 8.0);
+        assert!(eased < 1.0 && eased > 0.84);
+    }
+
+    #[test]
+    fn action_framing_targets_only_action_clips() {
+        for name in [
+            "attack_1",
+            "mining_sideways",
+            "full_block_mining_loop",
+            "eat_start",
+            "drink_loop",
+            "throw_item",
+            "use_bow_shoot_right",
+            "use_shield",
+        ] {
+            assert!(is_framing_action_name(name), "{name}");
+        }
+        assert!(is_framing_action_name("new_inspect_right"));
+        assert!(is_framing_action_name("equip_sword"));
+        assert!(!is_framing_action_name("walk_idle"));
+    }
+
+    #[test]
+    fn reset_keeps_ownership_of_the_installed_body_pose_until_cleanup() {
+        let body: Arc<dyn BodyPose> = Arc::new(PunchyBodyPose {
+            gait: 0.2,
+            movement: BodyMovement::Ground,
+            active: None,
+        });
+        let mut state = State {
+            body_installed: Some(body.clone()),
+            ..State::default()
+        };
+        reset_animation_state(&mut state);
+        assert!(state
+            .body_installed
+            .as_ref()
+            .is_some_and(|installed| Arc::ptr_eq(installed, &body)));
+    }
+
+    #[test]
+    fn studio_cycles_playable_clips_and_skips_disabled_or_backup_entries() {
+        let make_clip = |name: &str| {
+            Arc::new(Clip {
+                name: name.into(),
+                length: 1.0,
+                looped: false,
+                hold_on_last_frame: false,
+                length_defined: true,
+                loop_defined: true,
+                tracks: Default::default(),
+                effects: Default::default(),
+                timeline: Vec::new(),
+                sounds: Vec::new(),
+            })
+        };
+        let mut state = State::default();
+        for name in ["walk_cycle", "disable_punchy_moves_idle", "attack_1-bk", "attack_1"] {
+            state.clips.insert(name.into(), make_clip(name));
+        }
+        studio_preview_next(&mut state);
+        assert_eq!(state.status, "Studio preview: attack_1");
+        assert_eq!(state.active.as_ref().map(|playback| &*playback.clip.name), Some("attack_1"));
+        studio_preview_next(&mut state);
+        assert_eq!(state.status, "Studio preview: walk_cycle");
+    }
+
+    #[test]
+    fn third_person_gait_and_action_poses_are_additive_and_hand_aware() {
+        let rest = [[0.0; 9]; 6];
+        let mut poses = rest;
+        let pose = PunchyBodyPose {
+            gait: 0.0,
+            movement: BodyMovement::Ground,
+            active: Some((BodyAction::Attack, false, 1.0)),
+        };
+        assert!(pose.pose(0.0, &rest, &mut poses));
+        assert_eq!(poses[2][3], -0.75);
+        assert_eq!(poses[3][3], 0.0);
+
+        let mut poses = rest;
+        let pose = PunchyBodyPose {
+            gait: 1.0,
+            movement: BodyMovement::Ground,
+            active: None,
+        };
+        assert!(pose.pose(std::f32::consts::FRAC_PI_2 / 0.55, &rest, &mut poses));
+        assert!(poses[2][3] > 0.13);
+        assert!(poses[3][3] < -0.13);
+        assert!(poses[4][3] < poses[5][3]);
+
+        let mut poses = rest;
+        let bow = PunchyBodyPose {
+            gait: 0.0,
+            movement: BodyMovement::Ground,
+            active: Some((BodyAction::Bow, false, 1.0)),
+        };
+        assert!(bow.pose(0.0, &rest, &mut poses));
+        assert_eq!(poses[2][3], -0.85);
+        assert_eq!(poses[3][3], -0.85);
+
+        let mut poses = rest;
+        let swim = PunchyBodyPose {
+            gait: 0.0,
+            movement: BodyMovement::Swimming,
+            active: None,
+        };
+        assert!(swim.pose(std::f32::consts::FRAC_PI_2 / 0.42, &rest, &mut poses));
+        assert!(poses[2][3] > 0.21);
+        assert!(poses[3][3] < -0.21);
+
+        let mut poses = rest;
+        let flight = PunchyBodyPose {
+            gait: 0.0,
+            movement: BodyMovement::Flying,
+            active: None,
+        };
+        assert!(flight.pose(0.0, &rest, &mut poses));
+        assert_eq!(poses[2][5], 0.28);
+        assert_eq!(poses[3][5], -0.28);
     }
 }
 
@@ -368,6 +1163,23 @@ pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
     buttons.push(format!("{label}: {:.2}×", arm_number(game, key, default)));
     let (key, label, default, ..) = CAMERA_DISTANCE;
     buttons.push(format!("{label}: {:.2}×", arm_number(game, key, default)));
+    let (key, label, default, ..) = CAMERA_YAW;
+    buttons.push(format!("{label}: {:.0}°", arm_number(game, key, default)));
+    let (key, label, default, ..) = CAMERA_PITCH;
+    buttons.push(format!("{label}: {:.0}°", arm_number(game, key, default)));
+    let (key, label) = ACTION_FRAMING;
+    buttons.push(format!("{label}: {}", if setting_flag(game, key, true) { "ON" } else { "OFF" }));
+    buttons.push("PunchyStudio: preview next clip".into());
+    let paused = STATE.with(|state| state.borrow().studio_paused);
+    let pause_label = if paused {
+        "PunchyStudio: resume"
+    } else {
+        "PunchyStudio: pause"
+    };
+    buttons.push(pause_label.into());
+    buttons.push("PunchyStudio: step back 5%".into());
+    buttons.push("PunchyStudio: step forward 5%".into());
+    buttons.push("PunchyStudio: stop preview".into());
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         load(&mut s);
@@ -389,7 +1201,10 @@ pub(super) fn click(game: &Game<'_>, button: usize) {
                 },
             );
         }
-        2 => STATE.with(|s| *s.borrow_mut() = State::default()),
+        2 => STATE.with(|s| {
+            let mut state = s.borrow_mut();
+            reset_animation_state(&mut state);
+        }),
         3 => game.native_set_setting(
             ID,
             "hand_poses",
@@ -417,6 +1232,56 @@ pub(super) fn click(game: &Game<'_>, button: usize) {
             let value = if value > max + 1e-4 { min } else { value };
             game.native_set_setting(ID, key, &format!("{value:.2}"));
         }
+        11 => {
+            let (key, _, default, step, min, max) = CAMERA_YAW;
+            let value = arm_number(game, key, default) + step;
+            let value = if value > max + 1e-4 { min } else { value };
+            game.native_set_setting(ID, key, &format!("{value:.1}"));
+        }
+        12 => {
+            let (key, _, default, step, min, max) = CAMERA_PITCH;
+            let value = arm_number(game, key, default) + step;
+            let value = if value > max + 1e-4 { min } else { value };
+            game.native_set_setting(ID, key, &format!("{value:.1}"));
+        }
+        13 => {
+            let (key, _) = ACTION_FRAMING;
+            game.native_set_setting(ID, key, if action_framing(game) { "false" } else { "true" });
+        }
+        14 if enabled(game) => STATE.with(|state| state.borrow_mut().studio_pending = true),
+        15 => STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            if state.studio_playback {
+                state.studio_paused = !state.studio_paused;
+            }
+        }),
+        16 => STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            if state.studio_playback {
+                state.studio_seek = (state.studio_seek - 0.05).clamp(-1.0, 1.0);
+            }
+        }),
+        17 => STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            if state.studio_playback {
+                state.studio_seek = (state.studio_seek + 0.05).clamp(-1.0, 1.0);
+            }
+        }),
+        18 => STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            if state.studio_playback {
+                state.studio_playback = false;
+                state.studio_paused = false;
+                state.studio_seek = 0.0;
+                if let Some(playback) = state.active.as_mut() {
+                    playback.looping = false;
+                    playback.released = true;
+                    playback.hold = false;
+                    playback.stopping = true;
+                    playback.return_fade = 0.18;
+                }
+            }
+        }),
         _ => {}
     }
 }
@@ -625,9 +1490,16 @@ pub(super) fn begin(game: &mut Game<'_>, alpha: f64) {
                 "arm_matrices":authored.map(|p|p.map(|p|p.arm.to_cols_array())),"item_matrices":authored.map(|p|p.map(|p|p.item.to_cols_array()))});
             if let Ok(bytes)=serde_json::to_vec_pretty(&value){let _=std::fs::write(path,bytes);}
         }
+        let (locomotion, movement_deltas) = if s.enabled {
+            first_person_locomotion(game, s.active.is_some())
+        } else {
+            (Mat4::IDENTITY, [Mat4::IDENTITY; 2])
+        };
         punchy_engine::horizon_pose::set_frame(punchy_engine::horizon_pose::Frame {
             authored,
             enabled: s.enabled,
+            locomotion,
+            movement_deltas,
             deltas,
             active,
         });
@@ -644,7 +1516,7 @@ pub(super) fn item_pose(
     pose: horizon_client::first_person::ItemPose,
 ) -> Mat4 {
     if let Some(pose) = punchy_engine::horizon_pose::authored(left) {
-        return pose.item;
+        return punchy_engine::horizon_pose::authored_transform(left, pose.item);
     }
     let swing = if punchy_engine::horizon_pose::suppress_swing(left) {
         0.
@@ -658,7 +1530,7 @@ pub(super) fn item_pose(
 }
 pub(super) fn arm_pose(left: bool, height: f32, attack: f32) -> Mat4 {
     if let Some(pose) = punchy_engine::horizon_pose::authored(left) {
-        return pose.arm;
+        return punchy_engine::horizon_pose::authored_transform(left, pose.arm);
     }
     let swing = if punchy_engine::horizon_pose::suppress_swing(left) {
         0.
