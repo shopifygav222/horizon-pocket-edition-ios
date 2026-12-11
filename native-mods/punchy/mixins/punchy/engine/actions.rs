@@ -478,6 +478,7 @@ pub struct ActionMachine {
     pending_attack: Option<Hand>,
     pending_inspect: bool,
     last_use: Option<UseState>,
+    last_one_shot_use: Option<(Hand, ItemKind)>,
     last_use_down: bool,
     last_shield_hand: Option<Hand>,
     last_crossbow_charged: [bool; 2],
@@ -545,6 +546,17 @@ impl ActionMachine {
             !input.hands[u.hand.index()].blacklisted
                 && (u.kind == ItemKind::Shield || input.use_down)
         });
+        // Bucket and throwable clips are one-shot; keep a held use from restarting
+        // the animation after it finishes, until release, replacement, or new item.
+        if !input.use_down
+            || input.equip.is_some()
+            || using.is_some_and(|u| {
+                !matches!(u.kind, ItemKind::Bucket | ItemKind::Throwable)
+                    || self.last_one_shot_use != Some((u.hand, u.kind))
+            })
+        {
+            self.last_one_shot_use = None;
+        }
         let can_act = !input.equip_in_progress || input.may_abort_equip;
         if can_act {
             if let Some(u) = using {
@@ -671,6 +683,15 @@ impl ActionMachine {
             return None;
         }
         if let Operation::Play(p) = &mut operation {
+            match p.kind {
+                ActionKind::Bucket => {
+                    self.last_one_shot_use = Some((p.hand, ItemKind::Bucket));
+                }
+                ActionKind::Throw => {
+                    self.last_one_shot_use = Some((p.hand, ItemKind::Throwable));
+                }
+                _ => {}
+            }
             // Bow draw, crossbow charge/shot and spear set their own real-time
             // rates at the call site. Other actions use the clip-name policy.
             if !matches!(
@@ -793,6 +814,11 @@ impl ActionMachine {
         clips: &C,
         pending: &mut Coordinator<Operation>,
     ) {
+        if matches!(u.kind, ItemKind::Bucket | ItemKind::Throwable)
+            && self.last_one_shot_use == Some((u.hand, u.kind))
+        {
+            return;
+        }
         let (name, kind, source) = match u.kind {
             ItemKind::Bow => ("use_bow", ActionKind::Bow, Source::TwoHandedUse),
             ItemKind::Crossbow => {
@@ -1141,6 +1167,30 @@ mod tests {
         assert_eq!(play.kind, ActionKind::Throw);
         assert_eq!(play.clip.name, "throw_item");
         assert!(!play.looping);
+    }
+
+    #[test]
+    fn held_bucket_or_throwable_use_does_not_restart_after_one_shot_finishes() {
+        let mut machine = ActionMachine::default();
+        let mut input = Input {
+            use_down: true,
+            using: Some(UseState { kind: ItemKind::Throwable, ..Default::default() }),
+            ..Default::default()
+        };
+        let first = selected(machine.tick(&input, &Catalog(&["throw_item"])).unwrap());
+        assert_eq!(first.kind, ActionKind::Throw);
+
+        input.playback_active = false;
+        input.playback_clip = None;
+        assert!(machine.tick(&input, &Catalog(&["throw_item"])).is_none());
+
+        input.use_down = false;
+        input.using = None;
+        let _ = machine.tick(&input, &Catalog(&["throw_item"]));
+        input.use_down = true;
+        input.using = Some(UseState { kind: ItemKind::Throwable, ..Default::default() });
+        let next = selected(machine.tick(&input, &Catalog(&["throw_item"])).unwrap());
+        assert_eq!(next.kind, ActionKind::Throw);
     }
 
     #[test]

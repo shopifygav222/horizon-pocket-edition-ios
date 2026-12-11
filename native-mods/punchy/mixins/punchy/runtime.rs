@@ -47,6 +47,7 @@ struct State {
     body_motion_started_age: f32,
     body_motion_clip: Option<(Arc<Clip>, f32)>,
     body_transition: Option<(Arc<Clip>, f32)>,
+    body_turn_transition: bool,
     body_last_yaw: Option<f32>,
     body_turn_accumulator: f32,
     body_idle_clip: Option<(String, Option<Arc<Clip>>)>,
@@ -430,16 +431,43 @@ fn body_motion_candidates(
         BodyMovement::Rising => &["punchy_moves_jump", "hoprun", "hop_run", "jump"],
         BodyMovement::Falling => &["punchy_moves_fall", "falling", "fall"],
         BodyMovement::Ground if speed > 0.04 && sprinting && strafe > 0.1 => {
-            &["punchy_moves_sprint_left", "punchy_moves_sprint", "sprint"]
+            &[
+                "punchy_moves_sprint_left",
+                "punchy_moves_run_left",
+                "sprint_left",
+                "run_left",
+                "punchy_moves_sprint",
+                "punchy_moves_run",
+                "sprint",
+                "run",
+            ]
         }
         BodyMovement::Ground if speed > 0.04 && sprinting && strafe < -0.1 => {
-            &["punchy_moves_sprint_right", "punchy_moves_sprint", "sprint"]
+            &[
+                "punchy_moves_sprint_right",
+                "punchy_moves_run_right",
+                "sprint_right",
+                "run_right",
+                "punchy_moves_sprint",
+                "punchy_moves_run",
+                "sprint",
+                "run",
+            ]
         }
         BodyMovement::Ground if speed > 0.04 && sprinting && forward < -0.1 => {
-            &["punchy_moves_sprint_backward", "punchy_moves_sprint", "sprint"]
+            &[
+                "punchy_moves_sprint_backward",
+                "punchy_moves_run_backward",
+                "sprint_backward",
+                "run_backward",
+                "punchy_moves_sprint",
+                "punchy_moves_run",
+                "sprint",
+                "run",
+            ]
         }
         BodyMovement::Ground if speed > 0.04 && sprinting => {
-            &["punchy_moves_sprint", "sprint"]
+            &["punchy_moves_sprint", "punchy_moves_run", "sprint", "run"]
         }
         BodyMovement::Ground if speed > 0.16 && strafe > 0.1 => {
             &[
@@ -532,13 +560,19 @@ fn body_motion_mode(
 }
 
 fn body_transition_candidates(from: &str, to: &str) -> &'static [&'static str] {
-    if to.starts_with("surface_swim") && !from.starts_with("surface_swim") {
+    if to.starts_with("surface_swim")
+        && !from.starts_with("surface_swim")
+        && !from.starts_with("underwater_swim")
+    {
         &[
             "new_walk_on_water_start",
             "walk_on_water_start_right",
             "walk_on_water_start_left",
         ]
-    } else if from.starts_with("surface_swim") && !to.starts_with("surface_swim") {
+    } else if from.starts_with("surface_swim")
+        && !to.starts_with("surface_swim")
+        && !to.starts_with("underwater_swim")
+    {
         &[
             "new_walk_on_water_end",
             "walk_on_water_end_right",
@@ -693,6 +727,7 @@ fn body_movement_clip(game: &Game<'_>, state: &mut State) -> Option<(Arc<Clip>, 
         let previous = state.body_motion_mode.replace(mode);
         state.body_motion_started_age = age;
         state.body_idle_clip = None;
+        state.body_turn_transition = false;
         state.body_transition = previous.and_then(|from| {
             body_transition_candidates(from, mode)
                 .iter()
@@ -719,15 +754,21 @@ fn body_movement_clip(game: &Game<'_>, state: &mut State) -> Option<(Arc<Clip>, 
                 .find_map(|name| state.clips.get(*name).cloned())
                 .filter(|clip| clip.length.is_finite() && clip.length > 0.0)
                 .map(|clip| (clip, age));
+            state.body_turn_transition = state.body_transition.is_some();
         }
     } else {
         state.body_turn_accumulator = 0.0;
+    }
+    if state.body_turn_transition && state.active.is_some() {
+        state.body_transition = None;
+        state.body_turn_transition = false;
     }
     if let Some((clip, start_age)) = state.body_transition.as_ref() {
         if (age - *start_age).max(0.0) / 20.0 < clip.length {
             return Some((clip.clone(), *start_age));
         }
         state.body_transition = None;
+        state.body_turn_transition = false;
     }
     if mode == "idle" {
         let biome = game
@@ -1080,6 +1121,7 @@ pub(super) fn tick(game: &mut Game<'_>) {
             s.body_motion_started_age = 0.0;
             s.body_motion_clip = None;
             s.body_transition = None;
+            s.body_turn_transition = false;
             s.body_last_yaw = None;
             s.body_turn_accumulator = 0.0;
             s.previous_swings = game.swings_started;
@@ -1863,10 +1905,10 @@ mod camera_tests {
             body_motion_candidates(BodyMovement::Falling, false, 0.0, 0.0, 0.0)[0],
             "punchy_moves_fall"
         );
-        assert_eq!(
-            body_motion_candidates(BodyMovement::Ground, true, 0.3, 0.5, 1.0)[0],
-            "punchy_moves_sprint_left"
-        );
+        let sprint_left = body_motion_candidates(BodyMovement::Ground, true, 0.3, 0.5, 1.0);
+        assert_eq!(sprint_left[0], "punchy_moves_sprint_left");
+        assert!(sprint_left.contains(&"punchy_moves_run_left"));
+        assert!(sprint_left.contains(&"run"));
         assert_eq!(
             body_motion_candidates(BodyMovement::Ground, false, 0.3, -0.5, 1.0)[0],
             "punchy_moves_trot_right"
@@ -1930,6 +1972,14 @@ mod camera_tests {
         assert_eq!(
             body_transition_candidates("idle", "underwater_swim")[0],
             "punchy_moves_swim_start"
+        );
+        assert_eq!(
+            body_transition_candidates("surface_swim", "underwater_swim_backward")[0],
+            "punchy_moves_swim_start"
+        );
+        assert_eq!(
+            body_transition_candidates("underwater_swim_backward", "surface_swim")[0],
+            "punchy_moves_swim_end"
         );
         assert_eq!(
             body_transition_candidates("idle", "climb")[0],
