@@ -196,7 +196,8 @@ impl ItemKind {
         match id {
             "mace" => Self::Mace,
             "snowball" | "egg" | "ender_pearl" | "splash_potion" | "lingering_potion"
-            | "experience_bottle" | "wind_charge" | "fire_charge" | "firework_rocket" => {
+            | "experience_bottle" | "wind_charge" | "fire_charge" | "firework_rocket"
+            | "fishing_rod" => {
                 Self::Throwable
             }
             "bow" => Self::Bow,
@@ -229,6 +230,28 @@ pub struct ClipMeta {
 /// Resolve preferred-pack/custom names/handed suffixes outside the state machine.
 pub trait ClipCatalog {
     fn resolve(&self, name: &str, hand: Hand) -> Option<ClipMeta>;
+}
+
+fn resolve_item_use<C: ClipCatalog>(
+    clips: &C,
+    hand: Hand,
+    kind: ItemKind,
+    preferred: &str,
+) -> Option<ClipMeta> {
+    let aliases: &[&str] = match kind {
+        ItemKind::Bucket => &[
+            "bucket_use", "bucket_fill", "bucket_pour", "use_item", "useitem",
+            "interaction", "interact", "mining_use_foward", "mining_use_digging",
+        ],
+        ItemKind::Throwable => &[
+            "throwing_in_right", "throw_fishing_rod", "use_item", "useitem",
+            "interaction", "interact", "mining_use_foward", "mining_use_digging",
+        ],
+        _ => &[],
+    };
+    std::iter::once(preferred)
+        .chain(aliases.iter().copied())
+        .find_map(|name| clips.resolve(name, hand))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -557,10 +580,13 @@ impl ActionMachine {
                             ],
                         ),
                     };
-                if let Some(clip) = std::iter::once(name)
-                    .chain(aliases.iter().copied())
-                    .find_map(|name| clips.resolve(name, hand))
-                {
+                let clip = resolve_item_use(clips, hand, input.hands[hand.index()].kind, name)
+                    .or_else(|| {
+                        std::iter::once(name)
+                            .chain(aliases.iter().copied())
+                            .find_map(|name| clips.resolve(name, hand))
+                    });
+                if let Some(clip) = clip {
                     offer(
                         &mut pending,
                         Source::SustainedUse,
@@ -812,7 +838,7 @@ impl ActionMachine {
             ItemKind::Throwable => ("throw_item", ActionKind::Throw, Source::SustainedUse),
             _ => ("use_item", ActionKind::Interact, Source::SustainedUse),
         };
-        if let Some(clip) = clips.resolve(name, u.hand)
+        if let Some(clip) = resolve_item_use(clips, u.hand, u.kind, name)
             && needs_play(input, &clip, u.hand)
         {
             let mut p = play(kind, clip, u.hand);
@@ -1115,6 +1141,39 @@ mod tests {
         assert_eq!(play.kind, ActionKind::Throw);
         assert_eq!(play.clip.name, "throw_item");
         assert!(!play.looping);
+    }
+
+    #[test]
+    fn bucket_and_throwable_aliases_and_generic_fallbacks_resolve() {
+        let mut machine = ActionMachine::default();
+        let input = Input {
+            use_down: true,
+            using: Some(UseState { kind: ItemKind::Bucket, ..Default::default() }),
+            ..Default::default()
+        };
+        let play = selected(machine.tick(&input, &Catalog(&["bucket_fill"])).unwrap());
+        assert_eq!(play.clip.name, "bucket_fill");
+        assert_eq!(play.kind, ActionKind::Bucket);
+
+        let mut machine = ActionMachine::default();
+        let input = Input {
+            use_down: true,
+            using: Some(UseState { kind: ItemKind::Throwable, ..Default::default() }),
+            ..Default::default()
+        };
+        let play = selected(machine.tick(&input, &Catalog(&["throw_fishing_rod"])).unwrap());
+        assert_eq!(play.clip.name, "throw_fishing_rod");
+        assert_eq!(play.kind, ActionKind::Throw);
+
+        let mut machine = ActionMachine::default();
+        let input = Input {
+            use_down: true,
+            using: Some(UseState { kind: ItemKind::Bucket, ..Default::default() }),
+            ..Default::default()
+        };
+        let play = selected(machine.tick(&input, &Catalog(&["use_item"])).unwrap());
+        assert_eq!(play.clip.name, "use_item");
+        assert_eq!(play.kind, ActionKind::Bucket);
     }
 
     #[test]
