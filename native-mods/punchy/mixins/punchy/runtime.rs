@@ -4,6 +4,7 @@ use glam::{EulerRot, Mat4, Quat, Vec3};
 use punchy_engine::player::Playback;
 use punchy_engine::{Clip, Pose, actions as action, phases, resources};
 use horizon_client::mobs::anim::BodyPose;
+use mod_api::{SoundPlay, SoundSource};
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 pub(super) const ID: &str = "punchy";
@@ -23,6 +24,7 @@ struct State {
     forced_stack: Option<(usize, ItemStack)>,
     consume_hand: action::Hand,
     active: Option<Playback>,
+    sound_cursor: punchy_engine::SoundCursor,
     previous_swings: u32,
     use_down: bool,
     successful_use: Option<action::Hand>,
@@ -972,7 +974,8 @@ impl action::ClipCatalog for Catalog<'_> {
         let aliases: &[&str] = match name {
             "use_drink" => &["use_drink2", "drink_loop", "drink_loop2"],
             "use_bucket" => &["bucket_use", "bucket_fill", "bucket_pour"],
-            "throw_item" => &["throwing_in_right", "throw_fishing_rod"],
+            "throw_item" => &["throwing_in_right"],
+            "throw_fishing_rod" => &["pull_fishing_rod", "throwing_in_right", "throw_item"],
             "use_shield" => &["use_shield"],
             "mining" => &[
                 "mining_foward",
@@ -986,7 +989,7 @@ impl action::ClipCatalog for Catalog<'_> {
         let mapped = self.state.tuning.as_ref().and_then(|t| {
             t.animation(&self.state.last_items[hand.index()], name, left)
                 .or_else(|| {
-                    matches!(name, "use_bucket" | "throw_item")
+                    matches!(name, "use_bucket" | "throw_item" | "throw_fishing_rod")
                         .then(|| t.animation(&self.state.last_items[hand.index()], "use_item", left))
                         .flatten()
                 })
@@ -1033,6 +1036,59 @@ fn merge_resource_pack_animations(
     Ok((added + replaced, replaced))
 }
 
+fn merge_tuning_value(base: &mut serde_json::Value, overlay: serde_json::Value, key: Option<&str>) {
+    use serde_json::Value;
+    match (base, overlay) {
+        (Value::Object(base), Value::Object(overlay)) => {
+            for (field, value) in overlay {
+                let target = if field == "defaultAnimations" && base.contains_key("default_animations") {
+                    "default_animations"
+                } else {
+                    field.as_str()
+                };
+                merge_tuning_value(
+                    base.entry(target.to_owned()).or_insert(Value::Null),
+                    value,
+                    Some(target),
+                );
+            }
+        }
+        (Value::Array(base), Value::Array(overlay))
+            if matches!(key, Some("customGroups"))
+                || matches!(key, Some("default_animations" | "defaultAnimations")) =>
+        {
+            let identity = if key == Some("customGroups") { "name" } else { "type" };
+            for value in overlay {
+                let name = value
+                    .get(identity)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                if let Some(existing) = name.as_deref().and_then(|name| {
+                    base.iter_mut()
+                        .find(|entry| entry.get(identity).and_then(Value::as_str) == Some(name))
+                }) {
+                    merge_tuning_value(existing, value, None);
+                } else {
+                    base.push(value);
+                }
+            }
+        }
+        (base, overlay) => *base = overlay,
+    }
+}
+
+fn merge_resource_pack_tuning(
+    tuning: &mut serde_json::Value,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let overlay: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    if !overlay.is_object() {
+        return Err("Punchy tuning overlay root must be an object".into());
+    }
+    merge_tuning_value(tuning, overlay, None);
+    Ok(())
+}
+
 fn load(game: &Game<'_>, state: &mut State) {
     if state.attempted {
         return;
@@ -1040,12 +1096,16 @@ fn load(game: &Game<'_>, state: &mut State) {
     state.attempted = true;
     let result = resources::embedded().and_then(|r| {
         let mut clips = punchy_engine::load_clips(&r.animations)?;
-        let resource_id = mod_api::Identifier::parse("punchy:animations/animations.json")
+        let animation_id = mod_api::Identifier::parse("punchy:animations/animations.json")
             .expect("static Punchy animation resource id is valid");
+        let tuning_id = mod_api::Identifier::parse("minecraft:punchy/compat/tuning_template.json")
+            .expect("static Punchy tuning resource id is valid");
         let mut pack_clips = 0;
         let mut pack_overrides = 0;
+        let mut pack_tuning = false;
+        let mut tuning = r.tuning.clone();
         let mut warning = None;
-        if let Some(bytes) = game.resource(mod_api::PackType::ClientResources, &resource_id) {
+        if let Some(bytes) = game.resource(mod_api::PackType::ClientResources, &animation_id) {
             match merge_resource_pack_animations(&mut clips, &bytes) {
                 Ok((loaded, replaced)) => {
                     pack_clips = loaded;
@@ -1054,17 +1114,32 @@ fn load(game: &Game<'_>, state: &mut State) {
                 Err(error) => warning = Some(format!("Resource-pack animation file ignored: {error}")),
             }
         }
-        Ok((r, clips, pack_clips, pack_overrides, warning))
+        if let Some(bytes) = game.resource(mod_api::PackType::ClientResources, &tuning_id) {
+            let mut overlay = tuning.clone();
+            match merge_resource_pack_tuning(&mut overlay, &bytes)
+                .and_then(|()| punchy_engine::tuning::Tuning::parse(&overlay).map(|_| ()))
+            {
+                Ok(()) => {
+                    tuning = overlay;
+                    pack_tuning = true;
+                }
+                Err(error) => {
+                    let message = format!("Resource-pack Punchy tuning ignored: {error}");
+                    warning = Some(warning.map_or(message.clone(), |old| format!("{old}; {message}")));
+                }
+            }
+        }
+        Ok((r, clips, tuning, pack_clips, pack_overrides, pack_tuning, warning))
     });
     match result {
-        Ok((source, clips, pack_clips, pack_overrides, warning)) => {
-            state.status = if pack_clips > 0 {
-                format!("{} clips loaded; {pack_clips} resource-pack clips ({pack_overrides} overrides)", clips.len())
+        Ok((source, clips, tuning, pack_clips, pack_overrides, pack_tuning, warning)) => {
+            state.status = if pack_clips > 0 || pack_tuning {
+                format!("{} clips loaded; {pack_clips} resource-pack clips ({pack_overrides} overrides); tuning override: {pack_tuning}", clips.len())
             } else {
                 format!("{} clips loaded", clips.len())
             };
             state.clips = clips.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
-            state.tuning = punchy_engine::tuning::Tuning::parse(&source.tuning).ok();
+            state.tuning = punchy_engine::tuning::Tuning::parse(&tuning).ok();
             state.source = Some(source);
             state.error = warning;
         }
@@ -1134,6 +1209,10 @@ pub(super) fn tick(game: &mut Game<'_>) {
     let use_down = game.native_mapping("key.use").is_some_and(|m| m.0);
     let attack_down = game.native_mapping("key.attack").is_some_and(|m| m.0);
     let speed = global_speed(game);
+    let sound_position = game
+        .player
+        .as_ref()
+        .map(|player| [player.position.x, player.position.y, player.position.z]);
     STATE.with(|cell| {
         let mut s=cell.borrow_mut();load(game, &mut s);
         if s.source.is_none() {
@@ -1250,9 +1329,11 @@ pub(super) fn tick(game: &mut Game<'_>) {
                 playback.expression = time;
                 playback.stopping = false;
                 playback.out_weight = 1.0;
+                s.sound_cursor.reset();
             }
         }
         let pause_preview = s.studio_playback && s.studio_paused;
+        let mut sound_frame = None;
         let ended = if let Some(playback) = s.active.as_mut() {
             let previous_time = playback.time;
             let previous_expression = playback.expression;
@@ -1265,14 +1346,30 @@ pub(super) fn tick(game: &mut Game<'_>) {
                 playback.stopping = previous_stopping;
                 playback.out_weight = previous_out_weight;
             }
+            sound_frame = Some((
+                Arc::clone(&playback.clip),
+                playback.id,
+                playback.previous,
+                playback.time,
+            ));
             playback.stopping && playback.out_weight <= 0.0
         } else {
             false
         };
+        let sounds = sound_frame.map_or_else(Vec::new, |(clip, id, entry, time)| {
+            s.sound_cursor.sounds(&clip, id, id, entry, time)
+        });
+        if let Some(position) = sound_position {
+            for sound in sounds.into_iter().filter(|sound| sound.contains(':')) {
+                let sound = SoundPlay::at(&sound, SoundSource::Players, position);
+                let _ = game.play_local_sound(&sound, 0);
+            }
+        }
         if ended {
             s.active = None;
             s.studio_playback = false;
             s.studio_paused = false;
+            s.sound_cursor.reset();
         }
         publish_body_pose(game, &mut s);
         if let Some(path)=std::env::var_os("PUNCHY_DIAGNOSTICS") {
@@ -1644,8 +1741,9 @@ mod camera_tests {
     use super::{
         action, action_hand_yaw, authored_body_parts, body_motion_candidates,
         body_motion_mode, body_transition_candidates, clip_camera_angles, first_person_arm_motion,
-        merge_resource_pack_animations, biome_idle_clip, camera_turn_candidates,
-        idle_clip_for_biome, random_idle_clip, wrapped_yaw_delta, first_person_gait,
+        merge_resource_pack_animations, merge_resource_pack_tuning, biome_idle_clip,
+        camera_turn_candidates, idle_clip_for_biome, random_idle_clip, wrapped_yaw_delta,
+        first_person_gait,
         framing_pitch_offset, framing_yaw_offset,
         is_framing_action_name,
         offset_camera_angles, reset_animation_state, scaled_camera_distance, smooth_towards,
@@ -1782,6 +1880,39 @@ mod camera_tests {
         assert_eq!(clips.len(), 2);
         assert_eq!(clips["attack"].length, 2.0);
         assert!(clips.contains_key("pack_idle"));
+    }
+
+    #[test]
+    fn resource_pack_tuning_merges_nested_objects_and_keyed_lists() {
+        let mut tuning = serde_json::json!({
+            "item": { "SWORD": { "attack": { "name": "base", "trigger_on_input": true } } },
+            "itemSpecific": { "minecraft:stick": { "kind": "TOOL" } },
+            "customGroups": [{ "name": "TOOLS", "items": ["minecraft:stick"] }],
+            "default_animations": [{ "type": "idle", "name": "idle" }]
+        });
+        merge_resource_pack_tuning(
+            &mut tuning,
+            br#"{
+                "item": { "SWORD": { "attack": { "name": "pack_attack" } } },
+                "itemSpecific": {
+                    "minecraft:stick": { "attack": "stick_attack" },
+                    "example:wand": { "kind": "OTHER" }
+                },
+                "customGroups": [
+                    { "name": "TOOLS", "items": ["minecraft:stick", "minecraft:brush"] },
+                    { "name": "WANDS", "items": ["example:wand"] }
+                ],
+                "defaultAnimations": [{ "type": "run", "name": "run" }]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(tuning["item"]["SWORD"]["attack"]["name"], "pack_attack");
+        assert_eq!(tuning["item"]["SWORD"]["attack"]["trigger_on_input"], true);
+        assert_eq!(tuning["itemSpecific"]["minecraft:stick"]["kind"], "TOOL");
+        assert_eq!(tuning["itemSpecific"]["example:wand"]["kind"], "OTHER");
+        assert_eq!(tuning["customGroups"].as_array().unwrap().len(), 2);
+        assert_eq!(tuning["customGroups"][0]["items"].as_array().unwrap().len(), 2);
+        assert_eq!(tuning["default_animations"].as_array().unwrap().len(), 2);
     }
 
     #[test]
