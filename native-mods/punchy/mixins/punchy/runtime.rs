@@ -858,6 +858,21 @@ fn active_camera_angles(game: &Game<'_>, state: &State) -> (f32, f32) {
 }
 
 fn publish_body_pose(game: &mut Game<'_>, state: &mut State) {
+    // Punchy! Moves' character animation is off on this port (`BODY_ANIMATION_ENABLED`): the
+    // movement/idle clip layer and the authored body-part poses are what moved the player model
+    // on its own, and they were not wanted beside the third-person camera controls. What stays is
+    // this mod's other half — the third-person camera (distance, yaw, pitch, action framing) and
+    // the first-person hands (`hand_geometry`, the arm and held-item controls).
+    //
+    // Clearing here also covers a state restored from an older settings file: any pose this mod
+    // installed is taken back out before the early return.
+    if !BODY_ANIMATION_ENABLED {
+        clear_body_pose(game, state);
+        state.body_motion_mode = None;
+        state.body_motion_started_age = 0.0;
+        state.body_motion_clip = None;
+        return;
+    }
     let (gait, movement) = body_gait(game, state);
     let active = body_action(state);
     let authored_parts = state
@@ -1444,6 +1459,12 @@ const ARM_SETTINGS: [(&str, &str, f32, f32, f32, f32); 5] = [
 // Keep the value bounded even if a settings file was edited by hand.
 const ITEM_SCALE: (&str, &str, f32, f32, f32, f32) =
     ("item_scale", "Held item size", 1.0, 0.1, 0.5, 1.5);
+
+// Punchy! Moves' character animation (the `punchy_moves_*` clip layer on the player model) is
+// off: only this mod's third-person camera and its first-person hands are wanted here. The clip
+// data and the playback engine stay compiled and reachable from PunchyStudio, so turning this back
+// to `true` restores the body layer without touching anything else.
+const BODY_ANIMATION_ENABLED: bool = false;
 
 // Punchy! Moves' camera placement begins with a player-tunable third-person distance.
 // The game's collision rays still clip this requested distance against the world.
