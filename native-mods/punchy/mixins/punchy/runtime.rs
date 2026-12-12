@@ -1466,6 +1466,13 @@ const ITEM_SCALE: (&str, &str, f32, f32, f32, f32) =
 // to `true` restores the body layer without touching anything else.
 const BODY_ANIMATION_ENABLED: bool = false;
 
+// Horizon PE: false keeps the hands exactly where the game draws them in first person. The
+// procedural gait and arm motion this ports from Punchy (a bob, a roll and a lean keyed to the
+// walk phase) read as a jitter in the hands on a phone, worst right after a jump: with the
+// setting off, only the third-person camera framing (`camera_distance`, `camera_pose`) moves.
+// Turning it back on restores the whole first-person layer, as the engine had it.
+const FIRST_PERSON_HAND_MOTION: bool = false;
+
 // Punchy! Moves' camera placement begins with a player-tunable third-person distance.
 // The game's collision rays still clip this requested distance against the world.
 const CAMERA_DISTANCE: (&str, &str, f32, f32, f32, f32) =
@@ -1661,6 +1668,13 @@ fn first_person_locomotion(game: &Game<'_>, action_active: bool) -> (Mat4, [Mat4
     let Some(player) = game.player.as_ref() else {
         return (Mat4::IDENTITY, [Mat4::IDENTITY; 2]);
     };
+    // Horizon PE: the hands stay where vanilla puts them in first person. The gait this
+    // function used to weave into them (`first_person_gait`: a roll and a bob that the
+    // client's own view bobbing already does) shook them whenever the player jumped, so
+    // nothing here moves a hand now. Only the third-person framing below is kept.
+    if !FIRST_PERSON_HAND_MOTION {
+        return (Mat4::IDENTITY, [Mat4::IDENTITY; 2]);
+    }
     let horizontal_speed = (player.velocity.x * player.velocity.x
         + player.velocity.z * player.velocity.z)
         .sqrt() as f32;
@@ -2374,17 +2388,32 @@ pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
             "Punchy"
         }
     ));
-    for (key, label, default, ..) in ARM_SETTINGS {
-        buttons.push(format!("{label}: {:.3}", arm_number(game, key, default)));
+    // Horizon PE: every number is a slider on the page, under the mod's own key
+    // (`native_compat::old_button`): the label says min, max and step, then how it prints the
+    // value. The drag writes the key, and `arm_number` reads it back here.
+    let slider = |buttons: &mut Vec<String>,
+                  (key, label, default, step, min, max): (&str, &str, f32, f32, f32, f32),
+                  unit: &str,
+                  decimals: usize| {
+        let value = arm_number(game, key, default);
+        // f32 -> its nearest f64, so 0.809 prints `0.809`, not `0.8090000152587891`.
+        let shown = match decimals {
+            0 => format!("{:.0}", f64::from(value)),
+            1 => format!("{:.1}", f64::from(value)),
+            2 => format!("{:.2}", f64::from(value)),
+            _ => format!("{:.3}", f64::from(value)),
+        };
+        buttons.push(format!(
+            "{key}\u{1f}{min}\u{1f}{max}\u{1f}{step}\u{1f}{label}: {shown}{unit}"
+        ));
+    };
+    for setting in ARM_SETTINGS {
+        slider(buttons, setting, "", 3);
     }
-    let (key, label, default, ..) = ITEM_SCALE;
-    buttons.push(format!("{label}: {:.2}×", arm_number(game, key, default)));
-    let (key, label, default, ..) = CAMERA_DISTANCE;
-    buttons.push(format!("{label}: {:.2}×", arm_number(game, key, default)));
-    let (key, label, default, ..) = CAMERA_YAW;
-    buttons.push(format!("{label}: {:.0}°", arm_number(game, key, default)));
-    let (key, label, default, ..) = CAMERA_PITCH;
-    buttons.push(format!("{label}: {:.0}°", arm_number(game, key, default)));
+    slider(buttons, ITEM_SCALE, "×", 2);
+    slider(buttons, CAMERA_DISTANCE, "×", 2);
+    slider(buttons, CAMERA_YAW, "°", 0);
+    slider(buttons, CAMERA_PITCH, "°", 0);
     let (key, label) = ACTION_FRAMING;
     buttons.push(format!("{label}: {}", if setting_flag(game, key, true) { "ON" } else { "OFF" }));
     buttons.push("PunchyStudio: preview next clip".into());
@@ -2580,7 +2609,14 @@ fn hand_delta(s: &State, left: bool, alpha: f32) -> Mat4 {
         * bone_delta(s, &format!("{side}_arm"), alpha)
         * flip
 }
+// Horizon PE: this drew a second, whole set of first-person arms over the ones
+// `punchy_geometry::render` already builds (its `arms` loop), with the gait and arm-motion layer
+// that shook them when the player jumped. Nothing calls it now: the geometry's arms are the
+// first-person hands. It is kept, turned off, so the layer can come back as it was.
 pub(super) fn arms(game: &mut Game<'_>, alpha: f64, out: &mut Vec<Vertex>) {
+    if !FIRST_PERSON_HAND_MOTION {
+        return;
+    }
     if !enabled(game)
         || game.spectator()
         || game.ui.hide_gui
