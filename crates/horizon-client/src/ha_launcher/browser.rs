@@ -434,3 +434,19 @@ pub fn safe_name(name: &str) -> Option<&str> {
         });
     ok.then_some(name)
 }
+
+/// Whether the file at `path` already has the bytes the catalog lists for `file` (its strongest
+/// published checksum), so an install can take it as it is.
+pub(crate) fn file_matches(path: &std::path::Path, file: &FileRef) -> bool {
+    use sha2::Digest;
+    let (Some((algo, want)), Ok(bytes)) = (file.checksum(), std::fs::read(path)) else {
+        return false;
+    };
+    let have = match algo {
+        "SHA-512" => format!("{:x}", sha2::Sha512::digest(&bytes)),
+        "SHA-256" => format!("{:x}", sha2::Sha256::digest(&bytes)),
+        "SHA-1" => format!("{:x}", sha1::Sha1::digest(&bytes)),
+        _ => return false,
+    };
+    have.eq_ignore_ascii_case(want)
+}

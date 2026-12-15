@@ -16,14 +16,36 @@
 
 pub(crate) mod catalog;
 pub(crate) mod device_preferences;
+// iOS: the Android activity's parts (JNI, libandroid) have iOS counterparts of this port's own
+// (`*_ios.rs`, named without `..` as horizon-mixins needs), and the launcher runs in the app's
+// one process ([`ios`]).
+#[cfg(target_os = "android")]
+pub(crate) mod device_runtime;
+#[cfg(target_os = "ios")]
+#[path = "device_runtime_ios.rs"]
 pub(crate) mod device_runtime;
 pub(crate) mod display;
+#[cfg(target_os = "android")]
 pub(crate) mod document_bridge;
 pub(crate) mod document_store;
 pub(crate) mod documents;
+#[cfg(target_os = "android")]
 pub(crate) mod gallery;
+#[cfg(target_os = "ios")]
+#[path = "gallery_ios.rs"]
+pub(crate) mod gallery;
+#[cfg(target_os = "ios")]
+pub mod ios;
 pub(crate) mod launcher;
+#[cfg(target_os = "android")]
 pub(crate) mod native_ime;
+#[cfg(target_os = "ios")]
+#[path = "native_ime_ios.rs"]
+pub(crate) mod native_ime;
+#[cfg(target_os = "android")]
+pub(crate) mod platform;
+#[cfg(target_os = "ios")]
+#[path = "platform_ios.rs"]
 pub(crate) mod platform;
 pub(crate) mod search_queue;
 pub(crate) mod shader_catalog;
@@ -228,10 +250,13 @@ pub(crate) mod backend {
     }
 }
 
+#[cfg(target_os = "android")]
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "android")]
 use winit::platform::android::activity::AndroidApp;
 
+#[cfg(target_os = "android")]
 thread_local! {
     pub(crate) static APP: RefCell<Option<AndroidApp>> = const { RefCell::new(None) };
 }
@@ -265,6 +290,8 @@ pub(crate) fn save_input_mode() {
         }
     }
 }
+#[cfg(target_os = "ios")]
+pub use ios::play;
 
 /// Written by Play: the next start is the game's, in the instance `android-launcher.json` names.
 const PLAY: &str = "launcher-play";
@@ -311,7 +338,8 @@ pub fn acknowledge_play(private: &Path) {
 }
 
 /// The game's next start, in the instance the launcher chose: the app starts again
-/// (`StarlingActivity.restart`).
+/// (`StarlingActivity.restart`). iOS starts the game in the same process ([`ios::play`]).
+#[cfg(target_os = "android")]
 pub fn play(installed: bool) -> Result<(), String> {
     let marker = horizon_client::logging::private_home().join(PLAY);
     std::fs::write(&marker, b"")
@@ -375,6 +403,7 @@ pub fn game_started(folder: &Path, home: &Path) {
 }
 
 /// `StarlingActivity.nativeDocumentResult`: the file the launcher's picker chose (android_lib.rs).
+#[cfg(target_os = "android")]
 pub fn document_result(
     env: jni::JNIEnv<'_>,
     activity: jni::objects::JObject<'_>,
@@ -387,6 +416,7 @@ pub fn document_result(
 
 /// The launcher's run, from `android::main` once the process has its folders and platform hooks:
 /// its window until the player leaves or presses Play.
+#[cfg(target_os = "android")]
 pub fn run(app: AndroidApp, home: PathBuf) {
     use winit::event_loop::EventLoop;
     use winit::platform::android::EventLoopBuilderExtAndroid;

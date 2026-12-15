@@ -1473,6 +1473,9 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
     }
     let hint = if card.view_installed {
         "Search what's installed..."
+    } else if card.shelf == Shelf::Mods {
+        // Horizon PE: a search goes on into Modrinth's mods (starling_catalog::search).
+        "Search, Modrinth too..."
     } else {
         "Search..."
     };

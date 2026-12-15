@@ -31,21 +31,26 @@ fn account_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Starling's Azure app (a public client: its ID is no secret).
-pub const CLIENT_ID: &str = "f2719b6f-5617-4631-b2d7-a21defa191fc";
+/// Horizon PE: no Azure app of its own is built in. Starling's terms (LICENSE 3e) keep a fork off
+/// Starling's sign-in app, so a build signs in with the app its repository names
+/// (`HORIZON_MSA_CLIENT_ID`, docs/microsoft-account.md), else says sign-in is not set up.
+const NOT_SET_UP: &str = "Microsoft sign-in is not set up in this build.";
 /// The only scopes the app was approved for.
 const SCOPE: &str = "XboxLive.signin offline_access";
 const SIGN_IN_AGAIN: &str = "Your Microsoft sign-in expired. Sign in again.";
 /// The Minecraft token is renewed when it has less than this left.
 const RENEW_BEFORE: u64 = 3600;
 
-/// The Azure app: `STARLING_MSA_CLIENT_ID` overrides Starling's own (a test app); empty means
-/// none.
+/// The Azure app, if any: the run-time variable (`HORIZON_MSA_CLIENT_ID`, or Starling's
+/// `STARLING_MSA_CLIENT_ID` for a test app) wins over the one the build was made with; an empty
+/// value means none.
 pub fn client_id() -> Option<String> {
-    match std::env::var("STARLING_MSA_CLIENT_ID") {
-        Ok(id) => Some(id.trim().to_owned()).filter(|id| !id.is_empty()),
-        Err(_) => Some(CLIENT_ID.to_owned()),
-    }
+    std::env::var("HORIZON_MSA_CLIENT_ID")
+        .or_else(|_| std::env::var("STARLING_MSA_CLIENT_ID"))
+        .ok()
+        .or_else(|| option_env!("HORIZON_MSA_CLIENT_ID").map(str::to_owned))
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty())
 }
 
 /// Where the requests go: the real services, or a mock in tests.
@@ -752,7 +757,7 @@ pub fn session(
             )
         })?;
     let client_id = if account.provider == Provider::Microsoft {
-        client_id().ok_or("Microsoft sign-in has no app configured.")?
+        client_id().ok_or(NOT_SET_UP)?
     } else {
         String::new()
     };
@@ -837,7 +842,7 @@ impl SignIn {
         std::thread::spawn(move || {
             let set = |s| *thread_state.lock().unwrap() = s;
             let result = (|| {
-                let client_id = client_id().ok_or("Microsoft sign-in has no app configured.")?;
+                let client_id = client_id().ok_or(NOT_SET_UP)?;
                 let code = device_code(&ep, &client_id)?;
                 set(SignInState::Code(code.clone()));
                 let cancelled = || thread_cancel.load(Ordering::Relaxed);

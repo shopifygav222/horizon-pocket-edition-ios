@@ -521,7 +521,7 @@ impl Game<'_> {
             // The world saves and the game ends as Quit does; the app starts again in the
             // launcher (android::finish_and_exit).
             31 => {
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", target_os = "ios"))]
                 crate::ha_launcher::back_to_launcher();
                 self.begin_closing_save(true)?;
             }
@@ -560,7 +560,7 @@ impl Game<'_> {
             .into_iter()
             .chain(added)
             .chain(
-                (cfg!(target_os = "android") && !self.options.split_guest)
+                (cfg!(any(target_os = "android", target_os = "ios")) && !self.options.split_guest)
                     .then_some((LAUNCHER, 31)),
             )
     }

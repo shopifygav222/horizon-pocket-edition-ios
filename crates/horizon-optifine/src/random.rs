@@ -12,6 +12,12 @@
 //! block, moon, time, weather) are the caller's to fix when the entity is first seen; the others
 //! can change, and [`Rules::updates`] says whether a rule file reads any of them.
 //!
+//! ETF's own conditions: `teams`, `speed`, `jumpStrength`, `maxHealth`, `llamaInventory`,
+//! `hiddenGene`, `playerCreated`, `screamingGoat`, `creeperCharged`, `angry`, `items`,
+//! `moving`, `isSpawner`, `isClientPlayer`, `isTeammate`, `dimension`, `light`,
+//! `distanceFromPlayer`, and the global `language`, `hour`, `minute`, `second`, `month`, `year`,
+//! `weekDay`, `monthDay` and `yearDay`; `seedSource=vehicle` seeds from what the entity rides.
+//!
 //! Written from OptiFine's `random_entities.properties` and ETF's `RANDOM_GUIDE.md` and
 //! `random_entities.properties` docs; no mod's source was read.
 
@@ -49,7 +55,80 @@ pub struct Facts<'a> {
     pub weather: Option<Weather>,
     /// Slime, magma cube or phantom size as the docs number it: 0 small, 1 medium, 3 big.
     pub size: Option<i32>,
+    /// ETF: a charged creeper, a mob in its angry or attacking look, an iron golem players
+    /// built, a screaming goat, one moving sideways, a spawner's miniature, the client's own
+    /// player, a teammate of the client's player.
+    pub creeper_charged: Option<bool>,
+    pub angry: Option<bool>,
+    pub player_created: Option<bool>,
+    pub screaming_goat: Option<bool>,
+    pub moving: Option<bool>,
+    pub spawner: Option<bool>,
+    pub client_player: Option<bool>,
+    pub teammate: Option<bool>,
+    /// A panda's hidden gene (`lazy`).
+    pub hidden_gene: Option<&'a str>,
+    /// The movement speed and jump strength attributes.
+    pub speed: Option<f32>,
+    pub jump_strength: Option<f32>,
+    /// A llama's inventory size (its strength, 1-5).
+    pub llama_inventory: Option<i32>,
+    /// The items it holds and wears.
+    pub items: Option<Items<'a>>,
+    /// Its scoreboard team's name.
+    pub team: Option<&'a str>,
+    /// The dimension it is in (`minecraft:the_nether`).
+    pub dimension: Option<&'a str>,
+    /// The light level where it is (0-15) and its distance from the client's player, in blocks.
+    pub light: Option<i32>,
+    pub distance: Option<f32>,
+    /// The game's language (`en_us`) and the wall clock.
+    pub language: Option<&'a str>,
+    pub clock: Option<Clock>,
+    /// The seed of what it rides, for `seedSource=vehicle` (its own seed when `None`).
+    pub vehicle_seed: Option<i32>,
 }
+
+/// The item ids (`minecraft:book`) an entity holds and wears.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Items<'a> {
+    pub held: &'a [&'a str],
+    pub worn: &'a [&'a str],
+}
+
+/// The local date and time, as ETF numbers it: month 0-11, week day 1 (Sunday) to 7.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    pub hour: i32,
+    pub minute: i32,
+    pub second: i32,
+    pub month: i32,
+    pub year: i32,
+    pub week_day: i32,
+    pub month_day: i32,
+    pub year_day: i32,
+}
+
+impl Clock {
+    /// The fields in the order of [`CLOCK_KEYS`].
+    fn fields(&self) -> [i32; 8] {
+        [
+            self.hour,
+            self.minute,
+            self.second,
+            self.month,
+            self.year,
+            self.week_day,
+            self.month_day,
+            self.year_day,
+        ]
+    }
+}
+
+/// ETF's global time conditions, in [`Clock::fields`] order.
+const CLOCK_KEYS: [&str; 8] = [
+    "hour", "minute", "second", "month", "year", "weekDay", "monthDay", "yearDay",
+];
 
 /// A block and the values of its state properties.
 #[derive(Clone, Copy, Debug)]
@@ -93,10 +172,45 @@ struct Rule {
     weather: Option<Vec<Weather>>,
     sizes: Option<RangeList>,
     blocks: Vec<(BlockMatch, bool)>,
+    /// ETF's `seedSource=vehicle`.
+    vehicle_seed: bool,
+    teams: Vec<(Name, bool)>,
+    speed: Option<Vec<(f32, f32)>>,
+    jump_strength: Option<Vec<(f32, f32)>>,
+    max_health: Option<RangeList>,
+    llama_inventory: Option<RangeList>,
+    hidden_genes: Option<Vec<String>>,
+    creeper_charged: Option<bool>,
+    angry: Option<bool>,
+    player_created: Option<bool>,
+    screaming_goat: Option<bool>,
+    moving: Option<bool>,
+    spawner: Option<bool>,
+    client_player: Option<bool>,
+    teammate: Option<bool>,
+    items: Vec<(ItemWant, bool)>,
+    dimensions: Vec<(Name, bool)>,
+    light: Option<RangeList>,
+    distance: Option<RangeList>,
+    languages: Option<Vec<String>>,
+    /// In [`CLOCK_KEYS`] order.
+    clock: [Option<RangeList>; 8],
+}
+
+/// One entry of ETF's `items`.
+#[derive(Clone, Debug, PartialEq)]
+enum ItemWant {
+    /// Holding and wearing nothing.
+    Nothing,
+    /// Holding or wearing something.
+    Anything,
+    Holding,
+    Wearing,
+    Id(String),
 }
 
 /// The conditions a rule may hold, as `<key>.<n>`. A rule with any other (`nbt.<n>.*`, ETF's
-/// `teams`, `items`...) is skipped rather than applied to every entity.
+/// `variant`, `textureRule`...) is skipped rather than applied to every entity.
 const KEYS: &[&str] = &[
     "textures",
     "skins",
@@ -119,6 +233,33 @@ const KEYS: &[&str] = &[
     "weather",
     "sizes",
     "blocks",
+    "teams",
+    "speed",
+    "jumpStrength",
+    "maxHealth",
+    "llamaInventory",
+    "hiddenGene",
+    "playerCreated",
+    "screamingGoat",
+    "creeperCharged",
+    "angry",
+    "items",
+    "moving",
+    "isSpawner",
+    "isClientPlayer",
+    "isTeammate",
+    "dimension",
+    "light",
+    "distanceFromPlayer",
+    "language",
+    "hour",
+    "minute",
+    "second",
+    "month",
+    "year",
+    "weekDay",
+    "monthDay",
+    "yearDay",
 ];
 
 impl Rules {
@@ -148,14 +289,18 @@ impl Rules {
     /// The first matching rule's pick, `None` when no rule matches: the texture itself, even
     /// where a `<name>1.png` replaces variant 1 (ETF).
     pub fn matching(&self, facts: &Facts, seed: i32) -> Option<u32> {
-        self.rules
-            .iter()
-            .find(|r| r.matches(facts))
-            .map(|r| r.pick(seed))
+        self.rules.iter().find(|r| r.matches(facts)).map(|r| {
+            let seed = match (r.vehicle_seed, facts.vehicle_seed) {
+                (true, Some(vehicle)) => vehicle,
+                _ => seed,
+            };
+            r.pick(seed)
+        })
     }
 
     /// Whether any rule reads a fact that changes while the entity lives (name, profession,
-    /// colour, baby, health), so the choice should be checked again now and then.
+    /// colour, baby, health, ETF's live states and the clock), so the choice should be checked
+    /// again now and then.
     pub fn updates(&self) -> bool {
         self.rules.iter().any(|r| {
             !r.names.is_empty()
@@ -163,7 +308,26 @@ impl Rules {
                 || r.colors.is_some()
                 || r.baby.is_some()
                 || r.health.is_some()
+                || r.max_health.is_some()
+                || !r.teams.is_empty()
+                || r.teammate.is_some()
+                || r.creeper_charged.is_some()
+                || r.angry.is_some()
+                || r.moving.is_some()
+                || !r.items.is_empty()
+                || r.light.is_some()
+                || r.distance.is_some()
+                || r.languages.is_some()
+                || r.vehicle_seed
+                || r.clock.iter().any(Option::is_some)
         })
+    }
+
+    /// Whether any rule asks for the wall clock (the caller need not read it otherwise).
+    pub fn reads_clock(&self) -> bool {
+        self.rules
+            .iter()
+            .any(|r| r.clock.iter().any(Option::is_some))
     }
 
     /// The highest variant index any rule lists (at most [`MAX_INDEX`]).
@@ -193,8 +357,13 @@ impl Rule {
                     || (value.is_empty() && !matches!(head, "textures" | "skins" | "weights")))
         });
         let get = |key: &str| props.get(&format!("{key}.{n}"));
-        // ETF's `seedSource`: only the entity's own seed is read.
-        if unusable || get("seedSource").is_some_and(|v| v != "entity") {
+        // ETF's `seedSource`: the entity's own seed, or its vehicle's.
+        let vehicle_seed = match get("seedSource").map(str::to_ascii_lowercase).as_deref() {
+            None | Some("entity") => false,
+            Some("vehicle") => true,
+            Some(_) => return None,
+        };
+        if unusable {
             return None;
         }
         // `Some(None)` for a missing key, `None` for one that doesn't parse.
@@ -236,6 +405,18 @@ impl Rule {
                 return None;
             }
             names.push((Name::parse(word)?, negated));
+        }
+        let mut teams = Vec::new();
+        for (word, negated) in quoted_words(get("teams").unwrap_or("")) {
+            if word.is_empty() {
+                return None;
+            }
+            teams.push((Name::parse(word)?, negated));
+        }
+        let bool_of = |key| read(get(key), parse_bool);
+        let mut clock: [Option<RangeList>; 8] = Default::default();
+        for (slot, key) in clock.iter_mut().zip(CLOCK_KEYS) {
+            *slot = ranges(key)?;
         }
         Some(Self {
             textures,
@@ -286,6 +467,64 @@ impl Rule {
                     .collect()
             })?
             .unwrap_or_default(),
+            vehicle_seed,
+            teams,
+            speed: read(get("speed"), parse_float_ranges)?,
+            jump_strength: read(get("jumpStrength"), parse_float_ranges)?,
+            max_health: ranges("maxHealth")?,
+            llama_inventory: ranges("llamaInventory")?,
+            hidden_genes: read(get("hiddenGene"), |v| {
+                let genes: Vec<String> =
+                    v.split_whitespace().map(str::to_ascii_lowercase).collect();
+                genes
+                    .iter()
+                    .all(|g| GENES.contains(&g.as_str()))
+                    .then_some(genes)
+            })?,
+            creeper_charged: bool_of("creeperCharged")?,
+            angry: bool_of("angry")?,
+            player_created: bool_of("playerCreated")?,
+            screaming_goat: bool_of("screamingGoat")?,
+            moving: bool_of("moving")?,
+            spawner: bool_of("isSpawner")?,
+            client_player: bool_of("isClientPlayer")?,
+            teammate: bool_of("isTeammate")?,
+            items: read(get("items"), |v| {
+                v.split_whitespace()
+                    .map(|item| {
+                        let (item, negated) = negation(item)?;
+                        let want = match item.to_ascii_lowercase().as_str() {
+                            "none" => ItemWant::Nothing,
+                            "any" => ItemWant::Anything,
+                            "holding" => ItemWant::Holding,
+                            "wearing" => ItemWant::Wearing,
+                            _ => ItemWant::Id(namespaced(item)),
+                        };
+                        Some((want, negated))
+                    })
+                    .collect()
+            })?
+            .unwrap_or_default(),
+            dimensions: read(get("dimension"), |v| {
+                // `print:` only logs the dimension in ETF.
+                let v = v.strip_prefix("print:").unwrap_or(v);
+                v.split_whitespace()
+                    .map(|d| {
+                        let (d, negated) = negation(d)?;
+                        let name = match Name::parse(d)? {
+                            Name::Exact(id) => Name::Exact(namespaced(&id)),
+                            pattern => pattern,
+                        };
+                        Some((name, negated))
+                    })
+                    .collect()
+            })?
+            .unwrap_or_default(),
+            light: ranges("light")?,
+            distance: ranges("distanceFromPlayer")?,
+            languages: get("language")
+                .map(|v| v.split_whitespace().map(str::to_ascii_lowercase).collect()),
+            clock,
         })
     }
 
@@ -336,6 +575,7 @@ impl Rule {
                 .as_ref()
                 .is_none_or(|w| f.weather.is_some_and(|f| w.contains(&f)))
             && ranged(&self.sizes, f.size)
+            && self.etf_matches(f)
             && (self.blocks.is_empty()
                 || (!f.blocks.is_empty()
                     && included(&self.blocks, |m| {
@@ -345,6 +585,77 @@ impl Rule {
                             })
                         })
                     })))
+    }
+
+    /// ETF's own conditions.
+    fn etf_matches(&self, f: &Facts) -> bool {
+        let ranged = |list: &Option<RangeList>, fact: Option<i32>| {
+            list.as_ref()
+                .is_none_or(|l| fact.is_some_and(|v| l.contains(v)))
+        };
+        let floats = |list: &Option<Vec<(f32, f32)>>, fact: Option<f32>| {
+            list.as_ref()
+                .is_none_or(|l| fact.is_some_and(|v| l.iter().any(|&(lo, hi)| lo <= v && v <= hi)))
+        };
+        let flag = |want: Option<bool>, fact: Option<bool>| want.is_none_or(|w| fact == Some(w));
+        let named = |list: &[(Name, bool)], fact: Option<&str>, namespace: bool| {
+            list.is_empty()
+                || match fact {
+                    Some(v) if namespace => {
+                        let v = namespaced(v);
+                        let path = v.split_once(':').map_or(v.as_str(), |(_, p)| p);
+                        included(list, |n| n.matches(&v) || n.matches(path))
+                    }
+                    Some(v) => included(list, |n| n.matches(v)),
+                    // Nothing known: only `!` entries pass.
+                    None => list.iter().all(|(_, negated)| *negated),
+                }
+        };
+        named(&self.teams, f.team, false)
+            && floats(&self.speed, f.speed)
+            && floats(&self.jump_strength, f.jump_strength)
+            && ranged(&self.max_health, f.health.map(|(_, max)| max as i32))
+            && ranged(&self.llama_inventory, f.llama_inventory)
+            && self
+                .hidden_genes
+                .as_ref()
+                .is_none_or(|g| f.hidden_gene.is_some_and(|f| g.iter().any(|g| g == f)))
+            && flag(self.creeper_charged, f.creeper_charged)
+            && flag(self.angry, f.angry)
+            && flag(self.player_created, f.player_created)
+            && flag(self.screaming_goat, f.screaming_goat)
+            && flag(self.moving, f.moving)
+            && flag(self.spawner, f.spawner)
+            && flag(self.client_player, f.client_player)
+            && flag(self.teammate, f.teammate)
+            && (self.items.is_empty()
+                || f.items.is_some_and(|items| {
+                    included(&self.items, |want| match want {
+                        ItemWant::Nothing => items.held.is_empty() && items.worn.is_empty(),
+                        ItemWant::Anything => !items.held.is_empty() || !items.worn.is_empty(),
+                        ItemWant::Holding => !items.held.is_empty(),
+                        ItemWant::Wearing => !items.worn.is_empty(),
+                        ItemWant::Id(id) => items
+                            .held
+                            .iter()
+                            .chain(items.worn)
+                            .any(|i| namespaced(i) == *id),
+                    })
+                }))
+            && named(&self.dimensions, f.dimension, true)
+            && ranged(&self.light, f.light)
+            && ranged(&self.distance, f.distance.map(|d| d as i32))
+            && self.languages.as_ref().is_none_or(|l| {
+                f.language
+                    .is_some_and(|f| l.iter().any(|l| l.eq_ignore_ascii_case(f)))
+            })
+            && (self.clock.iter().all(Option::is_none)
+                || f.clock.is_some_and(|c| {
+                    self.clock
+                        .iter()
+                        .zip(c.fields())
+                        .all(|(l, v)| l.as_ref().is_none_or(|l| l.contains(v)))
+                }))
     }
 
     /// One of the rule's textures, by weight, from the entity's seed. OptiFine's docs don't say
@@ -396,6 +707,36 @@ fn negation(value: &str) -> Option<(&str, bool)> {
         Some(v) => Some((v, true)),
         None => Some((value, false)),
     }
+}
+
+/// ETF's panda genes (`Gene.getSerializedName`).
+const GENES: [&str; 7] = [
+    "normal",
+    "lazy",
+    "worried",
+    "playful",
+    "brown",
+    "weak",
+    "aggressive",
+];
+
+/// `0.1125 - 0.3375 0.5`: decimal values and ranges (ETF's `speed`, `jumpStrength`, whose
+/// docs put spaces around the `-`); `None` when a token is not a number.
+fn parse_float_ranges(value: &str) -> Option<Vec<(f32, f32)>> {
+    let joined: Vec<&str> = value.split('-').map(str::trim).collect();
+    let joined = joined.join("-");
+    let ranges: Vec<(f32, f32)> = joined
+        .split([' ', ','])
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            let number = |s: &str| s.parse::<f32>().ok().filter(|v| v.is_finite());
+            match t.split_once('-') {
+                Some((lo, hi)) => Some((number(lo)?, number(hi)?)),
+                None => number(t).map(|v| (v, v)),
+            }
+        })
+        .collect::<Option<_>>()?;
+    (!ranges.is_empty()).then_some(ranges)
 }
 
 fn parse_bool(value: &str) -> Option<bool> {
@@ -753,8 +1094,12 @@ mod tests {
             "names.1=Bob regex:(",
             "minHeight.1=low",
             "nbt.1.CustomName=Bob",
-            "teams.1=red",
-            "seedSource.1=vehicle",
+            "seedSource.1=saddle",
+            "speed.1=fast",
+            "hiddenGene.1=sleepy",
+            "creeperCharged.1=maybe",
+            "light.1=dark",
+            "variant.1=black",
             "biomes.1=",
             "names.1=",
             "biomes.1=regex:(",
@@ -785,6 +1130,167 @@ mod tests {
         // Another rule's nbt path ending in a list index leaves rule 1 alone.
         let r = rules("textures.1=2\nseedSource.1=entity\ntextures.2=3\nnbt.2.Tags.1=foo");
         assert_eq!(r.select(&Facts::default(), 0), 2);
+    }
+
+    #[test]
+    fn etf_entity_conditions() {
+        let check = |text: &str, facts: Facts| rules(text).select(&facts, 0) == 2;
+        let horse = Facts {
+            health: Some((20.0, 26.0)),
+            speed: Some(0.3),
+            jump_strength: Some(0.7),
+            moving: Some(true),
+            ..Default::default()
+        };
+        assert!(check(
+            "textures.1=2\nspeed.1=0.2 - 0.3375\njumpStrength.1=0.4-1.0\n\
+             maxHealth.1=3 5 25-27\nmoving.1=true",
+            horse.clone()
+        ));
+        for rule in [
+            "speed.1=0.1125 - 0.2",
+            "jumpStrength.1=0.8 - 1.0",
+            "maxHealth.1=15-20",
+            "moving.1=false",
+            "llamaInventory.1=1-5",
+            "creeperCharged.1=false",
+        ] {
+            assert!(
+                !check(&format!("textures.1=2\n{rule}"), horse.clone()),
+                "{rule}: unknown or other"
+            );
+        }
+        let creeper = Facts {
+            creeper_charged: Some(true),
+            angry: Some(false),
+            ..Default::default()
+        };
+        assert!(check(
+            "textures.1=2\ncreeperCharged.1=true",
+            creeper.clone()
+        ));
+        assert!(check("textures.1=2\nangry.1=false", creeper.clone()));
+        assert!(!check("textures.1=2\nangry.1=true", creeper));
+        let panda = Facts {
+            hidden_gene: Some("lazy"),
+            ..Default::default()
+        };
+        assert!(check("textures.1=2\nhiddenGene.1=Lazy weak", panda.clone()));
+        assert!(!check("textures.1=2\nhiddenGene.1=weak", panda));
+        let golem = Facts {
+            player_created: Some(true),
+            screaming_goat: Some(false),
+            llama_inventory: Some(4),
+            ..Default::default()
+        };
+        assert!(check(
+            "textures.1=2\nplayerCreated.1=true\nscreamingGoat.1=false\nllamaInventory.1=1 4-5",
+            golem
+        ));
+    }
+
+    #[test]
+    fn etf_items_teams_and_places() {
+        let check = |text: &str, facts: Facts| rules(text).select(&facts, 0) == 2;
+        let armed = Facts {
+            items: Some(Items {
+                held: &["minecraft:book"],
+                worn: &[],
+            }),
+            ..Default::default()
+        };
+        let bare = Facts {
+            items: Some(Items::default()),
+            ..Default::default()
+        };
+        assert!(check(
+            "textures.1=2\nitems.1=book cool_mod:sunglasses",
+            armed.clone()
+        ));
+        assert!(check("textures.1=2\nitems.1=holding", armed.clone()));
+        assert!(check("textures.1=2\nitems.1=any", armed.clone()));
+        assert!(!check("textures.1=2\nitems.1=wearing", armed.clone()));
+        assert!(!check("textures.1=2\nitems.1=none", armed));
+        assert!(check("textures.1=2\nitems.1=none", bare.clone()));
+        assert!(!check("textures.1=2\nitems.1=any", bare));
+
+        let red = Facts {
+            team: Some("Red Team"),
+            teammate: Some(true),
+            ..Default::default()
+        };
+        assert!(check(
+            "textures.1=2\nteams.1=blue \"Red Team\"",
+            red.clone()
+        ));
+        assert!(check("textures.1=2\nisTeammate.1=true", red.clone()));
+        assert!(!check("textures.1=2\nteams.1=!\"Red Team\"", red));
+        assert!(
+            check("textures.1=2\nteams.1=!blue", Facts::default()),
+            "no team is not blue"
+        );
+
+        let nether = Facts {
+            dimension: Some("minecraft:the_nether"),
+            light: Some(7),
+            distance: Some(12.5),
+            language: Some("vi_vn"),
+            ..Default::default()
+        };
+        assert!(check(
+            "textures.1=2\ndimension.1=the_nether\nlight.1=0-7 9\n\
+             distanceFromPlayer.1=10-20\nlanguage.1=en_us vi_VN",
+            nether.clone()
+        ));
+        assert!(check(
+            "textures.1=2\ndimension.1=print:minecraft:the_nether",
+            nether.clone()
+        ));
+        for rule in [
+            "dimension.1=overworld",
+            "light.1=8-15",
+            "distanceFromPlayer.1=0-5",
+            "language.1=en_us",
+            "isSpawner.1=false",
+        ] {
+            assert!(
+                !check(&format!("textures.1=2\n{rule}"), nether.clone()),
+                "{rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn etf_clock_and_vehicle_seed() {
+        let clock = Clock {
+            hour: 20,
+            minute: 15,
+            second: 0,
+            month: 11,
+            year: 2026,
+            week_day: 4,
+            month_day: 2,
+            year_day: 336,
+        };
+        let now = Facts {
+            clock: Some(clock),
+            ..Default::default()
+        };
+        let r = rules("textures.1=2\nhour.1=18-23\nmonth.1=11\nmonthDay.1=1-24");
+        assert!(r.reads_clock());
+        assert!(r.updates());
+        assert_eq!(r.select(&now, 0), 2);
+        assert_eq!(r.select(&Facts::default(), 0), 1, "no clock known");
+        assert_eq!(rules("textures.1=2\nweekDay.1=1 7").select(&now, 0), 1);
+        assert!(!rules("textures.1=2").reads_clock());
+
+        let r = rules("textures.1=2 3\nseedSource.1=vehicle");
+        let riding = Facts {
+            vehicle_seed: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(r.select(&riding, 0), 3, "the vehicle's seed");
+        assert_eq!(r.select(&Facts::default(), 0), 2, "its own when on foot");
     }
 
     #[test]

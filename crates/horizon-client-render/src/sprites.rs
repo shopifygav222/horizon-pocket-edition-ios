@@ -154,10 +154,28 @@ static TEXTURE_BUDGET: std::sync::atomic::AtomicU64 =
 /// resources loaded from now on.
 pub fn set_texture_budget(mib: u32) {
     let bytes = match mib {
-        0 => DEFAULT_TEXTURE_BUDGET,
+        0 => default_texture_budget(
+            std::env::var("HORIZON_MEMORY_LIMIT_MB")
+                .ok()
+                .and_then(|v| v.trim().parse().ok()),
+        ),
         mib => u64::from(mib) << 20,
     };
     TEXTURE_BUDGET.store(bytes, std::sync::atomic::Ordering::Relaxed);
+}
+/// Horizon PE: the block textures' budget when the settings leave it to Horizon, for the RAM
+/// limit (MiB) the iOS app runs under (`HORIZON_MEMORY_LIMIT_MB`, 85% of what iOS lets it hold;
+/// none elsewhere). Every layer of the array takes the largest texture's size, so a 32x pack with
+/// a few 64x or 128x textures took the whole default (256 MiB, a gigabyte while it loads, with
+/// the frames it is made from and the mipmaps) and iOS ended the app, or the phone stalled, on
+/// the logo. Under 3 GiB a quarter of it (a 32x pack of up to 16384 textures stays sharp), under
+/// 4.5 GiB half.
+pub fn default_texture_budget(limit_mb: Option<u64>) -> u64 {
+    match limit_mb {
+        Some(mb) if mb > 0 && mb < 3072 => DEFAULT_TEXTURE_BUDGET / 4,
+        Some(mb) if mb > 0 && mb < 4608 => DEFAULT_TEXTURE_BUDGET / 2,
+        _ => DEFAULT_TEXTURE_BUDGET,
+    }
 }
 /// Whether resource loads read the resource packs' LabPBR maps (`set_labpbr_maps`).
 static LABPBR_MAPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1078,6 +1096,16 @@ mod tests {
         let resized = resample(&smaller[0], 8, SPRITE_SIZE);
         assert_eq!(sprites.animations[1].pixels(0), resized.as_slice());
         assert_eq!(&sprites.pixels[..pixels[1].len()], pixels[1].as_slice());
+    }
+    #[test]
+    fn an_iphone_keeps_the_block_textures_within_its_memory() {
+        assert_eq!(default_texture_budget(None), DEFAULT_TEXTURE_BUDGET);
+        assert_eq!(default_texture_budget(Some(0)), DEFAULT_TEXTURE_BUDGET);
+        assert_eq!(default_texture_budget(Some(2300)), 64 << 20);
+        assert_eq!(default_texture_budget(Some(3500)), 128 << 20);
+        assert_eq!(default_texture_budget(Some(6000)), DEFAULT_TEXTURE_BUDGET);
+        // 64 MiB keeps a 32x pack of 16384 textures at 32 px.
+        assert_eq!(side_within(128, 16384, 64 << 20), 32);
     }
     #[test]
     fn the_texture_budget_picks_the_largest_side_that_fits() {

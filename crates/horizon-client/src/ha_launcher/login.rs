@@ -131,6 +131,10 @@ impl Login {
         self.choosing = false;
         self.visible = true;
         let id = id.trim();
+        if id.is_empty() {
+            self.message = "Microsoft sign-in is not set up in this build.".into();
+            return;
+        }
         if !account::legacy_client(id)
             && (id.len() != 36
                 || !id.chars().enumerate().all(|(i, c)| {

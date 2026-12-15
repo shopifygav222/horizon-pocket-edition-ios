@@ -214,7 +214,10 @@ pub(super) fn put(
         let relative = format!("{folder_name}/{name}");
         let owner = installed.entries.iter().find(|e| e.file == relative);
         let ours = owner.is_some_and(|e| e.source == p.source && e.project == p.id);
-        if home.join(&relative).exists() && !ours {
+        // Horizon PE: a file of that name no entry claims, with this version's checksum (put
+        // there by hand, or by an install the list forgot), is listed as it is.
+        let already = owner.is_none() && super::file_matches(&home.join(&relative), file);
+        if home.join(&relative).exists() && !ours && !already {
             return Err(match owner {
                 Some(e) => format!(
                     "{relative} belongs to {}, installed from the browser.",
@@ -227,7 +230,11 @@ pub(super) fn put(
             });
         }
         let line = format!("{} {}", p.title, step.version.number);
-        let path = source.fetch(file, &home.join(folder_name), &|f| progress(&line, f))?;
+        let path = if already {
+            home.join(&relative)
+        } else {
+            source.fetch(file, &home.join(folder_name), &|f| progress(&line, f))?
+        };
         let (algo, hash) = file.checksum().expect("fetch checks for one");
         if let Some(old) = old.as_ref().filter(|old| old.file != relative) {
             let _ = fs::remove_file(home.join(&old.file));
@@ -317,7 +324,7 @@ pub fn fetch_modpack(
 }
 
 /// A data pack installed into a world.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub struct DataPackInstall {
     pub pack: crate::ha_launcher::datapacks::DataPack,
     /// Its version's number.
@@ -329,7 +336,7 @@ pub struct DataPackInstall {
 /// Downloads a project's data pack (checksum checked) into the world folder `world`, under a
 /// free name. Refused when nothing in it runs in Horizon yet. It isn't recorded with the
 /// browser's installs: the world's data pack list (Home, `worlds datapack-list`) has it.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn install_datapack(
     source: &dyn Source,
     project: &Project,

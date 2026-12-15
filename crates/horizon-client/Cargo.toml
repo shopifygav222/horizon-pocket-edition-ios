@@ -54,6 +54,10 @@ horizon-shaders = { path = "../horizon-shaders" }
 horizon-shader-api = { path = "../horizon-shader-api" }
 # Play with Friends: invite codes and their tunnel; the `friends` feature.
 horizon-friends = { path = "../horizon-friends", optional = true }
+# Shared worlds: a save its players keep in their own bucket and take turns hosting.
+horizon-shared-worlds = { path = "../horizon-shared-worlds" }
+# Voice chat in a shared world: the codec, the messages, the engine.
+horizon-voice = { path = "../horizon-voice" }
 # The narrator (GameNarrator): text-to-speech of chat, system messages and screens.
 horizon-narrator = { path = "../horizon-narrator" }
 # Horizon mods: sandboxed WebAssembly components, off unless installed and turned on (docs/modding/src/how-to/content-mods.md).
@@ -125,6 +129,12 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 [target.'cfg(target_os = "ios")'.dependencies]
 # The mods, resource packs and shader packs catalog (game/mod_catalog.rs), as Android's.
 starling-catalog = { path = "../starling-catalog" }
+# Starling's launcher before the game (ha_launcher/), as Android's: its accounts, its proxy and
+# Java mod checks, the links it checks and the pictures and skins it reads.
+starling-account = { path = "../starling-account" }
+horizon-port-pack = { path = "../horizon-port-pack" }
+url = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 # UIKit, GameController, CoreMotion, the Keychain and Files' picker (ios.rs, game/pad/ios.rs):
 # the calls this crate, which forbids unsafe code, can't make itself.
 horizon-gamecontroller = { path = "../horizon-gamecontroller" }

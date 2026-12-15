@@ -1,0 +1,209 @@
+name: pack-probe
+# Horizon PE: the resource packs and shader packs players ask for, from Modrinth (never committed),
+# tried the way a player meets them. Resource packs: installed from the catalog as the iOS Catalog
+# does (starling-catalog's online test), then the game started with each already selected and each
+# selected in a world (tools/pack_probe.py): a hang prints every thread's stack. Shader packs: read
+# by the game's pack loader for every backend (real_packs.rs). Linux, a virtual screen, a software
+# GPU, and the iPhone's RAM limit for the atlas (HORIZON_MEMORY_LIMIT_MB).
+on:
+  push:
+    branches: ['arena/**']
+    paths:
+      - .github/workflows/pack-probe.yml
+      - tools/pack_probe.py
+      - tools/pack_probe_fetch.py
+      - crates/starling-catalog/tests/online.rs
+  workflow_dispatch:
+    inputs:
+      resource:
+        description: Modrinth resource pack slugs
+        default: patrix-32x
+      find_resource:
+        description: Resource packs to search Modrinth for (comma separated)
+        default: "patrix"
+      top:
+        description: Also the N most downloaded resource packs
+        default: "2"
+      find_shader:
+        description: Shader packs to search Modrinth for (comma separated)
+        default: "eclipse,complementary reimagined,bsl,photon,makeup ultra fast,sildurs vibrant,solas,bliss"
+      top_shaders:
+        description: Also the N most downloaded shader packs
+        default: "10"
+      play_shaders:
+        description: Shader packs to play with (search words, comma separated)
+        default: "eclipse,makeup ultra fast,complementary reimagined"
+      memory_mb:
+        description: HORIZON_MEMORY_LIMIT_MB for the game (0 none)
+        default: "2500"
+      play:
+        description: Build and play the game (off - the catalog and the shader loader only)
+        type: boolean
+        default: true
+permissions:
+  contents: read
+env:
+  HORIZON_TELEMETRY_URL: "off"
+  HORIZON_LAUNCHER_NO_SELF_UPDATE: "1"
+  HORIZON_NO_AUDIO: "1"
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  # A push has no inputs: the defaults above.
+  RESOURCE: ${{ inputs.resource || 'patrix-32x' }}
+  FIND_RESOURCE: ${{ inputs.find_resource || 'patrix' }}
+  TOP: ${{ inputs.top || '2' }}
+  FIND_SHADER: ${{ inputs.find_shader || 'eclipse,complementary reimagined,bsl,photon,makeup ultra fast,sildurs vibrant,solas,bliss' }}
+  TOP_SHADERS: ${{ inputs.top_shaders || '10' }}
+  MEMORY_MB: ${{ inputs.memory_mb || '2500' }}
+  PLAY_SHADERS: ${{ inputs.play_shaders || 'eclipse,makeup ultra fast,complementary reimagined' }}
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+          bash tools/ci/rustup_install.sh --profile minimal
+      - name: The catalog installs them
+        env:
+          HORIZON_TEST_CATALOG_PACKS: ${{ env.FIND_RESOURCE }}
+          HORIZON_TEST_CATALOG_SHADERS: ${{ env.FIND_SHADER }}
+        run: |
+          status=0
+          cargo test -p starling-catalog --test online -- --ignored --nocapture > "$RUNNER_TEMP/catalog.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/catalog.txt"
+          text=$(grep -v '^\s*Compiling\|^\s*Downloaded\|^\s*Downloading\|^\s*Updating\|^\s*Locking\|^\s*Adding' "$RUNNER_TEMP/catalog.txt" | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')
+          for i in 0 3500 7000 10500 14000; do
+            [ -z "${text:$i:3500}" ] || echo "::notice title=catalog part $((i / 3500 + 1))::${text:$i:3500}"
+          done
+          exit $status
+
+  shaders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+          bash tools/ci/rustup_install.sh --profile minimal
+      - name: The shader packs
+        run: |
+          IFS=',' read -ra find <<< "$FIND_SHADER"
+          python3 tools/pack_probe_fetch.py "$RUNNER_TEMP/shaders" --find-shader "${find[@]}" --top-shaders "$TOP_SHADERS"
+          rm -f "$RUNNER_TEMP/shaders/sets.json"
+      - name: Read for every backend
+        env:
+          HORIZON_TEST_SHADER_PACKS: ${{ runner.temp }}/shaders
+          BACKENDS: "1"
+          SHOW_ERRORS: "1"
+        run: |
+          status=0
+          cargo test -p horizon-shaders --release --test integration -- --ignored --nocapture \
+            --exact real_packs::real_packs_read > "$RUNNER_TEMP/real.txt" 2>&1 || status=$?
+          grep '^SUMMARY' "$RUNNER_TEMP/real.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          text=$(grep -E '^SUMMARY|error|PANIC' "$RUNNER_TEMP/real.txt" | sort | uniq -c | sort -rn | head -n 80 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')
+          for i in 0 3500 7000 10500; do
+            [ -z "${text:$i:3500}" ] || echo "::notice title=shader packs part $((i / 3500 + 1))::${text:$i:3500}"
+          done
+          [ $status = 0 ] || tail -n 40 "$RUNNER_TEMP/real.txt"
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: shader-pack-report
+          path: ${{ runner.temp }}/real.txt
+          retention-days: 7
+
+  play:
+    if: ${{ github.event_name == 'push' || inputs.play }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install what the game links against, a virtual screen, a software GPU and gdb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
+            libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev xvfb xauth mesa-vulkan-drivers libvulkan1 zstd gdb
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+          bash tools/ci/rustup_install.sh --profile minimal
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pack-probe
+      - uses: actions/cache@v4
+        with:
+          path: minecraft
+          key: world-upgrade-minecraft-${{ hashFiles('research-lock.json') }}
+      - name: The packs
+        run: |
+          IFS=',' read -ra find <<< "$FIND_RESOURCE"
+          IFS=',' read -ra shaders <<< "$PLAY_SHADERS"
+          python3 tools/pack_probe_fetch.py "$RUNNER_TEMP/packs" --resource $RESOURCE \
+            --find-resource "${find[@]}" --top "$TOP" --find-shader "${shaders[@]}"
+          ls -la "$RUNNER_TEMP/packs"
+      - name: Prepare the game files
+        run: |
+          set -euo pipefail
+          python3 - "$PWD/minecraft" > server-jar.txt <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools')
+          import ios_prepare
+          import lab
+          print(ios_prepare.download_game(lab.pinned_version(), Path(sys.argv[1]).resolve()))
+          PY
+          server=$(tail -n 1 server-jar.txt)
+          export HORIZON_HOME="$RUNNER_TEMP/prepare/home" HORIZON_LAUNCHER_HOME="$RUNNER_TEMP/prepare/launcher"
+          export XDG_DATA_HOME="$RUNNER_TEMP/prepare/data" XDG_CONFIG_HOME="$RUNNER_TEMP/prepare/config"
+          cargo run --release -p horizon-prepare -- --root "$PWD" --prepare --complete \
+            --minecraft-dir "$GITHUB_WORKSPACE/minecraft" --server-jar "$server" --java-home "$JAVA_HOME" \
+            --output "$RUNNER_TEMP/resources" > "$RUNNER_TEMP/prepare.log" 2>&1 || { tail -n 40 "$RUNNER_TEMP/prepare.log"; exit 1; }
+      - name: Build the game
+        env:
+          CARGO_PROFILE_FAST_DEBUG: "0"
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -n 1
+          began=$SECONDS
+          if ! cargo build --profile fast -p horizon-game --bin horizon-client > "$RUNNER_TEMP/build.log" 2>&1; then
+            { grep -E '^error' -A 14 "$RUNNER_TEMP/build.log" | head -n 80; echo ---; tail -n 25 "$RUNNER_TEMP/build.log"; df -h / | tail -n 1; } > "$RUNNER_TEMP/why.txt"
+            cat "$RUNNER_TEMP/why.txt"
+            text=$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' "$RUNNER_TEMP/why.txt")
+            echo "::error title=build part 1::${text:0:3800}"
+            echo "::error title=build part 2::${text:3800:3800}"
+            exit 1
+          fi
+          echo "::notice::built in $((SECONDS - began)) s"
+      - name: Play with each
+        run: |
+          xvfb-run -a -s '-screen 0 1280x720x24' python3 tools/pack_probe.py --client target/fast/horizon-client \
+            --resources "$RUNNER_TEMP/resources" --packs "$RUNNER_TEMP/packs"
+      - name: Play with the big ones as an iPhone's memory has the game do
+        if: ${{ always() && env.MEMORY_MB != '0' }}
+        run: |
+          xvfb-run -a -s '-screen 0 1280x720x24' python3 tools/pack_probe.py --client target/fast/horizon-client \
+            --resources "$RUNNER_TEMP/resources" --packs "$RUNNER_TEMP/packs" --memory-mb "$MEMORY_MB" \
+            --tag "@${MEMORY_MB}MB" --only $RESOURCE ${RESOURCE// /+all }+all
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: pack-probe
+          path: |
+            ${{ runner.temp }}/packs/report.json
+            ${{ runner.temp }}/packs/shots/
+          retention-days: 7
+          if-no-files-found: ignore

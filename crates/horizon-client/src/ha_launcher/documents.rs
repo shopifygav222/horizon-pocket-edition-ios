@@ -5,6 +5,7 @@ use crate::ha_launcher::client::{
     hud::{HudAtlas, HudBatch, rgba},
     ui_theme::{Face, Ui, color},
 };
+#[cfg(target_os = "android")]
 use jni::{
     JNIEnv,
     objects::{JObject, JString},
@@ -234,8 +235,16 @@ pub fn export_file(
         ))
     }
 }
+/// iOS: the file Files' picker chose ([`ios::picked`]), staged as Android's document is.
+#[cfg(target_os = "ios")]
+#[path = "documents_ios.rs"]
+mod ios;
+#[cfg(target_os = "ios")]
+pub use ios::picked;
+
 /// Called by the approved Activity result bridge, never from a game tick:
 /// `StarlingActivity.nativeDocumentResult` (android_lib.rs).
+#[cfg(target_os = "android")]
 pub fn document_result(
     mut env: JNIEnv<'_>,
     activity: JObject<'_>,

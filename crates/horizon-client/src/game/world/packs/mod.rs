@@ -443,7 +443,22 @@ impl Game<'_> {
         #[cfg(test)]
         let stage = mod_api::testing::inherit_mods(stage);
         self.pack_reload = Some(PackReload::spawn(kind, stage)?);
+        // Horizon PE: on a phone a reload of the player's selection that never finishes (the app
+        // closed while it ran, or ended by iOS for its memory) counts as a start that never did,
+        // so the next start leaves the packs off (`packs_safe_mode`) instead of stopping on the
+        // logo with them. `drive_pack_reload` marks it finished.
+        if horizon_client::PHONE && kind == ReloadKind::Selection {
+            self.mark_started_cleanly(false);
+        }
         Ok(())
+    }
+    /// `startedCleanly` in options.txt, saved.
+    fn mark_started_cleanly(&mut self, clean: bool) {
+        self.settings.file.set(
+            "startedCleanly",
+            horizon_client::options_file::V::Bool(clean),
+        );
+        self.settings.save(&Self::options_path());
     }
     /// `LoadingOverlay.tick` once the reload is done: the staged pack is
     /// applied on the render thread, and its outcome goes to whoever asked
@@ -457,6 +472,9 @@ impl Game<'_> {
             staged.and_then(|staged| self.apply_staged_pack(staged).map_err(|e| e.to_string()));
         match kind {
             ReloadKind::Selection => {
+                if horizon_client::PHONE {
+                    self.mark_started_cleanly(true);
+                }
                 self.mods_reloaded(result.is_ok());
                 if let Err(e) = result {
                     self.selection_reload_failed(&e);
@@ -498,34 +516,41 @@ impl Game<'_> {
         if let Some(renderer) = &mut self.renderer {
             renderer.release_surface();
         }
-        let renderer = match self
-            .window
-            .clone()
-            .map(|window| {
-                build_renderer(
-                    window,
-                    self.options.offscreen,
-                    &pack,
-                    &gui,
-                    self.renderer.as_ref(),
-                    Some(textures),
-                    self.settings.horizon.api,
-                    self.settings.horizon.translucent_batching,
-                    self.settings.vsync,
-                    &self.settings.horizon,
-                    super::shader_packs::picked_pack_shape(&self.settings),
-                    self.renderer
-                        .as_ref()
-                        .map(|r| r.display_reading())
-                        .unwrap_or_default(),
-                    (
-                        self.settings.file.int("textureFiltering"),
-                        self.settings.file.int("maxAnisotropyBit"),
-                    ),
-                )
-            })
-            .transpose()
-        {
+        // A panic while the GPU takes the packs' textures (a driver refusing an atlas, a pack's
+        // texture the GPU can't hold) fails this reload, which drops the selected packs and loads
+        // again (`selection_reload_failed`), instead of ending the game: nothing is swapped yet.
+        let built = horizon_client::crash::contain(|| {
+            self.window
+                .clone()
+                .map(|window| {
+                    build_renderer(
+                        window,
+                        self.options.offscreen,
+                        &pack,
+                        &gui,
+                        self.renderer.as_ref(),
+                        Some(textures),
+                        self.settings.horizon.api,
+                        self.settings.horizon.translucent_batching,
+                        self.settings.vsync,
+                        &self.settings.horizon,
+                        super::shader_packs::picked_pack_shape(&self.settings),
+                        self.renderer
+                            .as_ref()
+                            .map(|r| r.display_reading())
+                            .unwrap_or_default(),
+                        (
+                            self.settings.file.int("textureFiltering"),
+                            self.settings.file.int("maxAnisotropyBit"),
+                        ),
+                    )
+                })
+                .transpose()
+        })
+        .unwrap_or_else(|panic| {
+            Err(format!("the renderer could not take these packs: {panic}").into())
+        });
+        let renderer = match built {
             Ok(renderer) => renderer,
             Err(error) => {
                 if let Some(renderer) = &mut self.renderer {

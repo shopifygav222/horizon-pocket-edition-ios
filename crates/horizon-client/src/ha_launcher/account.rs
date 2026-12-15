@@ -15,7 +15,7 @@ pub struct DeviceCode {
     pub verification_uri: String,
 }
 
-/// The Microsoft app Starling signs in with.
+/// The Microsoft app this build signs in with, if it has one.
 pub fn client_id() -> Option<String> {
     starling_account::client_id()
 }

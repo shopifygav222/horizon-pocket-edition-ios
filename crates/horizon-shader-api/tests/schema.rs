@@ -982,3 +982,28 @@ file = \"s.wgsl\"
     let why = Manifest::parse(&sky).unwrap_err().to_string();
     assert!(why.contains("a [material] or an [entity]"), "{why}");
 }
+
+/// Horizon PE: `[frame] fog` of Horizon's later manifests: `"pack"` reads as a material stage
+/// that fogs itself, `"horizon"` as none said, anything else is refused.
+#[test]
+fn frame_fog_of_later_manifests_is_read() {
+    let with = |fog: &str| {
+        format!("{SMALLEST_0_2}[material]\nfile = \"m.wgsl\"\n[frame]\nfog = \"{fog}\"\n")
+    };
+    let pack = Manifest::parse(&with("pack")).unwrap();
+    assert_eq!(pack.material.as_ref().unwrap().fog, Some(false));
+    let horizon = Manifest::parse(&with("horizon")).unwrap();
+    assert_eq!(horizon.material.as_ref().unwrap().fog, None);
+    assert!(Manifest::parse(&with("sometimes")).is_err());
+}
+
+/// Horizon PE: an option's keys of Horizon's later manifests (`resets`) are left unread.
+#[test]
+fn an_options_later_keys_are_left_unread() {
+    let text = format!(
+        "{SMALLEST_0_2}[[options]]\nid = \"exposure\"\nname = \"Exposure\"\ntype = \"float\"\n\
+         default = 1.0\nmin = 0.0\nmax = 2.0\nresets = \"view\"\n"
+    );
+    let m = Manifest::parse(&text).unwrap();
+    assert_eq!(m.options.len(), 1);
+}
