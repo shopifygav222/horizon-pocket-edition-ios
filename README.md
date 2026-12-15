@@ -4,7 +4,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Minecraft-Java%2026.3-5D9C3F" alt="Minecraft Java 26.3">
-  <img src="https://img.shields.io/badge/iOS%20%26%20iPadOS-16%2B-1C1C1E?logo=apple&logoColor=white" alt="iOS and iPadOS 16 or newer">
+  <img src="https://img.shields.io/badge/iOS%20%26%20iPadOS-15%2B-1C1C1E?logo=apple&logoColor=white" alt="iOS and iPadOS 16 or newer">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B2F7E" alt="MIT license"></a>
 </p>
 
