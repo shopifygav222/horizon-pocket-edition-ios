@@ -35,6 +35,54 @@ static MOTION_IMPORT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8:
 #[cfg(target_os="ios")]
 use crate::ha_launcher::portable::import_motion;
 
+// Read once per launch, outside the game UI. Removing the file restores defaults.
+#[cfg(target_os = "ios")]
+fn live_colors(light: bool) -> Option<(u32, u32)> {
+    use std::io::Read;
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Palette {
+        accent: String,
+        on_accent: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Theme {
+        version: u8,
+        light: Palette,
+        dark: Palette,
+    }
+    fn rgb(text: &str) -> Option<u32> {
+        let digits = text.strip_prefix('#')?;
+        if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(color::hex(u32::from_str_radix(digits, 16).ok()?, 255))
+    }
+    fn pair(p: Palette) -> Option<(u32, u32)> {
+        Some((rgb(&p.accent)?, rgb(&p.on_accent)?))
+    }
+    type Colors = [(u32, u32); 2];
+    static COLORS: std::sync::OnceLock<Option<Colors>> = std::sync::OnceLock::new();
+    COLORS.get_or_init(|| {
+        let path = std::path::PathBuf::from(std::env::var_os("HOME")?)
+            .join("Documents/StarlingUI.json");
+        if !path.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        let mut data = Vec::new();
+        std::fs::File::open(path).ok()?.take(4097).read_to_end(&mut data).ok()?;
+        if data.len() > 4096 {
+            return None;
+        }
+        let theme: Theme = serde_json::from_slice(&data).ok()?;
+        if theme.version != 1 {
+            return None;
+        }
+        Some([pair(theme.dark)?, pair(theme.light)?])
+    }).as_ref().map(|colors| colors[usize::from(light)])
+}
+
 /// Centralized dynamic theme accessors backed by `crate::ha_launcher::client::ui_theme::active_theme()`.
 #[inline]
 fn my3_bg() -> u32 {
@@ -66,15 +114,30 @@ fn my3_nav_active() -> u32 {
 }
 #[inline]
 fn my3_accent() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().accent
+    let theme = crate::ha_launcher::client::ui_theme::active_theme();
+    #[cfg(target_os = "ios")]
+    if let Some(colors) = live_colors(theme.is_light) {
+        return colors.0;
+    }
+    theme.accent
 }
 #[inline]
 fn my3_accent_soft() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().accent_soft
+    let theme = crate::ha_launcher::client::ui_theme::active_theme();
+    #[cfg(target_os = "ios")]
+    if let Some(colors) = live_colors(theme.is_light) {
+        return color::with_alpha(colors.0, 0.22);
+    }
+    theme.accent_soft
 }
 #[inline]
 fn my3_on_accent() -> u32 {
-    crate::ha_launcher::client::ui_theme::active_theme().on_accent
+    let theme = crate::ha_launcher::client::ui_theme::active_theme();
+    #[cfg(target_os = "ios")]
+    if let Some(colors) = live_colors(theme.is_light) {
+        return colors.1;
+    }
+    theme.on_accent
 }
 #[inline]
 fn my3_track() -> u32 {
