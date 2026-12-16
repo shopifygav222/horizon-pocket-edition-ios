@@ -47,31 +47,43 @@ def repack(source):
             digest.update(chunk)
         build = BASES.get(digest.hexdigest())
         if not build:
-            raise ValueError('Chỉ nhận IPA TrollStore #307 hoặc #312 đúng SHA256, không phải ZIP.')
-        output = Path('Starling-Local-' + build + '.ipa')
-        if output.exists() or output.is_symlink():
-            raise ValueError('Đã có ' + output.name + ', không ghi đè.')
-        with zipfile.ZipFile(f) as src, tempfile.TemporaryDirectory(dir='.') as tmp:
-            info = plistlib.loads(src.read(APP+'Info.plist'))
-            if (info['CFBundleIdentifier'], info['CFBundleExecutable']) != ('starling.ios.vetcuongje', 'HorizonPE'):
-                raise ValueError('Sai ứng dụng')
-            src.getinfo(APP+'HorizonPE')
-            ipa = Path(tmp)/'local.ipa'
-            with zipfile.ZipFile(ipa, 'w') as dst:
-                for entry in src.infolist():
-                    if entry.filename.startswith('Payload/'):
-                        with src.open(entry) as inp, dst.open(copy.copy(entry), 'w') as out:
-                            shutil.copyfileobj(inp, out, 256*1024)
-            with zipfile.ZipFile(ipa) as check:
-                for entry in check.infolist():
-                    with src.open(entry.filename) as original, check.open(entry) as result:
-                        while True:
-                            block = original.read(256*1024)
-                            if block != result.read(256*1024):
-                                raise ValueError('Payload khác bản gốc')
-                            if not block:
-                                break
-            ipa.rename(output)
+            raise ValueError('Cần IPA TrollStore #307 hoặc ZIP gốc #312 đúng SHA256.')
+        f.seek(0)
+        if build == '312':
+            with tempfile.TemporaryDirectory(dir='.') as tmp, zipfile.ZipFile(f) as artifact:
+                ipa = Path(tmp)/'base.ipa'
+                with artifact.open('HorizonPE-iOS-TrollStore.ipa') as inp, ipa.open('wb') as out:
+                    shutil.copyfileobj(inp, out, 256*1024)
+                package(ipa, build)
+        else:
+            package(f, build)
+
+
+def package(base, build):
+    output = Path('Starling-Local-' + build + '.ipa')
+    if output.exists() or output.is_symlink():
+        raise ValueError('Đã có ' + output.name + ', không ghi đè.')
+    with zipfile.ZipFile(base) as src, tempfile.TemporaryDirectory(dir='.') as tmp:
+        info = plistlib.loads(src.read(APP+'Info.plist'))
+        if (info['CFBundleIdentifier'], info['CFBundleExecutable']) != ('starling.ios.vetcuongje', 'HorizonPE'):
+            raise ValueError('Sai ứng dụng')
+        src.getinfo(APP+'HorizonPE')
+        ipa = Path(tmp)/'local.ipa'
+        with zipfile.ZipFile(ipa, 'w') as dst:
+            for entry in src.infolist():
+                if entry.filename.startswith('Payload/'):
+                    with src.open(entry) as inp, dst.open(copy.copy(entry), 'w') as out:
+                        shutil.copyfileobj(inp, out, 256*1024)
+        with zipfile.ZipFile(ipa) as check:
+            for entry in check.infolist():
+                with src.open(entry.filename) as original, check.open(entry) as result:
+                    while True:
+                        block = original.read(256*1024)
+                        if block != result.read(256*1024):
+                            raise ValueError('Payload khác bản gốc')
+                        if not block:
+                            break
+        ipa.rename(output)
     print(output, '· giữ nguyên engine và tài nguyên #' + build + ', không có fix mới.')
 
 
@@ -82,6 +94,6 @@ if __name__ == '__main__':
         elif len(sys.argv) == 3 and sys.argv[1] == 'repack':
             repack(Path(sys.argv[2]))
         else:
-            sys.exit('starling.py doctor | repack BASE.ipa')
+            sys.exit('starling.py doctor | repack BASE.ipa|ARTIFACT.zip')
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, zipfile.BadZipFile) as e:
         sys.exit(str(e))
