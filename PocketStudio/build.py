@@ -3,11 +3,20 @@ from pathlib import Path
 
 
 def build(work, sdks):
-    prefix = Path(sys.executable).parent
-    os.environ["PATH"] = str(prefix) + ":" + os.environ.get("PATH", "") + ":/usr/bin:/bin:/var/jb/usr/bin"
-    clang = shutil.which('clang') or shutil.which('clang-14')
-    if not clang:
-        raise ValueError('Không thấy Clang trong môi trường app')
+    # Luros sets a project-specific PATH. Python may come from another toolchain.
+    env = os.environ.copy()
+    for key in ('CPATH','C_INCLUDE_PATH','CPLUS_INCLUDE_PATH','OBJC_INCLUDE_PATH','LIBRARY_PATH','DEVELOPER_DIR'):
+        env.pop(key, None)
+    clang = env.get('STUDIO_CLANG') or shutil.which('clang')
+    if not clang or not os.path.isabs(clang):
+        raise ValueError('Không thấy clang. Chạy từ Terminal Luros.')
+    tools = Path(clang).parent
+    ld = tools/'ld'
+    if not ld.is_file() or not os.access(ld, os.X_OK):
+        raise ValueError('Không tìm thấy ld cùng thư mục: '+str(tools))
+    env['PATH'] = str(tools)+':'+env.get('PATH','')
+    version = subprocess.check_output([clang,'--version'],env=env,text=True,timeout=8).splitlines()[0]
+    print('Clang:',clang,version,'\nLinker:',ld,flush=True)
     choices = sorted((d for d in sdks.glob('*') if (d/'System/Library/Frameworks/UIKit.framework/Headers/UIKit.h').is_file() and 'simulator' not in d.name.lower()), reverse=True)
     if not choices:
         raise ValueError('Không thấy SDK iPhoneOS có UIKit tại '+str(sdks))
@@ -21,8 +30,23 @@ def build(work, sdks):
         exe = app/'PocketDemo'
         plist = dict(CFBundleExecutable=exe.name, CFBundleIdentifier='vn.starling.pocketdemo', CFBundleName=exe.name, CFBundleDisplayName='Pocket Demo', CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0', MinimumOSVersion='16.0', UIDeviceFamily=[1], UILaunchScreen={}, LSRequiresIPhoneOS=True, CFBundleSupportedPlatforms=['iPhoneOS'])
         (app/'Info.plist').write_bytes(plistlib.dumps(plist))
-        cmd=[clang,'-target','arm64-apple-ios16.0','-isysroot',str(sdk),'-fobjc-arc','-fblocks','-framework','UIKit','-framework','Foundation',str(work/'main.m'),'-o',str(exe)]
-        subprocess.run(cmd,check=True,timeout=90)
+        env['SDKROOT'] = str(sdk)
+        base = [clang,'-target','arm64-apple-ios16.0','-isysroot',str(sdk),
+                '-isystem',str(sdk/'usr/include'),'-F',str(sdk/'System/Library/Frameworks'),
+                '-fobjc-arc','-fblocks','-ferror-limit=4']
+        obj = root/'main.o'
+        print('1/2 · Compile main.m',flush=True)
+        compile_cmd = base+['-c',str(work/'main.m'),'-o',str(obj)]
+        if subprocess.run(compile_cmd,env=env,timeout=90).returncode:
+            headers = sdk/'System/Library/Frameworks'
+            for name in ['CoreVideo.framework/Headers/CVDisplayLink.h','Foundation.framework/Headers/NSObjCRuntime.h']:
+                print(name, 'có' if (headers/name).is_file() else 'không thấy')
+            raise ValueError('Lỗi compile. Chưa chạy linker.')
+        print('2/2 · Link arm64',flush=True)
+        link = [clang,'-B'+str(tools),'-target','arm64-apple-ios16.0','-isysroot',str(sdk),
+                str(obj),'-fobjc-arc','-framework','UIKit','-framework','Foundation','-lobjc','-o',str(exe)]
+        if subprocess.run(link,env=env,timeout=90).returncode:
+            raise ValueError('Lỗi linker. Chưa tạo IPA.')
         if struct.unpack('<4I',exe.read_bytes()[:16])[0:2] != (0xfeedfacf,0x100000c) or struct.unpack_from('<I',exe.read_bytes(),12)[0]!=2:
             raise ValueError('Đầu ra không phải executable Mach-O arm64')
         out = root/'PocketDemo.ipa'

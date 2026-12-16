@@ -1,4 +1,5 @@
 """Install the editor only into a fresh Luros PocketStudio template."""
+import subprocess
 from pathlib import Path
 import sys, json, zipfile
 
@@ -15,7 +16,10 @@ def main():
         if not (demo/'main.m').exists():
             with zipfile.ZipFile(sys.argv[0]) as z:
                 (demo/'main.m').write_bytes(z.read('sample.txt'))
-        build.build(demo, data/'SDKs')
+        try:
+            build.build(demo, data/'SDKs')
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            sys.exit(str(exc))
         print(demo/'PocketDemo.ipa')
         return
     config = json.loads((project/'luros-project.json').read_text())
