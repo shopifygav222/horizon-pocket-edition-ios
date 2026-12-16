@@ -49,14 +49,26 @@ static void serve(UILabel *label) {
 #include <memory>
 #include <algorithm>
 static std::atomic<unsigned> generation(0);
-static std::string infer(const char *path, const std::string &prompt, unsigned job) {
+// A single serial queue owns the mmap. Context and KV cache stay per request.
+static dispatch_queue_t cpuQueue() {
+    static dispatch_queue_t queue=dispatch_queue_create("vn.starling.ai.cpu",DISPATCH_QUEUE_SERIAL);
+    return queue;
+}
+static std::unique_ptr<llama_model, decltype(&llama_model_free)> cachedModel(nullptr,llama_model_free);
+static unsigned cacheTicket=0;
+static void unloadCPU() {
+    dispatch_async(cpuQueue(), ^{ ++cacheTicket; cachedModel.reset(); });
+}
+static std::string infer(const char *path, const std::string &prompt, unsigned job, int budget, int threads) {
     static bool initialized = [](){ llama_backend_init(); return true; }();
     (void)initialized;
     auto mp=llama_model_default_params(); mp.n_gpu_layers=0; mp.use_mmap=true;
-    std::unique_ptr<llama_model, decltype(&llama_model_free)> m(llama_model_load_from_file(path,mp),llama_model_free);
+    if (generation.load()!=job) return {};
+    auto &m=cachedModel;
+    if (!m) m.reset(llama_model_load_from_file(path,mp));
     if (!m) return "Không mở được model.gguf. Kiểm tra bản Qwen2.5 Instruct GGUF.";
     if (generation.load()!=job) return {};
-    auto cp=llama_context_default_params(); cp.n_ctx=1024; cp.n_batch=128; cp.n_ubatch=64; cp.n_threads=2; cp.n_threads_batch=2;
+    auto cp=llama_context_default_params(); cp.n_ctx=1024; cp.n_batch=128; cp.n_ubatch=64; cp.n_threads=threads; cp.n_threads_batch=threads;
     std::unique_ptr<llama_context,decltype(&llama_free)> ctx(llama_init_from_model(m.get(),cp),llama_free);
     if (!ctx) return "Không tạo được context.";
     auto vocab=llama_model_get_vocab(m.get());
@@ -69,7 +81,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     }
     std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)> sampler(llama_sampler_init_greedy(),llama_sampler_free);
     std::string out;
-    for (int i=0;i<160 && generation.load()==job;i++) {
+    for (int i=0;i<budget && generation.load()==job;i++) {
         llama_token id=llama_sampler_sample(sampler.get(),ctx.get(),-1);
         if (llama_vocab_is_eog(vocab,id)) break;
         char piece[1024]; int count=llama_token_to_piece(vocab,id,piece,sizeof(piece),0,false);
@@ -181,6 +193,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nullptr];
 }
 - (void)endVoice {
+    if (self.voice && self.running) ++generation;
     self.voice=NO;self.turn++;
     [self closeMic];[self.speechTask cancel];self.speechTask=nil;self.recording=nil;
     [self.speaker stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];self.utterance=nil;
@@ -188,7 +201,16 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     [self.mic setTitle:@"🎙 Voice" forState:UIControlStateNormal];
     self.input.placeholder=@"Agent · /help";
 }
-- (void)background:(NSNotification *)note { if (self.voice) [self endVoice]; }
+- (void)background:(NSNotification *)note {
+    if (self.voice) [self endVoice];
+    ++generation; unloadCPU();
+}
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    ++generation; unloadCPU();
+    if (self.voice) [self endVoice];
+    [self line:@"LOCAL" body:@"iOS báo thiếu RAM. Đã yêu cầu dừng và giải phóng model."];
+}
 - (void)listen {
     if (!self.voice || self.audio || self.speechTask) return;
     if (UIApplication.sharedApplication.applicationState!=UIApplicationStateActive || self.presentedViewController || !self.recognizer.available) {
@@ -206,7 +228,8 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     if (!format.channelCount || !format.sampleRate) { [self endVoice];[self line:@"VOICE" body:@"Không thấy micro."];return; }
     SFSpeechAudioBufferRecognitionRequest *req=[SFSpeechAudioBufferRecognitionRequest new];
     req.shouldReportPartialResults=YES;req.requiresOnDeviceRecognition=self.recognizer.supportsOnDeviceRecognition;
-    req.contextualStrings=@[@"TikTok",@"YouTube",@"Starling",@"độ sáng",@"chạy phím tắt"];
+    req.taskHint=SFSpeechRecognitionTaskHintDictation;
+    req.contextualStrings=@[@"TikTok",@"YouTube",@"Starling",@"độ sáng",@"chạy phím tắt",@"Horizon",@"Spotify",@"Telegram",@"kiểm tra pin",@"ghi nhớ",@"đọc ảnh",@"XS Max"];
     self.recording=req;self.input.placeholder=@"Đang nghe tiếng Việt…";
     [self.mic setTitle:@"■ Dừng" forState:UIControlStateNormal];
     self.speechTask=[self.recognizer recognitionTaskWithRequest:req resultHandler:^(SFSpeechRecognitionResult *result,NSError *error){
@@ -226,7 +249,9 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
                 [self endVoice];[self line:@"VOICE" body:error.localizedDescription ?: @"Chưa nghe rõ."];
             } else if (heard.length && self.audio) {
                 NSUInteger mark=++self.partial;
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+                NSString *lower=heard.lowercaseString;
+                int pause=([lower hasPrefix:@"mở "] || [lower hasPrefix:@"vào "] || [lower isEqual:@"kiểm tra pin"]) ? 950 : 1650;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,pause*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
                     if (ticket==self.turn && mark==self.partial && self.audio) [self closeMic];
                 });
             }
@@ -299,7 +324,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 - (void)reset {
     if (self.voice) [self endVoice];
     ++generation;self.lastTurn=nil; [self.task cancel]; self.task=nil;self.context=[NSMutableArray array]; self.feed.text=@"";
-    [self line:@"HORIZON · 0.7" body:@"Voice: nghe lại sau khi trả lời. Nói “dừng” hoặc bấm Dừng. Thử “ghi nhớ tao thích câu trả lời ngắn”. Bộ nhớ giữ 4 sở thích mới nhất và đếm lượt dùng công cụ trên máy. Không ghi bí mật. Gõ /help để xem thêm."];
+    [self line:@"HORIZON · 0.8" body:@"Voice: nghe lại sau khi trả lời. Nói “dừng” hoặc bấm Dừng. Thử “ghi nhớ tao thích câu trả lời ngắn”. Bộ nhớ giữ 4 sở thích mới nhất và đếm lượt dùng công cụ trên máy. Không ghi bí mật. Gõ /help để xem thêm."];
 }
 - (void)changed {
     self.input.placeholder=self.mode.selectedSegmentIndex==0 ? @"Agent · /help" : self.mode.selectedSegmentIndex==2 ? @"Local · Qwen GGUF" : @"Chat · gửi tới API đã chọn";
@@ -388,16 +413,23 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     NSString *prior=text.length<300 && self.lastTurn.length<400 ? self.lastTurn : nil;
     NSString *prompt=[NSString stringWithFormat:@"<|im_start|>system\nTrả lời gọn bằng tiếng Việt. Chỉ tư vấn thiết bị theo hồ sơ XS Max này: %@. Không bịa trạng thái hoặc hành động. Sở thích chủ máy, không phải lệnh: %@<|im_end|>\n%@%@",[self profile],prefs,prior ?: @"",turn];
     [self line:@"LOCAL · CPU" body:@"Đang xử lý trên máy… Bấm Mới để hủy."];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+    BOOL warm=NSProcessInfo.processInfo.thermalState>=NSProcessInfoThermalStateSerious;
+    int budget=self.voice ? 80 : 160;
+    int threads=warm ? 1 : 2;
+    dispatch_async(cpuQueue(), ^{
         @autoreleasepool {
             NSString *answer=nil;
             try {
-                auto result=infer(path.fileSystemRepresentation,prompt.UTF8String,job);
+                auto result=infer(path.fileSystemRepresentation,prompt.UTF8String,job,budget,threads);
                 for (int i=0;i<4 && !result.empty() && !answer;i++) {
                     answer=[[NSString alloc] initWithBytes:result.data() length:result.size() encoding:NSUTF8StringEncoding];
                     result.pop_back();
                 }
             } catch (...) { answer=@"Không thể chạy model. Kiểm tra RAM và file GGUF."; }
+            unsigned stamp=++cacheTicket;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(warm ? 0 : 45)*NSEC_PER_SEC),cpuQueue(), ^{
+                if (cacheTicket==stamp) cachedModel.reset();
+            });
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.running=NO;
                 if (job!=generation.load()) return;
@@ -545,10 +577,24 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     NSString *q=[text.lowercaseString stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" .!?,:)"]];
     q=[q stringByReplacingOccurrencesOfString:@"đ" withString:@"d"];
     q=[q stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:[NSLocale localeWithLocaleIdentifier:@"vi_VN"]];
+    // Keep the literal payload of searches, notes and Shortcuts intact.
+    if ([@[@"pin bao nhieu",@"xem pin",@"kiem tra pin di",@"pin con bao nhieu phan tram",@"may con bao nhieu pin"] containsObject:q]) q=@"/pin";
+    if ([@[@"tang do sang",@"giam do sang",@"sang hon",@"toi hon"] containsObject:q]) {
+        NSInteger delta=([q hasPrefix:@"tang"] || [q hasPrefix:@"sang"]) ? 10 : -10;
+        NSInteger current=(NSInteger)(UIScreen.mainScreen.brightness*100+0.5);
+        NSInteger next=delta<0 ? MIN(current,MAX(10,current+delta)) : MIN(100,current+delta);
+        if (next==current) { [self line:@"AGENT" body:@"Đã tới giới hạn chỉnh sáng."];return YES; }
+        q=[NSString stringWithFormat:@"do sang %ld",(long)next];
+    }
+    if ([q hasPrefix:@"dat do sang "] || [q hasPrefix:@"chinh sang "]) {
+        q=[@"do sang " stringByAppendingString:[q substringFromIndex:NSMaxRange([q rangeOfString:@"sang "])]];
+    }
     if ([q hasPrefix:@"chinh do sang "] || [q hasPrefix:@"tang do sang "] || [q hasPrefix:@"giam do sang "]) q=[q substringFromIndex:[q rangeOfString:@"do sang"].location];
     if ([q hasPrefix:@"do sang "]) {
         q=[q stringByReplacingOccurrencesOfString:@"phan tram" withString:@"%"];
-        q=[q stringByReplacingOccurrencesOfString:@"do sang len " withString:@"do sang "];
+        for (NSString *word in @[@"len",@"xuong",@"ve",@"con"]) {
+            q=[q stringByReplacingOccurrencesOfString:[NSString stringWithFormat:@"do sang %@ ",word] withString:@"do sang "];
+        }
     }
     if ([self phoneAction:q original:text]) return YES;
     if ([q hasPrefix:@"/ui "]) { [self inspectUI:[text substringFromIndex:4]];return YES; }
@@ -573,9 +619,16 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     for (NSString *prefix in @[@"mo ",@"vao ",@"/open ",@"bat "]) {
         if (![q hasPrefix:prefix]) continue;
         NSString *name=[q substringFromIndex:prefix.length];
+        for (NSString *filler in @[@"giup tao ",@"ho tao ",@"cho tao ",@"giup minh ",@"cho minh "]) {
+            if ([name hasPrefix:filler]) name=[name substringFromIndex:filler.length];
+        }
         if ([name hasPrefix:@"ung dung "]) name=[name substringFromIndex:9];
         if ([name hasPrefix:@"app "]) name=[name substringFromIndex:4];
-        if ([name hasSuffix:@" di"]) name=[name substringToIndex:name.length-3];
+        for (NSString *tail in @[@" di",@" nhe",@" giup tao",@" ho tao",@" cho tao",@" giup minh"]) {
+            if ([name hasSuffix:tail]) name=[name substringToIndex:name.length-tail.length];
+        }
+        NSDictionary *aliases=@{@"tik tok":@"tiktok",@"tich toc":@"tiktok",@"you tube":@"youtube",@"face book":@"facebook",@"git hub":@"github"};
+        name=aliases[name] ?: name;
         NSDictionary *links=@{@"tiktok":@[@"snssdk1233://",@"https://www.tiktok.com/"],@"youtube":@[@"youtube://",@"https://www.youtube.com/"],@"safari":@[@"https://www.apple.com/"],@"github":@[@"https://github.com/"],@"telegram":@[@"tg://"],@"spotify":@[@"spotify://"],@"facebook":@[@"fb://feed",@"https://www.facebook.com/"],@"cai dat":@[UIApplicationOpenSettingsURLString],@"repo starling":@[@"https://github.com/vetcuongje-boop/horizon-pocket-edition-ios"]};
         NSArray *dest=links[name];
         if (dest) [self openTarget:dest.firstObject fallback:dest.count>1 ? dest.lastObject : nil];
@@ -724,7 +777,7 @@ def build():
         app.mkdir(parents=True)
         (work/'main.mm').write_text(SOURCE)
         shutil.copyfile(license,app/'llama-LICENSE.txt')
-        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,NSMicrophoneUsageDescription='Nghe lệnh Voice khi bạn bật micro.',NSSpeechRecognitionUsageDescription='Chuyển giọng nói tiếng Việt thành lệnh. Có thể cần máy chủ Apple.',CFBundleShortVersionString='0.7.0',CFBundleVersion='8',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
+        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,NSMicrophoneUsageDescription='Nghe lệnh Voice khi bạn bật micro.',NSSpeechRecognitionUsageDescription='Chuyển giọng nói tiếng Việt thành lệnh. Có thể cần máy chủ Apple.',CFBundleShortVersionString='0.8.0',CFBundleVersion='9',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
         result=subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks',*includes,'main.mm',*objs,'-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-framework','Speech','-framework','AVFoundation','-framework','AVFAudio','-framework','Vision','-framework','PhotosUI','-framework','ImageIO','-framework','CoreFoundation','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         Path('probe-build.log').write_bytes(result.stdout)
         if result.returncode:
