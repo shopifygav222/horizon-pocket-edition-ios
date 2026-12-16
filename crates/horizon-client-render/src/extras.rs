@@ -852,6 +852,7 @@ pub mod local {
     // Bit 21 reserved for the paused Actions adapter; never reuse saved bits.
     pub const FOOTSTEPS: u32 = 1 << 23;
     pub const SOUND_PHYSICS: u32 = 1 << 24;
+    pub const SMART_F3: u32 = 1 << 25;
     pub const LIVELY: u32 = 1 << 22;
     pub const COORDS_HUD: u32 = 1 << 0;
     pub const DAY_CLOCK: u32 = 1 << 1;

@@ -60,6 +60,7 @@ pub(crate) fn portable_mod(home: &std::path::Path, source: &std::path::Path) -> 
 }
 
 pub(super) const LOCAL_TOOLS: &[(u32,&str,&str)] = &[
+    (local::SMART_F3,"F3 gọn · ẩn khoảng trống và gợi ý phím","Compact F3 · hide gaps and key hints"),
     (local::COORDS_HUD,"Tọa độ XYZ","Coordinates"), (local::DAY_CLOCK,"Ngày và giờ trong game","Day clock"),
     (local::FPS_HUD,"Bộ đếm FPS","FPS counter"), (local::WAYMAP,"Bản đồ nhỏ","Minimap"),
     (local::ZOOM,"Thu phóng cảm ứng","Touch zoom"), (local::ARMOR_STATUS,"Độ bền giáp","Armour status"),
@@ -83,6 +84,7 @@ pub(super) const LOCAL_TOOLS: &[(u32,&str,&str)] = &[
 ];
 
 pub(super) const ADAPTERS: &[(&str,&str,u32)] = &[
+    ("smartf3","0.1.0",local::SMART_F3),
     ("coords_hud","2.0.0",local::COORDS_HUD),
     ("day_clock","1.0.0",local::DAY_CLOCK),
     ("fps_hud","1.0.0",local::FPS_HUD),
