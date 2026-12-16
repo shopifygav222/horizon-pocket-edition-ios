@@ -9,7 +9,11 @@ def main():
     data = project.parent.parent
     if project.name != 'PocketStudio' or project.parent.name != 'Projects':
         sys.exit('Mở Terminal trong dự án mới tên PocketStudio')
-    if sys.argv[1:] == ['studio']:
+    if sys.argv[1:2] == ['bridge']:
+        import handoff
+        handoff.bridge(project,sys.argv[2:])
+        return
+    if sys.argv[1:] in (['studio'], ['both'], ['deb']):
         import build
         from tempfile import TemporaryDirectory
         clang = os.environ.get('STUDIO_CLANG') or shutil.which('clang')
@@ -25,8 +29,13 @@ def main():
             source = z.read('RootViewController.m').decode().replace('#import "RootViewController.h"', '#import <UIKit/UIKit.h>\n@interface RootViewController : UIViewController @end').replace('#import "StudioData.h"', constants)
             (work/'main.m').write_text(source+'\n'+z.read('Launch.txt').decode())
             build.build(work,data/'SDKs',{2:z.read('Icon120.png'),3:z.read('Icon180.png')},z.read('Guide.jpg'))
-            (work/'HorizonStudio.ipa').replace(project/'HorizonStudio.ipa')
-            print(project/'HorizonStudio.ipa')
+            if sys.argv[1] != 'deb':
+                shutil.copyfile(work/'HorizonStudio.ipa', work/'out.ipa')
+                (work/'out.ipa').replace(project/'HorizonStudio.ipa')
+                print('HorizonStudio.ipa · OK',flush=True)
+            if sys.argv[1] != 'studio':
+                import handoff
+                handoff.package(project,work)
         return
     if sys.argv[1:] == ['demo']:
         import build
@@ -68,4 +77,6 @@ def main():
     if not any(sdk.glob('*/System/Library/Frameworks/UIKit.framework/Headers/UIKit.h')):
         print('Chưa thấy UIKit.h tại SDKs. Kiểm tra SDK iPhoneOS của Luros.')
 
-if __name__=='__main__': main()
+if __name__=='__main__':
+    try: main()
+    except (OSError, ValueError, subprocess.SubprocessError) as exc: sys.exit(str(exc))

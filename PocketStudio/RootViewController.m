@@ -1,5 +1,6 @@
 #import "RootViewController.h"
 #import "StudioData.h"
+#import <CommonCrypto/CommonDigest.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 #import <errno.h>
@@ -194,6 +195,12 @@
       self.editor.editable = YES;
       self.buildButton.enabled = YES;
       self.shareButton.enabled = ok;
+      if (err == EPERM) {
+        self.console.text =
+            @"Python bị từ chối (EPERM). Kho lệnh → Luros Bridge để build bản nháp bằng Terminal.";
+        [self handoff];
+        return;
+      }
       self.console.text = message.length ? message : @"Không có log. Kiểm tra quyền chạy Python.";
     });
   });
@@ -933,7 +940,8 @@
     @[ @"Cài Skills", @"puzzlepiece.extension", @"Hướng dẫn và gói Developer" ],
     @[ @"Kết nối AI", @"sparkles", @"Cấu hình nhà cung cấp Chat Completions" ],
     @[ @"Bản phát hành", @"tag", @"Mở GitHub Releases của dự án" ],
-    @[ @"Bản sao", @"folder", @"Chọn bản sao main.m đã lưu để xuất" ]
+    @[ @"Bản sao", @"folder", @"Chọn bản sao main.m đã lưu để xuất" ],
+    @[ @"Luros Bridge", @"terminal", @"Sao chép lệnh build bản nháp trong Luros Terminal" ]
   ];
 }
 - (void)commands {
@@ -1125,6 +1133,9 @@
   case 17:
     [self configure];
     break;
+  case 20:
+    [self handoff];
+    break;
   case 19: {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bản sao"
                                                                message:nil
@@ -1143,6 +1154,42 @@
     break;
   }
   }
+}
+- (void)handoff {
+  NSData *d = [self.editor.text dataUsingEncoding:NSUTF8StringEncoding];
+  if (!d.length || d.length > 65536) {
+    [self notice:@"Cần bản nháp 1–65536 byte. Với file lớn hãy dùng Xuất code."];
+    return;
+  }
+  unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(d.bytes, (CC_LONG)d.length, hash);
+  NSMutableString *hex = [NSMutableString string];
+  for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
+    [hex appendFormat:@"%02x", hash[i]];
+  NSString *cmd = [NSString
+      stringWithFormat:@"STUDIO_CLANG=\"$(command -v clang)\" python3 -I Horizon050.zip bridge %@ '%@'",
+                       hex, [d base64EncodedStringWithOptions:0]];
+  UIAlertController *a = [UIAlertController
+      alertControllerWithTitle:@"Build qua Luros Terminal"
+                       message:[NSString stringWithFormat:
+                                             @"1. Sao chép lệnh kèm main.m (%lu byte).\n2. Dán tại "
+                                             @"PocketStudio $ có Horizon050.zip và nhấn Enter.\n3. Xem "
+                                             @"log và IPA ở thư mục Bridge- mới.\n\nMã nguồn có thể lưu "
+                                             @"trong lịch sử Terminal. Không dùng với dữ liệu bí mật.",
+                                             (unsigned long)d.length]
+                preferredStyle:1];
+  [a addAction:[UIAlertAction actionWithTitle:@"Sao chép lệnh"
+                                        style:0
+                                      handler:^(UIAlertAction *x) {
+                                        [UIPasteboard.generalPasteboard
+                                            setItems:@[ @{@"public.utf8-plain-text" : cmd} ]
+                                             options:@{
+                                               UIPasteboardOptionLocalOnly : @YES,
+                                               UIPasteboardOptionExpirationDate :
+                                                   [NSDate dateWithTimeIntervalSinceNow:180]
+                                             }];
+                                      }]];
+  [self display:a];
 }
 - (void)frame:(CADisplayLink *)link {
   if (!self.startTime) {
