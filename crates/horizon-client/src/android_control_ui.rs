@@ -1193,7 +1193,7 @@ impl TouchUi {
             return Some(Action::VirtualMouse);
         }
         if !self.goy_mode {
-            if menu && self.virtual_mouse {
+            if menu && self.virtual_mouse && !cfg!(target_os = "ios") {
                 let pos = self.mouse_buttons_pos;
                 let [x, y, width, height] = mouse_grip_touch_rect(w, h, pos);
                 if (x..=x + width).contains(&p[0]) && (y..y + height).contains(&p[1]) {
@@ -1276,7 +1276,7 @@ impl TouchUi {
         }
         if menu && !self.goy_mode && crate::android_controls::current_hud_opacity_scale() > 0.01 {
             button(b, a, "Back", b.width - 53.0, 3.0, 50.0);
-            if self.virtual_mouse {
+            if self.virtual_mouse && !cfg!(target_os = "ios") {
                 let pos = self.mouse_buttons_pos;
                 let [lmb, rmb] = mouse_button_rects(b.width, b.height, pos);
                 mouse_button(b, a, "LMB", lmb.0);
