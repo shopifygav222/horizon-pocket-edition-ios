@@ -9,6 +9,9 @@ def main():
     data = project.parent.parent
     if project.name != 'PocketStudio' or project.parent.name != 'Projects':
         sys.exit('Mở Terminal trong dự án mới tên PocketStudio')
+    if sys.argv[1:] == ["starling"]:
+        import handoff
+        return handoff.starling(project)
     if sys.argv[1:2] == ['bridge']:
         import handoff
         handoff.bridge(project,sys.argv[2:])

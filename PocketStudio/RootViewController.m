@@ -2,6 +2,7 @@
 #import "StudioData.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <QuartzCore/QuartzCore.h>
+#import <compression.h>
 #import <dispatch/dispatch.h>
 #import <errno.h>
 #import <fcntl.h>
@@ -47,7 +48,8 @@
 }
 - (void)viewDidLoad {
   [super viewDidLoad];
-  self.title = [NSBundle.mainBundle.bundleIdentifier hasSuffix:@"horizonstudiolab"] ? @"Horizon Lab" : @"Horizon Studio";
+  self.title = [NSBundle.mainBundle.bundleIdentifier hasSuffix:@"horizonstudiolab"] ? @"Horizon Lab"
+                                                                                    : @"Horizon Studio";
   self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
   self.view.backgroundColor = [UIColor colorWithRed:0.051 green:0.051 blue:0.066 alpha:1];
   self.view.tintColor = [UIColor colorWithRed:.73 green:.69 blue:1 alpha:1];
@@ -112,7 +114,7 @@
   self.chat = [self makeChat];
   // Pin the chrome independently. Hidden pages retain their geometry during transitions.
   UILayoutGuide *g = self.view.safeAreaLayoutGuide;
-  for (UIView *v in @[self.tabs, self.chat, bar, self.editor, self.console]) {
+  for (UIView *v in @[ self.tabs, self.chat, bar, self.editor, self.console ]) {
     v.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:v];
     [NSLayoutConstraint activateConstraints:@[
@@ -126,9 +128,10 @@
     [bar.topAnchor constraintEqualToAnchor:self.tabs.bottomAnchor constant:4],
     [bar.heightAnchor constraintEqualToConstant:44]
   ]];
-  for (UIView *page in @[self.chat, self.editor, self.console]) {
+  for (UIView *page in @[ self.chat, self.editor, self.console ]) {
     NSLayoutYAxisAnchor *top = page == self.chat ? self.tabs.bottomAnchor : bar.bottomAnchor;
-    NSLayoutConstraint *bottom = [page.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-4];
+    NSLayoutConstraint *bottom =
+        [page.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-4];
     bottom.priority = 999;
     [NSLayoutConstraint activateConstraints:@[
       [page.topAnchor constraintEqualToAnchor:top constant:8], bottom,
@@ -357,13 +360,14 @@
   items.axis = UILayoutConstraintAxisVertical;
   items.alignment = UIStackViewAlignmentCenter;
   items.spacing = 15;
-  for (NSString *name in @[ @"Agent trên máy", @"Hướng dẫn & cài Skills", @"Kết nối AI" ]) {
+  for (NSString *name in @[ @"Kho câu lệnh · Chạm để chạy", @"Cài Starling #312", @"Agent trên máy" ]) {
     UIButton *button = [self button:name action:@selector(shortcut:)];
     button.tag = items.arrangedSubviews.count;
     UIButtonConfiguration *config = [UIButtonConfiguration tintedButtonConfiguration];
     config.title = name;
     config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    config.image = [UIImage systemImageNamed:@[ @"cpu", @"sparkles", @"bolt" ][button.tag - 2]];
+    config.image =
+        [UIImage systemImageNamed:@[ @"text.book.closed", @"arrow.down.app", @"cpu" ][button.tag - 2]];
     config.imagePadding = 9;
     button.configuration = config;
     [items addArrangedSubview:button];
@@ -377,12 +381,12 @@
   return bg;
 }
 - (void)shortcut:(UIButton *)button {
-  if (button.tag == 2) {
-    [self agent];
-  } else if (button.tag == 3)
-    [self guide];
+  if (button.tag == 2)
+    [self commands];
+  else if (button.tag == 3)
+    [self runCommand:21];
   else
-    [self configure];
+    [self agent];
 }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
   return self.lines.count;
@@ -954,7 +958,12 @@
     @[ @"Kết nối AI", @"sparkles", @"Cấu hình nhà cung cấp Chat Completions" ],
     @[ @"Bản phát hành", @"tag", @"Mở GitHub Releases của dự án" ],
     @[ @"Bản sao", @"folder", @"Chọn bản sao main.m đã lưu để xuất" ],
-    @[ @"Luros Bridge", @"terminal", @"Sao chép lệnh build bản nháp trong Luros Terminal" ]
+    @[ @"Luros Bridge", @"terminal", @"Sao chép lệnh build bản nháp trong Luros Terminal" ],
+    @[ @"Cài Starling #312", @"arrow.down.app", @"Chọn ZIP gốc → kiểm SHA256 → giải nén → TrollStore" ],
+    @[ @"Tải Starling #312", @"safari", @"Mở artifact GitHub · đăng nhập để tải ZIP" ],
+    @[ @"Starling qua Luros", @"terminal", @"Sao chép lệnh kiểm tra và tách IPA trong PocketStudio" ],
+    @[ @"Tại sao build lỗi?", @"questionmark.circle", @"Hướng dẫn xử lý EPERM và linker" ],
+    @[ @"Cách cài Starling", @"book", @"Hướng dẫn từng bước, không cần API" ]
   ];
 }
 - (void)commands {
@@ -992,9 +1001,12 @@
     [list.trailingAnchor constraintEqualToAnchor:c.trailingAnchor constant:-14],
     [list.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-28]
   ]];
-  for (NSArray *row in self.catalog) {
+  NSArray *rows = self.catalog;
+  for (NSInteger j = 0; j < rows.count; j++) {
+    NSInteger idx = (j + 21) % rows.count;
+    NSArray *row = rows[idx];
     UIButton *b = [self button:row[0] action:@selector(runCard:)];
-    b.tag = list.arrangedSubviews.count;
+    b.tag = idx;
     UIButtonConfiguration *cfg = [UIButtonConfiguration tintedButtonConfiguration];
     cfg.title = row[0];
     cfg.subtitle = row[2];
@@ -1051,6 +1063,49 @@
 - (void)runCommand:(NSInteger)i {
   NSString *log = [self path:@"build.log"];
   switch (i) {
+  case 21: {
+    UIAlertController *a =
+        [UIAlertController alertControllerWithTitle:@"Starling #312 · thử nghiệm"
+                                            message:@"CI lỗi lint sau khi tạo IPA. Sao lưu world trước. "
+                                                    @"Giữ ZIP gốc từ GitHub, không giải nén trước."
+                                     preferredStyle:1];
+    [a addAction:[UIAlertAction actionWithTitle:@"Tải ZIP từ GitHub"
+                                          style:0
+                                        handler:^(UIAlertAction *x) {
+                                          [self runCommand:22];
+                                        }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Đã có ZIP · Chọn trong Tệp"
+                                          style:0
+                                        handler:^(UIAlertAction *x) {
+                                          [self runCommand:3];
+                                        }]];
+    [self display:a];
+    break;
+  }
+  case 22:
+    [UIApplication.sharedApplication
+                  openURL:[NSURL URLWithString:
+                                     @"https://github.com/vetcuongje-boop/horizon-pocket-edition-ios/"
+                                     @"actions/runs/49774928784/artifacts/16992624079"]
+                  options:@{}
+        completionHandler:nil];
+    break;
+  case 23:
+    UIPasteboard.generalPasteboard.string = @"python3 -I Horizon052.zip starling";
+    [self line:@"Đã chép lệnh. Dán ở PocketStudio $ trong Luros. Cần ZIP horizon-pe-trollstore-312.zip "
+               @"tại đó hoặc gh đã đăng nhập. Mở Starling-312.ipa bằng TrollStore."
+          user:NO];
+    break;
+  case 24:
+    [self line:@"EPERM: dùng Luros Bridge để chuyển bản nháp sang Terminal. Undefined symbols: mở Xem "
+               @"lỗi, kiểm tra framework thiếu ở bước Link."
+          user:NO];
+    break;
+  case 25:
+    [self line:@"Sao lưu world → Tải Starling #312 → đăng nhập GitHub → giữ ZIP trong Tệp → Cài "
+               @"Starling #312 → Đã có ZIP → TrollStore → xác nhận. Không cần xóa game cũ."
+          user:NO];
+    break;
   case 0:
     [self actions];
     break;
@@ -1180,13 +1235,13 @@
   for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
     [hex appendFormat:@"%02x", hash[i]];
   NSString *cmd = [NSString
-      stringWithFormat:@"STUDIO_CLANG=\"$(command -v clang)\" python3 -I Horizon051.zip bridge %@ '%@'",
+      stringWithFormat:@"STUDIO_CLANG=\"$(command -v clang)\" python3 -I Horizon052.zip bridge %@ '%@'",
                        hex, [d base64EncodedStringWithOptions:0]];
   UIAlertController *a = [UIAlertController
       alertControllerWithTitle:@"Build qua Luros Terminal"
                        message:[NSString stringWithFormat:
                                              @"1. Sao chép lệnh kèm main.m (%lu byte).\n2. Dán tại "
-                                             @"PocketStudio $ có Horizon051.zip và nhấn Enter.\n3. Xem "
+                                             @"PocketStudio $ có Horizon052.zip và nhấn Enter.\n3. Xem "
                                              @"log và IPA ở thư mục Bridge- mới.\n\nMã nguồn có thể lưu "
                                              @"trong lịch sử Terminal. Không dùng với dữ liệu bí mật.",
                                              (unsigned long)d.length]
@@ -1232,7 +1287,64 @@
       [self offerIPA:url];
   });
 }
+// Only parse the pinned, single-file GitHub artifact, never arbitrary ZIPs.
+- (NSURL *)unpack312:(NSURL *)url {
+  NSData *d = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
+  if (d.length != 60642351)
+    return nil;
+  unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(d.bytes, (CC_LONG)d.length, hash);
+  NSMutableString *hex = [NSMutableString string];
+  for (int i = 0; i < 32; i++)
+    [hex appendFormat:@"%02x", hash[i]];
+  if (![hex isEqual:@"859a8210645b2ca97007ee7e1d108a7dea8f0624765b3d47cbc967b774ee516b"])
+    return nil;
+  const uint8_t *p = d.bytes;
+  uint32_t (^readLE)(NSUInteger, int) = ^uint32_t(NSUInteger at, int n) {
+    uint32_t x = 0;
+    memcpy(&x, p + at, n);
+    return x;
+  };
+  NSUInteger end = d.length - 22;
+  while (end > 0 && readLE(end, 4) != 0x06054b50)
+    end--;
+  if (!end || readLE(end + 10, 2) != 1)
+    return nil;
+  NSUInteger c = readLE(end + 16, 4);
+  if (c + 46 > end || readLE(c, 4) != 0x02014b50)
+    return nil;
+  NSUInteger start = readLE(c + 42, 4), size = readLE(c + 24, 4), packed = readLE(c + 20, 4),
+             mode = readLE(c + 10, 2);
+  if (size < 4 || size > 120000000 || start + 30 > c || readLE(start, 4) != 0x04034b50)
+    return nil;
+  NSUInteger off = start + 30 + readLE(start + 26, 2) + readLE(start + 28, 2);
+  if (off + packed > c)
+    return nil;
+  NSMutableData *out = [NSMutableData dataWithLength:size];
+  if (mode == 0 && size == packed)
+    memcpy(out.mutableBytes, p + off, size);
+  else if (mode != 8 || compression_decode_buffer(out.mutableBytes, size, p + off, packed, NULL,
+                                                  COMPRESSION_ZLIB) != size)
+    return nil;
+  NSURL *file = [NSURL
+      fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"Starling-312.ipa"]];
+  return [out writeToURL:file atomically:YES] ? file : nil;
+}
 - (void)offerIPA:(NSURL *)url {
+  if ([url.pathExtension.lowercaseString isEqual:@"zip"]) {
+    [self line:@"Đang kiểm tra ZIP #312…" user:NO];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSURL *file = [self unpack312:url];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (file) {
+          [self line:@"✓ SHA256 #312 khớp. Đã tách IPA." user:NO];
+          [self offerIPA:file];
+        } else
+          [self notice:@"Không đọc được ZIP #312 gốc. Kiểm tra file hoặc thử Starling qua Luros."];
+      });
+    });
+    return;
+  }
   NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:url.path];
   NSData *magic = [h readDataOfLength:4];
   [h closeFile];

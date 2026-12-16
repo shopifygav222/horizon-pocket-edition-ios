@@ -48,8 +48,37 @@ def package(project, work):
     control = root/'DEBIAN'
     control.mkdir()
     (control/'control').write_text('Package: vn.starling.horizonstudiolab\nName: Horizon Lab\n'
-        'Version: 0.5.1\nArchitecture: iphoneos-arm64e\nMaintainer: Horizon Studio\n'
+        'Version: 0.5.2\nArchitecture: iphoneos-arm64e\nMaintainer: Horizon Studio\n'
         'Section: Applications\nDescription: Experimental native editor and Luros handoff\n')
     subprocess.run(['dpkg-deb','--root-owner-group','-Zgzip','--build','pkg','HorizonLab.deb'],cwd=work,check=True)
     (work/'HorizonLab.deb').replace(project/'HorizonLab.deb')
     print('HorizonLab.deb · chưa cài')
+
+
+def starling(project):
+    """Use a local Actions artifact or an already authenticated gh client."""
+    import hashlib
+    name = 'horizon-pe-trollstore-312'
+    src = project/(name+'.zip')
+    with tempfile.TemporaryDirectory(dir=project) as tmp:
+        if not src.is_file():
+            if not shutil.which('gh'):
+                raise ValueError('Đặt '+src.name+' trong PocketStudio (Kho câu lệnh → Tải Starling #312)')
+            src = Path(tmp)/'artifact.zip'
+            with src.open('wb') as out:
+                subprocess.run(['gh','api','repos/vetcuongje-boop/horizon-pocket-edition-ios/actions/artifacts/16992624079/zip'], stdout=out, check=True)
+        h = hashlib.sha256()
+        with src.open('rb') as f:
+            for block in iter(lambda:f.read(1048576),b''):
+                h.update(block)
+            if h.hexdigest() != '859a8210645b2ca97007ee7e1d108a7dea8f0624765b3d47cbc967b774ee516b':
+                raise ValueError('Sai SHA256 artifact #312. Dừng.')
+            f.seek(0)
+            dest = Path(tmp)/'Starling-312.ipa'
+            with zipfile.ZipFile(f) as archive, archive.open('HorizonPE-iOS-TrollStore.ipa') as ipa, dest.open('wb') as out:
+                shutil.copyfileobj(ipa,out)
+        with zipfile.ZipFile(dest) as ipa:
+            if ipa.testzip() or not any(p.startswith('Payload/') and p.endswith('.app/Info.plist') for p in ipa.namelist()):
+                raise ValueError('IPA lỗi')
+        dest.replace(project/dest.name)
+        print('✓ SHA256 + CRC · Starling-312.ipa → mở bằng TrollStore, sao lưu world trước khi cài.')
