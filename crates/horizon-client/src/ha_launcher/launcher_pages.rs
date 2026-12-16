@@ -2000,13 +2000,17 @@ impl Launcher {
                 Action::OpenFolder(kind),
                 false,
             );
+            let (label, import, quick) = (tr("Import file"), Action::Import(kind), false);
+            #[cfg(target_os = "ios")]
+            let (label, import, quick) = if page == Page::Mods && self.catalog.config.mod_source
+                == crate::ha_launcher::shader_catalog::Origin::Horizon {
+                (if vi { "+ Cài mod" } else { "+ Install mod" }, Action::ImportMotion(None), true)
+            } else { (label, import, quick) };
             button(
                 &mut ui,
                 &mut self.targets,
                 [content_x + 122.0, sub_y, 114.0, 29.0],
-                tr("Import file"),
-                Action::Import(kind),
-                false,
+                label, import, quick,
             );
             if !compact {
                 let status_line = self.error.as_deref().unwrap_or(&self.catalog.status);
@@ -7443,27 +7447,55 @@ impl Launcher {
             }
             #[cfg(target_os = "ios")]
             Some(Action::ImportMotion(spa)) => {
+                let vi = self.language_profile.is_some_and(|v| v.1);
                 if MOTION_IMPORT.swap(1, Ordering::AcqRel) != 1 {
                     let home = self.catalog.config.profile_home(&self.home);
                     if !horizon_gamecontroller::pick(horizon_gamecontroller::Pick::Files, Box::new(move |files| {
+                        if spa.is_none() && !files.is_empty() {
+                            use crate::ha_launcher::{documents, portable::portable_mod};
+                            let (message, changed) = if files.len() > 16 {
+                                ((if vi { "Chọn tối đa 16 mod" } else { "Select at most 16 mods" }).to_owned(), false)
+                            } else {
+                                let results: Vec<_> = files.iter().map(|path| portable_mod(&home, path)).collect();
+                                let installed = results.iter().filter(|&&code| matches!(code, 2|3|5|8|10|11|12)).count();
+                                let message = if results.len() == 1 {
+                                    let (vn, en) = match results[0] {
+                                        2|3 => ("Đã nhập chuyển động · Mở lại game", "Motion imported · Restart"),
+                                        5 => ("Đã cài · Xem quyền trong Mods", "Installed · Review permissions in Mods"),
+                                        6 => ("Không có bản tương thích trong IPA", "No compatible implementation in this IPA"),
+                                        7 => ("Đã cài mod cùng ID · Không ghi đè", "Already installed · Not overwritten"),
+                                        8 => ("Đã bật bản tích hợp trong IPA", "Bundled version enabled"),
+                                        9 => ("Chưa hỗ trợ WASM của mod này", "Unsupported mod WASM"),
+                                        10 => ("Mouse Tweaks · Đã bật bản iOS", "Mouse Tweaks · iOS adapter enabled"),
+                                        11 => ("Đã bật tiện ích iOS thay thế", "Local iOS alternative enabled"),
+                                        12 => ("Đã cài và bật HMOD · Play", "HMOD installed and enabled · Play"),
+                                        _ => ("Kiểm tra gói mod và giới hạn 32 MiB", "Check package and 32 MiB limit"),
+                                    };
+                                    (if vi { vn } else { en }).to_owned()
+                                } else {
+                                    let total = results.len();
+                                    if vi { format!("Đã nhập {installed}/{total} · Kiểm tra trong Mods") }
+                                    else { format!("Imported {installed}/{total} · Check Mods") }
+                                };
+                                (message, installed > 0)
+                            };
+                            if changed {
+                                documents::imported(message, crate::ha_launcher::client::content_files::Kind::Mods);
+                            } else {
+                                documents::notice(message, false);
+                            }
+                            MOTION_IMPORT.store(0, Ordering::Release);
+                            return;
+                        }
                         let status = match files.as_slice() {
                             [] => 0,
                             [file] => match spa {
-                                None => crate::ha_launcher::portable::portable_mod(&home, file),
+                                None => 0,
                                 Some(body) if import_motion(&home, file, body) => if body { 2 } else { 3 },
                                 _ => 4,
                             },
                             _ => 4,
                         };
-                        if matches!(status,5|8|10|11|12) {
-                            let message = match status {
-                                5 => "Đã cài · Xem quyền trong Mods",
-                                8 => "Đã bật mod tích hợp · Play",
-                                12 => "Đã bật gói nội dung · Play",
-                                _ => "Đã bật tiện ích iOS tương đương · Play",
-                            };
-                            crate::ha_launcher::documents::imported(message,crate::ha_launcher::client::content_files::Kind::Mods);
-                        }
                         MOTION_IMPORT.store(status, Ordering::Release);
                     })) { MOTION_IMPORT.store(4, Ordering::Release); }
                 }

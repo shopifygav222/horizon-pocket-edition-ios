@@ -75,7 +75,7 @@ pub fn conflict() -> bool {
         .conflict
         .is_some()
 }
-fn notice(text: impl Into<String>, changed: bool) {
+pub(crate) fn notice(text: impl Into<String>, changed: bool) {
     let text = text.into();
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     s.toast = Some((text.clone(), std::time::Instant::now()));
