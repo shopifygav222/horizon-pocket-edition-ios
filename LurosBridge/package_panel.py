@@ -4,7 +4,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 root = Path(__file__).resolve().parent
 html = (root / 'panel.html').read_text()
-with ZipFile(root.parent / 'Companion052.zip', 'w', ZIP_DEFLATED) as z:
+with ZipFile(root.parent / 'Companion053.zip', 'w', ZIP_DEFLATED) as z:
     for name in ['__main__.py','manifest.json','backend.js','companion.js','center.js','report.js']:
         z.write(root / name, name)
         if name in ('companion.js','center.js','report.js'):

@@ -395,14 +395,147 @@
       cursor: pointer;
     }
   </style>
+  <style>
+    header {
+      padding: 0;
+      flex: none;
+    }
+    header strong {
+      text-align: left;
+      margin-left: 6px;
+      font-size: 14px;
+      color: #bcbcb5;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    button,
+    summary,
+    select {
+      touch-action: manipulation;
+      cursor: pointer;
+      min-height: 44px;
+      -webkit-tap-highlight-color: #b7efc820;
+    }
+    summary {
+      padding: 12px 6px;
+    }
+    header button,
+    .bar button {
+      min-width: 44px;
+    }
+    header button {
+      font-size: 19px;
+    }
+    #fresh {
+      font-size: 14px;
+      color: var(--green);
+    }
+    #dock {
+      padding: 4px 8px 0;
+      margin: 4px 0 max(6px, env(safe-area-inset-bottom));
+      border-radius: 18px;
+    }
+    #request {
+      height: 44px;
+      margin: 0;
+      padding: 10px 5px;
+    }
+    #plan {
+      font-size: 15px;
+      height: 44px;
+      width: 58px;
+    }
+    #feed details {
+      padding: 2px 9px;
+      margin: 7px 0;
+    }
+    #feed details details {
+      background: none;
+      border: 0;
+      border-top: 1px solid #ffffff18;
+      border-radius: 0;
+      padding: 0;
+      margin: 0;
+    }
+    #feed details details summary {
+      color: #b7e8be;
+    }
+    #feed pre {
+      margin: 2px 0 6px;
+      line-height: 1.55;
+    }
+    #feed .copy {
+      font-size: 14px;
+      padding: 5px 12px;
+      background: #35443e;
+      color: var(--green);
+      border: 0;
+      width: auto;
+    }
+    #statusbar {
+      border: 0;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      margin-left: auto;
+    }
+    #statusbar span {
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    #mode {
+      padding: 0 4px;
+      max-width: 32%;
+    }
+    .bar {
+      gap: 2px;
+      border-top: 1px solid #ffffff10;
+    }
+    #more {
+      font-size: 17px;
+    }
+    #feed .bubble {
+      padding: 11px 14px;
+    }
+    #feed .answer {
+      margin-bottom: 12px;
+    }
+    #drawer {
+      position: fixed;
+      z-index: 20;
+    }
+    #drawer #close {
+      z-index: 2;
+    }
+    #drawer .session {
+      text-align: left;
+      background: #343534;
+      color: #eee;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #skills button {
+      font-size: 14px;
+    }
+    #hint {
+      color: #d5d5cf;
+    }
+    #feed .working {
+      color: var(--green);
+    }
+  </style>
   <header>
-    <button id="menu" aria-label="Lịch sử và công cụ">☰</button
-    ><strong>Arena Companion</strong
-    ><button id="fresh" aria-label="Cuộc trò chuyện mới">＋</button>
+    <button id="menu" aria-label="Hội thoại">☰</button
+    ><strong id="topicTitle">Phiên mới</strong
+    ><button id="fresh">＋ Mới</button>
   </header>
   <main id="feed" aria-live="polite">
     <section id="welcome">
-      <div class="badge">✳ LOCAL / 0.5.2</div>
+      <div class="badge">✳ LOCAL / 0.5.3</div>
       <h1>Giao việc gì hôm nay?</h1>
       <p>Chọn lệnh hoặc nhập một chuỗi tác vụ. Xem kế hoạch trước khi chạy.</p>
       <button>↗ Kiểm tra máy</button
@@ -413,9 +546,6 @@
   </main>
   <section id="dock">
     <div id="skills" hidden></div>
-    <div id="statusbar">
-      <b>●</b> Luros　 /　 <span id="hint">Đang tải 0.5.2…</span>
-    </div>
     <button id="start" disabled>Xác nhận chạy</button>
     <footer>
       <textarea
@@ -429,17 +559,25 @@
     </footer>
     <div class="bar">
       <button id="toggle" aria-label="Mở lệnh">⊞</button
-      ><select id="mode">
+      ><select aria-label="Chế độ" id="mode">
         <option value="local">Agent</option>
         <option value="plan">Plan</option>
         <option value="chat">Chat Luros</option></select
-      ><span id="model">Local</span
+      ><span id="statusbar"><b>●</b><span id="hint" role="status">Đang tải…</span></span
       ><button id="more" aria-label="Công cụ">•••</button>
     </div>
   </section>
   <aside id="drawer" hidden>
     <button id="close">← Trở lại chat</button>
-    <details open>
+    <section id="sessions">
+      <h2>Hội thoại</h2>
+      <p>
+        Giữ tối đa 8 cuộc trò chuyện đến khi đóng bảng. Không lưu nội dung vào
+        tệp.
+      </p>
+      <div id="sessionList"></div>
+    </section>
+    <details open id="past">
       <summary>Lịch sử · 12 lần chạy</summary>
       <pre id="runs"></pre>
     </details>

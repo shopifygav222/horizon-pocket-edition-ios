@@ -1,5 +1,5 @@
 const project = "vetcuongje-boop/horizon-pocket-edition-ios";
-const version = "0.5.2";
+const version = "0.5.3";
 function newer(a, b) {
   const x = a.split(".").map(Number),
     y = b.split(".").map(Number);

@@ -138,31 +138,107 @@
     skills.hidden = true;
     input.focus();
   }
+  const tabs = [];
+  let active = { title: "Phiên mới", nodes: [] };
+  tabs.push(active);
+  function switchTab(tab) {
+    if (tab !== active) {
+      active.nodes = Array.from(thread.childNodes);
+      active.draft = input.value;
+      active.mode = mode.value;
+      thread.textContent = "";
+      active = tab;
+      for (const node of tab.nodes) thread.appendChild(node);
+      mode.value = tab.mode || "local";
+      mode.onchange();
+      input.value = tab.draft || "";
+      input.style.height = "";
+      $("welcome").hidden = !!thread.childNodes.length;
+      $("topicTitle").textContent = tab.title;
+      bottom();
+    }
+    $("drawer").hidden = true;
+  }
+  function drawer(page) {
+    input.blur();
+    skills.hidden = true;
+    const chats = page === "chats";
+    $("sessions").hidden = $("past").hidden = !chats;
+    for (const d of $("drawer").querySelectorAll("details:not(#past)"))
+      d.hidden = chats;
+    $("sessionList").textContent = "";
+    if (chats)
+      for (const tab of tabs) {
+        const b = document.createElement("button");
+        b.className = "session";
+        b.textContent = (tab === active ? "● " : "") + tab.title;
+        b.onclick = () => switchTab(tab);
+        $("sessionList").appendChild(b);
+      }
+    $("drawer").hidden = false;
+    $("drawer").scrollTop = 0;
+  }
   $("toggle").onclick = () => {
+    input.blur();
     skills.hidden = !skills.hidden;
   };
-  $("menu").onclick = $("more").onclick = () => {
-    $("drawer").hidden = false;
-  };
+  $("menu").onclick = () => drawer("chats");
+  $("more").onclick = () => drawer("tools");
   $("close").onclick = () => {
     $("drawer").hidden = true;
   };
   $("fresh").onclick = () => {
     if (busy) return;
-    thread.textContent = "";
-    $("welcome").hidden = false;
-    fill("");
+    if (!thread.childNodes.length && !input.value) {
+      input.focus();
+      return;
+    }
+    if (tabs.length >= 8) {
+      $("hint").textContent = "Đủ 8 phiên";
+      return;
+    }
+    const tab = { title: "Phiên mới", nodes: [] };
+    tabs.unshift(tab);
+    switchTab(tab);
+    input.focus();
   };
+  function copyResult(box, text) {
+    const b = document.createElement("button");
+    b.className = "copy";
+    b.textContent = "Sao chép";
+    box.appendChild(b);
+    b.onclick = () => {
+      const area = document.createElement("textarea");
+      area.readOnly = true;
+      area.value = text;
+      box.appendChild(area);
+      area.focus();
+      area.select();
+      area.setSelectionRange(0, text.length);
+      let ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch (e) {}
+      if (ok) {
+        area.remove();
+        b.textContent = "✓ Đã sao chép";
+        setTimeout(() => (b.textContent = "Sao chép"), 1600);
+      } else {
+        area.onblur = () => area.remove();
+        b.textContent = "Nhấn giữ văn bản để sao chép";
+      }
+    };
+  }
   mode.onchange = () => {
     reset();
     skills.hidden = true;
     const ai = mode.value === "chat";
     $("hint").textContent = ai
-      ? "Có thể tốn token · Gửi sang Luros"
+      ? "Tốn hạn mức AI"
       : mode.value === "plan"
         ? "Chỉ lập kế hoạch"
-        : "Trên máy · Không dùng AI";
-    $("model").textContent = ai ? "AI Luros" : "Local";
+        : "Local";
+
     input.placeholder = ai
       ? "Tin nhắn gửi cho AI Luros…"
       : "Giao việc hoặc gõ / để mở lệnh…";
@@ -235,7 +311,7 @@
       $("hint").textContent = "Lỗi gửi: " + String(e);
     }
   }
-  $("hint").textContent = "0.5.2 · Sẵn sàng";
+  $("hint").textContent = "Local · 0.5.3";
   function buildPlan() {
     if (busy) return;
     const text = input.value.trim();
@@ -247,6 +323,10 @@
     reset();
     $("welcome").hidden = true;
     skills.hidden = true;
+    if (!thread.childNodes.length) {
+      active.title = text.slice(0, 38);
+      $("topicTitle").textContent = active.title;
+    }
     line(text, "bubble");
     input.value = "";
     input.style.height = "";
@@ -332,11 +412,15 @@
       return (r.update ? "Có bản mới: " : "Mới nhất trên GitHub: ") + r.latest;
     }
     if (i === 3) {
-      if (!$("raw").value.trim())
-        throw Error("Chọn log trong mục Starling trước");
+      if (!$("raw").value.trim()) {
+        drawer("tools");
+        $("logs").open = true;
+        $("logs").scrollIntoView();
+        throw Error("Chọn log trong mục Starling rồi quay lại chạy tiếp");
+      }
       run();
       $("logs").open = true;
-      return "Đã tạo báo cáo ở mục Starling";
+      return $("out").value;
     }
     return (
       await invoke("center", {
@@ -374,19 +458,28 @@
         const box = line("", "", "details", group),
           row = line(names[i], "working", "summary", box);
         const t = Date.now();
+        const ticker = setInterval(
+          () =>
+            (row.textContent =
+              names[i] + " · " + ((Date.now() - t) / 1000).toFixed(1) + " s"),
+          250,
+        );
         try {
           const result = await execute(i);
           if (!result) throw Error("Không có kết quả");
           row.textContent = `✓ ${names[i]} · ${((Date.now() - t) / 1000).toFixed(1)} s`;
           line(result, "", "pre", box);
+          copyResult(box, result);
           box.open = queue.length === 1;
           done++;
         } catch (e) {
           box.open = true;
           row.textContent = "✗ " + names[i];
           line(String(e), "", "pre", box);
+          copyResult(box, String(e));
           break;
         } finally {
+          clearInterval(ticker);
           row.className = "";
         }
       }
@@ -412,7 +505,7 @@
     } finally {
       title.className = "";
       $("hint").textContent =
-        mode.value === "chat" ? "Có thể tốn token" : "Trên máy · Không dùng AI";
+        mode.value === "chat" ? "Có thể tốn token" : "Local";
       busy = false;
       lock.forEach((b) => (b.disabled = false));
       halt.hidden = true;
