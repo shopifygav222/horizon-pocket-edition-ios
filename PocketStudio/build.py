@@ -43,7 +43,7 @@ def build(work, sdks, icons=None, guide=None):
         if icons:
             if guide: (app/'Guide.jpg').write_bytes(guide)
             plist.update(CFBundleIdentifier='vn.starling.horizonstudio', CFBundleDisplayName='Horizon Studio',
-                         CFBundleShortVersionString='0.5.0', CFBundleIcons={'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon60']}})
+                         CFBundleShortVersionString='0.5.1', CFBundleIcons={'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon60']}})
             for scale, data in icons.items():
                 (app/f'Icon60@{scale}x.png').write_bytes(data)
         (app/'Info.plist').write_bytes(plistlib.dumps(plist))

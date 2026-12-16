@@ -48,7 +48,7 @@ def package(project, work):
     control = root/'DEBIAN'
     control.mkdir()
     (control/'control').write_text('Package: vn.starling.horizonstudiolab\nName: Horizon Lab\n'
-        'Version: 0.5.0\nArchitecture: iphoneos-arm64e\nMaintainer: Horizon Studio\n'
+        'Version: 0.5.1\nArchitecture: iphoneos-arm64e\nMaintainer: Horizon Studio\n'
         'Section: Applications\nDescription: Experimental native editor and Luros handoff\n')
     subprocess.run(['dpkg-deb','--root-owner-group','-Zgzip','--build','pkg','HorizonLab.deb'],cwd=work,check=True)
     (work/'HorizonLab.deb').replace(project/'HorizonLab.deb')

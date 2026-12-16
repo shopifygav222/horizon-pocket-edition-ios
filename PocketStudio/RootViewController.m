@@ -47,7 +47,7 @@
 }
 - (void)viewDidLoad {
   [super viewDidLoad];
-  self.title = @"Horizon Studio";
+  self.title = [NSBundle.mainBundle.bundleIdentifier hasSuffix:@"horizonstudiolab"] ? @"Horizon Lab" : @"Horizon Studio";
   self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
   self.view.backgroundColor = [UIColor colorWithRed:0.051 green:0.051 blue:0.066 alpha:1];
   self.view.tintColor = [UIColor colorWithRed:.73 green:.69 blue:1 alpha:1];
@@ -110,19 +110,31 @@
                                       target:self
                                       action:@selector(guide)];
   self.chat = [self makeChat];
-  UIStackView *stack = [[UIStackView alloc]
-      initWithArrangedSubviews:@[ self.tabs, self.chat, bar, self.editor, self.console ]];
-  stack.axis = UILayoutConstraintAxisVertical;
-  stack.spacing = 8;
-  stack.translatesAutoresizingMaskIntoConstraints = NO;
-  [self.view addSubview:stack];
+  // Pin the chrome independently. Hidden pages retain their geometry during transitions.
   UILayoutGuide *g = self.view.safeAreaLayoutGuide;
+  for (UIView *v in @[self.tabs, self.chat, bar, self.editor, self.console]) {
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:v];
+    [NSLayoutConstraint activateConstraints:@[
+      [v.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:12],
+      [v.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12]
+    ]];
+  }
   [NSLayoutConstraint activateConstraints:@[
-    [stack.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:12],
-    [stack.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],
-    [stack.topAnchor constraintEqualToAnchor:g.topAnchor],
-    [stack.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
+    [self.tabs.topAnchor constraintEqualToAnchor:g.topAnchor],
+    [self.tabs.heightAnchor constraintEqualToConstant:34],
+    [bar.topAnchor constraintEqualToAnchor:self.tabs.bottomAnchor constant:4],
+    [bar.heightAnchor constraintEqualToConstant:44]
   ]];
+  for (UIView *page in @[self.chat, self.editor, self.console]) {
+    NSLayoutYAxisAnchor *top = page == self.chat ? self.tabs.bottomAnchor : bar.bottomAnchor;
+    NSLayoutConstraint *bottom = [page.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-4];
+    bottom.priority = 999;
+    [NSLayoutConstraint activateConstraints:@[
+      [page.topAnchor constraintEqualToAnchor:top constant:8], bottom,
+      [page.bottomAnchor constraintLessThanOrEqualToAnchor:g.bottomAnchor constant:-4]
+    ]];
+  }
   bar.hidden = YES;
   self.editor.hidden = YES;
   self.console.hidden = YES;
@@ -300,6 +312,7 @@
     [self button:@"⌄" action:@selector(hideKeys)], self.send
   ]];
   row.spacing = 6;
+  [row.heightAnchor constraintEqualToConstant:36].active = YES;
   UIStackView *box = [[UIStackView alloc] initWithArrangedSubviews:@[ self.prompt, row ]];
   box.axis = UILayoutConstraintAxisVertical;
   box.spacing = 6;
@@ -1167,13 +1180,13 @@
   for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
     [hex appendFormat:@"%02x", hash[i]];
   NSString *cmd = [NSString
-      stringWithFormat:@"STUDIO_CLANG=\"$(command -v clang)\" python3 -I Horizon050.zip bridge %@ '%@'",
+      stringWithFormat:@"STUDIO_CLANG=\"$(command -v clang)\" python3 -I Horizon051.zip bridge %@ '%@'",
                        hex, [d base64EncodedStringWithOptions:0]];
   UIAlertController *a = [UIAlertController
       alertControllerWithTitle:@"Build qua Luros Terminal"
                        message:[NSString stringWithFormat:
                                              @"1. Sao chép lệnh kèm main.m (%lu byte).\n2. Dán tại "
-                                             @"PocketStudio $ có Horizon050.zip và nhấn Enter.\n3. Xem "
+                                             @"PocketStudio $ có Horizon051.zip và nhấn Enter.\n3. Xem "
                                              @"log và IPA ở thư mục Bridge- mới.\n\nMã nguồn có thể lưu "
                                              @"trong lịch sử Terminal. Không dùng với dữ liệu bí mật.",
                                              (unsigned long)d.length]
