@@ -89,25 +89,25 @@ static void serve(UILabel *label) {
 }
 - (void)device {
     NSProcessInfo *p=NSProcessInfo.processInfo;
-    NSNumber *space=[[NSFileManager defaultManager] attributesOfFileSystemForPath:NSHomeDirectory() error:nil][NSFileSystemFreeSize];
+    NSNumber *space=[[NSFileManager defaultManager] attributesOfFileSystemForPath:NSHomeDirectory() error:nullptr][NSFileSystemFreeSize];
     [self line:@"AGENT · MÁY" body:[NSString stringWithFormat:@"iOS %@ · %lu CPU\nRAM vật lý %.1f GiB · Trống đĩa %.1f GiB\nNhiệt: %@",UIDevice.currentDevice.systemVersion,(unsigned long)p.activeProcessorCount,p.physicalMemory/1073741824.,space.doubleValue/1073741824.,@[@"Bình thường",@"Ấm",@"Nóng",@"Rất nóng"][p.thermalState]]];
 }
 - (void)server { [self line:@"AGENT · SERVER" body:[self.status.text stringByAppendingString:@"\nCổng thử nghiệm chỉ trả HORIZON_OK, chưa chạy AI."]]; }
 - (void)notes { [self line:@"AGENT · GHI CHÚ" body:[NSUserDefaults.standardUserDefaults stringForKey:@"note"] ?: @"Gõ /note nội dung để lưu một ghi chú trên máy. Không lưu bí mật."]; }
 - (void)help { [self line:@"AGENT · LỆNH" body:@"/device · thông tin máy\n/server · trạng thái probe\n/note nội dung · thay ghi chú\n/note · đọc lại\n/forget · xóa ghi chú\n/time · giờ địa phương\nMới xóa chat, giữ ghi chú. API → Ngắt để xóa khóa trong phiên."]; }
 - (void)configure {
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Chat Completions" message:@"Chỉ dùng máy chủ HTTPS tin cậy. Chat gửi tin nhắn và tối đa 4 lượt trước tới máy chủ này, có thể mất phí. Không nhập cookie hay token đăng nhập Luros." preferredStyle:1];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Chat Completions" message:@"Chỉ dùng máy chủ HTTPS tin cậy. Chat gửi tin nhắn và tối đa 4 lượt trước tới máy chủ này, có thể mất phí. Không nhập cookie hay token đăng nhập Luros." preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"https://…/v1/chat/completions"; f.text=self.endpoint.absoluteString; f.keyboardType=UIKeyboardTypeURL;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Model ID";f.text=self.model;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"API key · chỉ trong RAM";f.secureTextEntry=YES;}];
-    [a addAction:[UIAlertAction actionWithTitle:@"Dùng trong phiên" style:0 handler:^(UIAlertAction *x){
+    [a addAction:[UIAlertAction actionWithTitle:@"Dùng trong phiên" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
         NSURL *url=[NSURL URLWithString:a.textFields[0].text];
         if (![url.scheme.lowercaseString isEqual:@"https"] || !url.host.length || url.user || url.password || url.query || url.fragment || ![url.path hasSuffix:@"/chat/completions"] || !a.textFields[1].text.length || !a.textFields[2].text.length) { [self line:@"API" body:@"Kiểm tra URL HTTPS đầy đủ, model và API key."];return; }
         [self reset];self.endpoint=url;self.model=a.textFields[1].text;self.token=a.textFields[2].text;
         self.mode.selectedSegmentIndex=1;[self changed];[self line:@"CHAT" body:url.host];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Ngắt" style:2 handler:^(UIAlertAction *x){self.token=nil;self.endpoint=nil;self.model=nil;[self reset];self.mode.selectedSegmentIndex=0;[self changed];}]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:1 handler:nil]];[self presentViewController:a animated:YES completion:nil];
+    [a addAction:[UIAlertAction actionWithTitle:@"Ngắt" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){self.token=nil;self.endpoint=nil;self.model=nil;[self reset];self.mode.selectedSegmentIndex=0;[self changed];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completion { completion(nil); }
 - (void)chat:(NSString *)text {
@@ -115,13 +115,13 @@ static void serve(UILabel *label) {
     NSMutableURLRequest *r=[NSMutableURLRequest requestWithURL:self.endpoint];r.HTTPMethod=@"POST";r.timeoutInterval=60;
     [r setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [r setValue:[@"Bearer " stringByAppendingString:self.token] forHTTPHeaderField:@"Authorization"];
-    r.HTTPBody=[NSJSONSerialization dataWithJSONObject:@{@"model":self.model,@"messages":[self.context arrayByAddingObject:user],@"stream":@NO} options:0 error:nil];
+    r.HTTPBody=[NSJSONSerialization dataWithJSONObject:@{@"model":self.model,@"messages":[self.context arrayByAddingObject:user],@"stream":@NO} options:0 error:nullptr];
     NSURLSession *s=[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration delegate:self delegateQueue:NSOperationQueue.mainQueue];
     __block __weak NSURLSessionDataTask *current=nil;
     self.task=[s dataTaskWithRequest:r completionHandler:^(NSData *d, NSURLResponse *resp, NSError *err){
         if (!current || current!=self.task) return;
         self.task=nil;NSInteger code=((NSHTTPURLResponse *)resp).statusCode;
-        id obj=d.length && d.length<1048576 ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        id obj=d.length && d.length<1048576 ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nullptr] : nil;
         id choices=[obj isKindOfClass:NSDictionary.class]?obj[@"choices"]:nil;
         id first=[choices isKindOfClass:NSArray.class]?[choices firstObject]:nil;
         id msg=[first isKindOfClass:NSDictionary.class]?first[@"message"]:nil;
@@ -187,7 +187,13 @@ def build():
         app.mkdir(parents=True)
         (work/'main.mm').write_text(SOURCE)
         (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',CFBundleShortVersionString='0.2',CFBundleVersion='2',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
-        subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks','main.mm','-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,check=True)
+        result=subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks','main.mm','-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        Path('probe-build.log').write_bytes(result.stdout)
+        if result.returncode:
+            lines=result.stdout.decode(errors='replace').splitlines()
+            errors=[line for line in lines if 'error:' in line or 'undefined symbol' in line.lower()]
+            print('\n'.join(errors[:8] or lines[-12:]))
+            raise SystemExit('Build lỗi · gửi các dòng trên. Chi tiết: probe-build.log')
         ipa=work/'HorizonProbe.ipa'
         with zipfile.ZipFile(ipa,'w',zipfile.ZIP_DEFLATED) as z:
             for f in app.iterdir(): z.write(f,f.relative_to(work))
