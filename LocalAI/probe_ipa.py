@@ -1,5 +1,5 @@
 """Build an isolated UIKit app for testing a C++ worker and loopback on iOS."""
-import os, plistlib, shutil, subprocess, tempfile, zipfile
+import sys, os, plistlib, shutil, subprocess, tempfile, zipfile
 from pathlib import Path
 
 SOURCE = r'''#import <UIKit/UIKit.h>
@@ -38,7 +38,44 @@ static void serve(UILabel *label) {
     }
     close(fd); active = false;
 }
+#include "llama.h"
+#include <string>
+#include <memory>
+#include <algorithm>
+static std::atomic<unsigned> generation(0);
+static std::string infer(const char *path, const std::string &prompt, unsigned job) {
+    static bool initialized = [](){ llama_backend_init(); return true; }();
+    (void)initialized;
+    auto mp=llama_model_default_params(); mp.n_gpu_layers=0; mp.use_mmap=true;
+    std::unique_ptr<llama_model, decltype(&llama_model_free)> m(llama_model_load_from_file(path,mp),llama_model_free);
+    if (!m) return "Không mở được model.gguf. Kiểm tra bản Qwen2.5 Instruct GGUF.";
+    if (generation.load()!=job) return {};
+    auto cp=llama_context_default_params(); cp.n_ctx=1024; cp.n_batch=128; cp.n_ubatch=64; cp.n_threads=2; cp.n_threads_batch=2;
+    std::unique_ptr<llama_context,decltype(&llama_free)> ctx(llama_init_from_model(m.get(),cp),llama_free);
+    if (!ctx) return "Không tạo được context.";
+    auto vocab=llama_model_get_vocab(m.get());
+    std::vector<llama_token> tok(832);
+    int n=llama_tokenize(vocab,prompt.data(),(int)prompt.size(),tok.data(),(int)tok.size(),false,true);
+    if (n<=0) return "Nội dung quá dài. Bấm Mới hoặc rút ngắn câu hỏi.";
+    for (int i=0;i<n;i+=128) {
+        if (generation.load()!=job) return {};
+        if (llama_decode(ctx.get(),llama_batch_get_one(tok.data()+i,std::min(128,n-i)))) return "Lỗi xử lý câu hỏi.";
+    }
+    std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)> sampler(llama_sampler_init_greedy(),llama_sampler_free);
+    std::string out;
+    for (int i=0;i<160 && generation.load()==job;i++) {
+        llama_token id=llama_sampler_sample(sampler.get(),ctx.get(),-1);
+        if (llama_vocab_is_eog(vocab,id)) break;
+        char piece[1024]; int count=llama_token_to_piece(vocab,id,piece,sizeof(piece),0,false);
+        if (count<0) return "Token quá dài.";
+        out.append(piece,count);
+        if (llama_decode(ctx.get(),llama_batch_get_one(&id,1))) return "Không sinh được token.";
+    }
+    return out;
+}
 @interface Room : UIViewController <UITextFieldDelegate, NSURLSessionTaskDelegate>
+@property(nonatomic) BOOL running;
+@property(nonatomic,copy) NSString *lastTurn;
 @property(nonatomic,strong) UILabel *status;
 @property(nonatomic,strong) UITextView *feed;
 @property(nonatomic,strong) UITextField *input;
@@ -62,11 +99,11 @@ static void serve(UILabel *label) {
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return b;
 }
 - (void)reset {
-    [self.task cancel]; self.task=nil;self.context=[NSMutableArray array]; self.feed.text=@"";
-    [self line:@"HORIZON · 0.2" body:@"Chào mày :)) Agent chạy lệnh offline, không có model cục bộ. Chat cần API riêng. Tin nhắn chỉ giữ trong phiên."];
+    ++generation;self.lastTurn=nil; [self.task cancel]; self.task=nil;self.context=[NSMutableArray array]; self.feed.text=@"";
+    [self line:@"HORIZON · 0.3" body:@"Agent: /help để xem lệnh. Local: chat bằng model.gguf trên máy. API: chat qua HTTPS."];
 }
 - (void)changed {
-    self.input.placeholder=self.mode.selectedSegmentIndex==0 ? @"Agent · /help" : @"Chat · gửi tới API đã chọn";
+    self.input.placeholder=self.mode.selectedSegmentIndex==0 ? @"Agent · /help" : self.mode.selectedSegmentIndex==2 ? @"Local · Qwen GGUF" : @"Chat · gửi tới API đã chọn";
 }
 - (void)viewDidLoad {
     [super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
@@ -74,7 +111,7 @@ static void serve(UILabel *label) {
     UILabel *title=[UILabel new];title.text=@"Horizon AI";title.font=[UIFont boldSystemFontOfSize:25];
     UIStackView *top=[[UIStackView alloc] initWithArrangedSubviews:@[title,[self button:@"API" action:@selector(configure)],[self button:@"Mới" action:@selector(reset)]]];top.spacing=16;
     self.status=[UILabel new];self.status.text=@"Khởi động…";self.status.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightMedium];self.status.textColor=UIColor.systemMintColor;
-    self.mode=[[UISegmentedControl alloc] initWithItems:@[@"Agent · Offline",@"Chat · API"]];self.mode.selectedSegmentIndex=0;
+    self.mode=[[UISegmentedControl alloc] initWithItems:@[@"Agent",@"API",@"Local"]];self.mode.selectedSegmentIndex=0;
     [self.mode addTarget:self action:@selector(changed) forControlEvents:UIControlEventValueChanged];
     self.feed=[UITextView new];self.feed.editable=NO;self.feed.keyboardDismissMode=UIScrollViewKeyboardDismissModeInteractive;
     self.feed.backgroundColor=[UIColor colorWithWhite:1 alpha:.045];self.feed.layer.cornerRadius=18;self.feed.textContainerInset=UIEdgeInsetsMake(18,12,14,12);
@@ -94,7 +131,7 @@ static void serve(UILabel *label) {
 }
 - (void)server { [self line:@"AGENT · SERVER" body:[self.status.text stringByAppendingString:@"\nCổng thử nghiệm chỉ trả HORIZON_OK, chưa chạy AI."]]; }
 - (void)notes { [self line:@"AGENT · GHI CHÚ" body:[NSUserDefaults.standardUserDefaults stringForKey:@"note"] ?: @"Gõ /note nội dung để lưu một ghi chú trên máy. Không lưu bí mật."]; }
-- (void)help { [self line:@"AGENT · LỆNH" body:@"/device · thông tin máy\n/server · trạng thái probe\n/note nội dung · thay ghi chú\n/note · đọc lại\n/forget · xóa ghi chú\n/time · giờ địa phương\nMới xóa chat, giữ ghi chú. API → Ngắt để xóa khóa trong phiên."]; }
+- (void)help { [self line:@"AGENT · LỆNH" body:@"/check câu hỏi · phân tích máy bằng AI local\n/device · thông tin máy\n/server · trạng thái probe\n/note nội dung · thay ghi chú\n/note · đọc lại\n/forget · xóa ghi chú\n/time · giờ địa phương\nMới xóa chat, giữ ghi chú. API → Ngắt để xóa khóa trong phiên."]; }
 - (void)configure {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Chat Completions" message:@"Chỉ dùng máy chủ HTTPS tin cậy. Chat gửi tin nhắn và tối đa 4 lượt trước tới máy chủ này, có thể mất phí. Không nhập cookie hay token đăng nhập Luros." preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"https://…/v1/chat/completions"; f.text=self.endpoint.absoluteString; f.keyboardType=UIKeyboardTypeURL;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
@@ -133,6 +170,37 @@ static void serve(UILabel *label) {
     }];current=self.task;[self.task resume];[s finishTasksAndInvalidate];
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field { [self sendMessage];return NO; }
+- (void)localChat:(NSString *)text {
+    NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/model.gguf"];
+    NSDictionary *attrs=[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nullptr];
+    if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || attrs.fileSize < 1024*1024 || attrs.fileSize > 650ULL*1024*1024) {
+        [self line:@"LOCAL" body:@"Trong Tệp → Trên iPhone → Horizon AI, đặt Qwen2.5-Coder 0.5B Instruct Q4_K_M tên model.gguf (tối đa 650 MiB). Chỉ dùng nguồn tin cậy."];return;
+    }
+    if (self.running) { [self line:@"LOCAL" body:@"Đợi tác vụ trước kết thúc nhé."];return; }
+    self.running=YES;
+    unsigned job=++generation;
+    NSString *turn=[NSString stringWithFormat:@"<|im_start|>user\n%@<|im_end|>\n<|im_start|>assistant\n",text];
+    NSString *prompt=[NSString stringWithFormat:@"<|im_start|>system\nYou are a concise coding assistant. Answer in the user's language. You cannot execute commands.<|im_end|>\n%@%@", self.lastTurn ?: @"",turn];
+    [self line:@"LOCAL · CPU" body:@"Đang xử lý trên máy… Bấm Mới để hủy."];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        @autoreleasepool {
+            NSString *answer=nil;
+            try {
+                auto result=infer(path.fileSystemRepresentation,prompt.UTF8String,job);
+                for (int i=0;i<4 && !result.empty() && !answer;i++) {
+                    answer=[[NSString alloc] initWithBytes:result.data() length:result.size() encoding:NSUTF8StringEncoding];
+                    result.pop_back();
+                }
+            } catch (...) { answer=@"Không thể chạy model. Kiểm tra RAM và file GGUF."; }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.running=NO;
+                if (job!=generation.load()) return;
+                [self line:@"LOCAL" body:answer.length ? answer : @"Không có phản hồi."];
+                self.lastTurn=answer.length && turn.length+answer.length<600 ? [NSString stringWithFormat:@"%@%@<|im_end|>\n",turn,answer] : nil;
+            });
+        }
+    });
+}
 - (void)sendMessage {
     NSString *t=[self.input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!t.length) return;
@@ -142,14 +210,23 @@ static void serve(UILabel *label) {
     if (online && self.task) { [self line:@"CHAT" body:@"Đang chờ trả lời…"];return; }
     self.input.text=@"";[self line:@"BẠN" body:t];
     if (online) { [self chat:t];return; }
+    if (self.mode.selectedSegmentIndex==2) { [self localChat:t];return; }
     NSString *q=t.lowercaseString;
-    if ([q hasPrefix:@"/note "]) { [NSUserDefaults.standardUserDefaults setObject:[t substringFromIndex:6] forKey:@"note"];[self line:@"AGENT" body:@"Đã lưu trên máy."]; }
+    if ([q hasPrefix:@"/check "]) {
+        NSProcessInfo *p=NSProcessInfo.processInfo;
+        NSNumber *freeDisk=[[NSFileManager defaultManager] attributesOfFileSystemForPath:NSHomeDirectory() error:nullptr][NSFileSystemFreeSize];
+        NSString *facts=[NSString stringWithFormat:@"iOS %@, physical RAM %.1f GiB, free storage %.1f GiB, thermal state %@", UIDevice.currentDevice.systemVersion,p.physicalMemory/1073741824.,freeDisk.doubleValue/1073741824.,@[@"normal",@"fair",@"serious",@"critical"][p.thermalState]];
+        [self line:@"AGENT · LOCAL" body:facts];
+        [self localChat:[NSString stringWithFormat:@"Device readings: %@. %@",facts,[t substringFromIndex:7]]];
+    }
+    else if ([q hasPrefix:@"/note "]) { [NSUserDefaults.standardUserDefaults setObject:[t substringFromIndex:6] forKey:@"note"];[self line:@"AGENT" body:@"Đã lưu trên máy."]; }
     else if ([q isEqual:@"/forget"]) { [NSUserDefaults.standardUserDefaults removeObjectForKey:@"note"];[self line:@"AGENT" body:@"Đã xóa ghi chú."]; }
     else if ([q isEqual:@"/note"] || [q containsString:@"ghi chú"]) [self notes];
     else if ([q containsString:@"server"]) [self server];
     else if ([q containsString:@"máy"] || [q containsString:@"ram"] || [q isEqual:@"/device"]) [self device];
     else if ([q isEqual:@"/time"] || [q containsString:@"mấy giờ"]) [self line:@"AGENT" body:[NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle]];
-    else [self help];
+    else if ([q hasPrefix:@"/"]) [self help];
+    else [self localChat:t];
 }
 @end
 @interface Probe : UIResponder <UIApplicationDelegate>
@@ -171,6 +248,46 @@ int main(int argc,char **argv) { @autoreleasepool { return UIApplicationMain(arg
 '''
 
 
+def engine(clang,root,env):
+    import hashlib,tarfile
+    rev='74d4f5b041ad837153b0e90fc864b8290e01d8d5'
+    src=Path('llama.cpp-'+rev)
+    cache=Path('HorizonCPU-b5046')
+    cache.mkdir(exist_ok=True)
+    archive=cache/'src.tgz'
+    if not archive.exists():
+        part=cache/'download.part'
+        subprocess.run(['curl','-q','-fsSL','--max-time','300','--max-filesize','67108864','https://codeload.github.com/ggml-org/llama.cpp/tar.gz/'+rev,'-o',part],check=True)
+        part.replace(archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest()!='8dd9fcc7c17f972673960ffdcc7521f52de5a9ec594aa6acebd9dfd8c17c0a5c':
+        archive.unlink();sys.exit('SHA256 source sai. Đã dừng.')
+    if not (cache/src).exists():
+        with tempfile.TemporaryDirectory(dir=cache) as tmp, tarfile.open(archive) as z:
+            for item in z:
+                parts=Path(item.name).parts
+                if not parts or parts[0]!=src.name or '..' in parts or not (item.isfile() or item.isdir()): sys.exit('Sai source')
+                z.extract(item,tmp)
+            (Path(tmp)/src).rename(cache/src)
+    src=cache/src
+    includes=['include','src','ggml/include','ggml/src','ggml/src/ggml-cpu']
+    flags=['-target','arm64-apple-ios16.0','-isysroot',root,'-O2','-DNDEBUG','-DGGML_USE_CPU','-D_DARWIN_C_SOURCE']+['-I'+str(src/p) for p in includes]
+    files=sorted(f for p in includes[1:]+['ggml/src/ggml-cpu/amx'] for f in (src/p).glob('*') if f.suffix in ('.c','.cpp') and f.name!='cpu-feats-x86.cpp')
+    if len(files)<35: sys.exit('Source thiếu')
+    objs=[]
+    for i,f in enumerate(files,1):
+        obj=cache/(f.name+'.o');objs.append('../'+str(obj))
+        if obj.exists() and obj.stat().st_size: continue
+        print(f'{i}/{len(files)} · {f.name}',flush=True)
+        part=obj.with_suffix('.part')
+        cmd=[clang,*flags,'-std=gnu11' if f.suffix=='.c' else '-std=c++17','-c',str(f),'-o',str(part)]
+        result=subprocess.run(cmd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        if result.returncode:
+            Path('probe-build.log').write_bytes(result.stdout)
+            sys.exit(result.stdout.decode(errors='replace')[-1800:])
+        part.replace(obj)
+    return objs,['-I../'+str(src/p) for p in ('include','ggml/include')],src/'LICENSE'
+
+
 def build():
     clang = os.getenv('STUDIO_CLANG') or shutil.which('clang')
     sdk = sorted(p for p in Path.cwd().parent.parent.joinpath('SDKs').glob('iphoneos*') if (p/'usr/include/c++/v1/vector').is_file())
@@ -181,13 +298,15 @@ def build():
     env = dict(os.environ, SDKROOT=root, PATH=str(Path(clang).parent)+':'+os.environ['PATH'])
     for k in ('CPATH','LIBRARY_PATH','C_INCLUDE_PATH','CPLUS_INCLUDE_PATH','OBJC_INCLUDE_PATH','DEVELOPER_DIR'):
         env.pop(k,None)
+    objs,includes,license=engine(clang,root,env)
     with tempfile.TemporaryDirectory(dir='.') as tmp:
         work=Path(tmp)
         app=work/'Payload/HorizonProbe.app'
         app.mkdir(parents=True)
         (work/'main.mm').write_text(SOURCE)
-        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',CFBundleShortVersionString='0.2',CFBundleVersion='2',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
-        result=subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks','main.mm','-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        shutil.copyfile(license,app/'llama-LICENSE.txt')
+        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,CFBundleShortVersionString='0.3',CFBundleVersion='3',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
+        result=subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks',*includes,'main.mm',*objs,'-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         Path('probe-build.log').write_bytes(result.stdout)
         if result.returncode:
             lines=result.stdout.decode(errors='replace').splitlines()
