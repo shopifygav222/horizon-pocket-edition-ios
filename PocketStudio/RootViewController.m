@@ -1,5 +1,6 @@
 #import "RootViewController.h"
 #import "StudioData.h"
+#import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 #import <errno.h>
 #import <fcntl.h>
@@ -8,7 +9,14 @@
 #import <sys/wait.h>
 #import <unistd.h>
 
-@interface RootViewController () <NSURLSessionTaskDelegate, UITextViewDelegate, UITableViewDataSource>
+@interface RootViewController () <NSURLSessionTaskDelegate, UITextViewDelegate, UITableViewDataSource,
+                                  UISearchBarDelegate, UIDocumentPickerDelegate>
+@property(nonatomic, weak) UIStackView *commandList;
+@property(nonatomic, strong) CADisplayLink *link;
+@property(nonatomic) double startTime;
+@property(nonatomic) NSInteger frames;
+@property(nonatomic) BOOL downloading;
+@property(nonatomic, strong) NSURL *downloaded;
 @property(nonatomic, strong) UIView *chat, *tools;
 @property(nonatomic, strong) UITableView *history;
 @property(nonatomic, strong) NSMutableArray *lines;
@@ -280,10 +288,11 @@
   self.send.tintColor = UIColor.blackColor;
   self.send.layer.cornerRadius = 17;
   UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[
-    [self button:@"＋ Menu" action:@selector(guide)], self.model, [UIView new],
+    [self button:@"＋ Menu" action:@selector(guide)], self.model,
+    [self button:@"Kho lệnh" action:@selector(commands)], [UIView new],
     [self button:@"⌄" action:@selector(hideKeys)], self.send
   ]];
-  row.spacing = 14;
+  row.spacing = 6;
   UIStackView *box = [[UIStackView alloc] initWithArrangedSubviews:@[ self.prompt, row ]];
   box.axis = UILayoutConstraintAxisVertical;
   box.spacing = 6;
@@ -482,7 +491,20 @@
     [self ask:s];
     return;
   }
-  NSString *q = s.lowercaseString;
+  NSString *q = [self fold:s];
+  if ([q isEqual:@"kho lenh"] || [q isEqual:@"help"]) {
+    [self commands];
+    return;
+  }
+  NSInteger idx = 0;
+  for (NSArray *row in self.catalog) {
+    if ([[self fold:row[0]] isEqual:q]) {
+      [self runCommand:idx];
+      return;
+    }
+    idx++;
+  }
+  q = s.lowercaseString;
   if ([q isEqual:@"agent"]) {
     [self agent];
     return;
@@ -883,6 +905,373 @@
   [NSUserDefaults.standardUserDefaults setObject:next forKey:@"skills"];
   [self notice:@"Đã cài! Mở ＋ Menu → Dùng Skills."];
 }
+// Display text and local command routing share the same catalog.
+- (NSArray *)catalog {
+  return @[
+    @[ @"Build Actions", @"icloud.and.arrow.up", @"GitHub · chạy workflow trên nhánh đã push" ],
+    @[ @"Xem Actions", @"clock.arrow.circlepath", @"Mở danh sách các lần chạy Starling trên GitHub" ],
+    @[
+      @"Tải IPA", @"arrow.down.circle",
+      @"Dán link HTTPS trực tiếp · không nhận trang web hay ZIP artifact"
+    ],
+    @[ @"Cài IPA", @"square.and.arrow.up", @"Chọn file trong Tệp → chia sẻ tới TrollStore" ],
+    @[ @"Xuất IPA", @"shippingbox", @"Chia sẻ PocketDemo.ipa đã build trên máy" ],
+    @[ @"Xem lỗi", @"exclamationmark.triangle", @"Lọc lỗi và cảnh báo từ build.log trên máy" ],
+    @[ @"Test FPS", @"speedometer", @"Đo nhịp hiển thị Horizon trong 5 giây, không đo game khác" ],
+    @[ @"Build IPA", @"hammer", @"Sao lưu, lưu main.m và biên dịch trên máy" ],
+    @[ @"Xem log", @"doc.text", @"Mở console build trên máy" ],
+    @[
+      @"Chia sẻ log", @"square.and.arrow.up",
+      @"Xuất build.log · kiểm tra đường dẫn riêng tư trước khi gửi"
+    ],
+    @[ @"Kiểm tra code", @"checkmark.seal", @"Tìm TODO và kiểm tra điểm vào main.m" ],
+    @[ @"Sao lưu", @"externaldrive", @"Tạo bản sao .m của bản nháp" ],
+    @[ @"Xuất code", @"doc.on.doc", @"Sao lưu rồi mở bảng chia sẻ" ],
+    @[ @"Mở code", @"chevron.left.forwardslash.chevron.right", @"Chỉnh sửa main.m" ],
+    @[ @"Thông tin máy", @"iphone", @"iOS, bộ nhớ vật lý và tần số màn hình tối đa" ],
+    @[ @"Agent", @"cpu", @"Mở kế hoạch tác vụ cục bộ" ],
+    @[ @"Cài Skills", @"puzzlepiece.extension", @"Hướng dẫn và gói Developer" ],
+    @[ @"Kết nối AI", @"sparkles", @"Cấu hình nhà cung cấp Chat Completions" ],
+    @[ @"Bản phát hành", @"tag", @"Mở GitHub Releases của dự án" ],
+    @[ @"Bản sao", @"folder", @"Chọn bản sao main.m đã lưu để xuất" ]
+  ];
+}
+- (void)commands {
+  [self hideKeys];
+  UIViewController *sheet = [UIViewController new];
+  sheet.title = @"Kho lệnh · Chạm để chạy";
+  sheet.navigationItem.rightBarButtonItem =
+      [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                    target:self
+                                                    action:@selector(closeCommands)];
+  UISearchBar *search = [UISearchBar new];
+  search.placeholder = @"Tìm lệnh · ví dụ: cai ipa";
+  search.delegate = self;
+  UIScrollView *scroll = [UIScrollView new];
+  scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+  UIStackView *outer = [[UIStackView alloc] initWithArrangedSubviews:@[ search, scroll ]];
+  outer.axis = UILayoutConstraintAxisVertical;
+  outer.translatesAutoresizingMaskIntoConstraints = NO;
+  [sheet.view addSubview:outer];
+  UIStackView *list = [UIStackView new];
+  list.axis = UILayoutConstraintAxisVertical;
+  list.spacing = 9;
+  list.translatesAutoresizingMaskIntoConstraints = NO;
+  [scroll addSubview:list];
+  self.commandList = list;
+  UILayoutGuide *g = sheet.view.safeAreaLayoutGuide, *c = scroll.contentLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[
+    [outer.topAnchor constraintEqualToAnchor:g.topAnchor],
+    [outer.bottomAnchor constraintEqualToAnchor:sheet.view.keyboardLayoutGuide.topAnchor],
+    [outer.leadingAnchor constraintEqualToAnchor:g.leadingAnchor],
+    [outer.trailingAnchor constraintEqualToAnchor:g.trailingAnchor],
+    [list.topAnchor constraintEqualToAnchor:c.topAnchor constant:12],
+    [list.bottomAnchor constraintEqualToAnchor:c.bottomAnchor constant:-18],
+    [list.leadingAnchor constraintEqualToAnchor:c.leadingAnchor constant:14],
+    [list.trailingAnchor constraintEqualToAnchor:c.trailingAnchor constant:-14],
+    [list.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-28]
+  ]];
+  for (NSArray *row in self.catalog) {
+    UIButton *b = [self button:row[0] action:@selector(runCard:)];
+    b.tag = list.arrangedSubviews.count;
+    UIButtonConfiguration *cfg = [UIButtonConfiguration tintedButtonConfiguration];
+    cfg.title = row[0];
+    cfg.subtitle = row[2];
+    cfg.titleAlignment = UIButtonConfigurationTitleAlignmentLeading;
+    cfg.subtitleLineBreakMode = NSLineBreakByWordWrapping;
+    cfg.image = [UIImage systemImageNamed:row[1]];
+    cfg.imagePadding = 14;
+    cfg.titlePadding = 4;
+    cfg.contentInsets = NSDirectionalEdgeInsetsMake(14, 14, 14, 14);
+    cfg.baseForegroundColor =
+        @[ self.view.tintColor, UIColor.systemMintColor, UIColor.systemCyanColor ][b.tag % 3];
+    b.configuration = cfg;
+    b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    [list addArrangedSubview:b];
+  }
+  sheet.view.backgroundColor = self.view.backgroundColor;
+  UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:sheet];
+  nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+  [self presentViewController:nav animated:YES completion:nil];
+}
+- (void)closeCommands {
+  [self dismissViewControllerAnimated:YES completion:nil];
+}
+- (NSString *)fold:(NSString *)s {
+  return [[s.lowercaseString stringByReplacingOccurrencesOfString:@"đ" withString:@"d"]
+      stringByFoldingWithOptions:NSDiacriticInsensitiveSearch
+                          locale:NSLocale.currentLocale];
+}
+- (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
+  NSArray *rows = self.catalog;
+  for (UIView *v in self.commandList.arrangedSubviews)
+    v.hidden = text.length && ![[self fold:[rows[v.tag] componentsJoinedByString:@" "]]
+                                  containsString:[self fold:text]];
+  [(UIScrollView *)self.commandList.superview setContentOffset:CGPointZero];
+}
+- (void)runCard:(UIButton *)b {
+  NSInteger i = b.tag;
+  [self dismissViewControllerAnimated:YES
+                           completion:^{
+                             [self line:self.catalog[i][0] user:YES];
+                             [self runCommand:i];
+                           }];
+}
+- (void)shareFile:(NSURL *)url {
+  if (![NSFileManager.defaultManager isReadableFileAtPath:url.path]) {
+    [self notice:@"Chưa có file. Hãy build trước."];
+    return;
+  }
+  UIActivityViewController *a = [[UIActivityViewController alloc] initWithActivityItems:@[ url ]
+                                                                  applicationActivities:nil];
+  a.popoverPresentationController.sourceView = self.view;
+  [self presentViewController:a animated:YES completion:nil];
+}
+- (void)runCommand:(NSInteger)i {
+  NSString *log = [self path:@"build.log"];
+  switch (i) {
+  case 0:
+    [self actions];
+    break;
+  case 1:
+  case 18: {
+    NSString *url = [@"https://github.com/vetcuongje-boop/horizon-pocket-edition-ios/"
+        stringByAppendingString:i == 1 ? @"actions/workflows/ios.yml" : @"releases"];
+    [UIApplication.sharedApplication openURL:[NSURL URLWithString:url]
+                                     options:@{}
+                           completionHandler:nil];
+    break;
+  }
+  case 2:
+    [self downloadIPA];
+    break;
+  case 3: {
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[ @"public.data" ]
+                                                               inMode:UIDocumentPickerModeImport];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+    break;
+  }
+  case 4:
+    [self offerIPA:[NSURL fileURLWithPath:[self path:@"PocketDemo.ipa"]]];
+    break;
+  case 5: {
+    NSString *s = [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil];
+    NSMutableArray *hits = [NSMutableArray new];
+    for (NSString *line in [s componentsSeparatedByString:@"\n"]) {
+      if ([line
+              rangeOfString:
+                  @"error|warning|undefined|not found|failed|lỗi|không|referenced from|denied|traceback"
+                    options:NSRegularExpressionSearch | NSCaseInsensitiveSearch]
+              .location != NSNotFound)
+        [hits addObject:line];
+      if (hits.count == 20)
+        break;
+    }
+    [self line:hits.count
+                   ? [hits componentsJoinedByString:@"\n"]
+                   : (s.length ? @"Không khớp bộ lọc. Chọn Xem log để đọc đầy đủ." : self.console.text)
+          user:NO];
+    break;
+  }
+  case 6:
+    if (!self.link) {
+      self.frames = 0;
+      self.startTime = 0;
+      self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
+      [self.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+      [self line:@"Đo trong 5 giây · giữ Horizon mở và cuộn chat…" user:NO];
+    }
+    break;
+  case 7:
+    [self plan:12];
+    break;
+  case 8: {
+    NSString *saved = [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil];
+    if (saved.length)
+      self.console.text = saved;
+    self.tabs.selectedSegmentIndex = 2;
+    [self switchTab];
+    break;
+  }
+  case 9:
+    [self shareFile:[NSURL fileURLWithPath:log]];
+    break;
+  case 10:
+  case 11:
+    [self plan:i];
+    break;
+  case 12:
+    [self plan:13];
+    break;
+  case 13:
+    self.tabs.selectedSegmentIndex = 1;
+    [self switchTab];
+    break;
+  case 14:
+    [self line:[NSString stringWithFormat:@"iOS %@ · RAM %.1f GiB · tối đa %ld Hz",
+                                          UIDevice.currentDevice.systemVersion,
+                                          NSProcessInfo.processInfo.physicalMemory / 1073741824.,
+                                          (long)UIScreen.mainScreen.maximumFramesPerSecond]
+          user:NO];
+    break;
+  case 15:
+    [self agent];
+    break;
+  case 16:
+    [self guide];
+    break;
+  case 17:
+    [self configure];
+    break;
+  case 19: {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bản sao"
+                                                               message:nil
+                                                        preferredStyle:0];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:self.work error:nil])
+      if ([name hasSuffix:@".m"] && ![name isEqual:@"main.m"])
+        [a addAction:[UIAlertAction actionWithTitle:name
+                                              style:0
+                                            handler:^(UIAlertAction *x) {
+                                              [self shareFile:[NSURL fileURLWithPath:[self path:name]]];
+                                            }]];
+    if (a.actions.count)
+      [self display:a];
+    else
+      [self notice:@"Chưa có bản sao."];
+    break;
+  }
+  }
+}
+- (void)frame:(CADisplayLink *)link {
+  if (!self.startTime) {
+    self.startTime = link.timestamp;
+    return;
+  }
+  self.frames++;
+  double dt = link.timestamp - self.startTime;
+  if (dt < 5)
+    return;
+  [link invalidate];
+  self.link = nil;
+  [self
+      line:dt > 6
+               ? @"Đo bị gián đoạn. Thử lại."
+               : [NSString
+                     stringWithFormat:
+                         @"Horizon · %.1f FPS callback trung bình trong %.1f giây. Không phải FPS game.",
+                         self.frames / dt, dt]
+      user:NO];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)picker
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+  NSURL *url = urls.firstObject;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (url)
+      [self offerIPA:url];
+  });
+}
+- (void)offerIPA:(NSURL *)url {
+  NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:url.path];
+  NSData *magic = [h readDataOfLength:4];
+  [h closeFile];
+  if (![url.pathExtension.lowercaseString isEqual:@"ipa"] ||
+      ![magic isEqual:[NSData dataWithBytes:"PK\003\004" length:4]]) {
+    [self notice:@"Không thấy file .ipa có đầu ZIP hợp lệ."];
+    return;
+  }
+  UIAlertController *a =
+      [UIAlertController alertControllerWithTitle:url.lastPathComponent
+                                          message:@"Chỉ cài file tin cậy. Chưa xác minh chữ ký. Chọn "
+                                                  @"TrollStore trong bảng chia sẻ rồi xác nhận cài đặt."
+                                   preferredStyle:1];
+  [a addAction:[UIAlertAction actionWithTitle:@"Mở bảng chia sẻ"
+                                        style:0
+                                      handler:^(UIAlertAction *x) {
+                                        [self shareFile:url];
+                                      }]];
+  [self display:a];
+}
+- (void)downloadIPA {
+  if (self.downloading) {
+    [self notice:@"Đang tải IPA."];
+    return;
+  }
+  UIAlertController *a =
+      [UIAlertController alertControllerWithTitle:@"Tải IPA"
+                                          message:@"Link HTTPS công khai tới .ipa. Giữ ứng dụng mở. "
+                                                  @"Chọn Lưu vào Tệp hoặc TrollStore khi tải xong."
+                                   preferredStyle:1];
+  [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+    f.placeholder = @"https://…/App.ipa";
+    f.keyboardType = UIKeyboardTypeURL;
+    f.autocapitalizationType = 0;
+    f.autocorrectionType = UITextAutocorrectionTypeNo;
+  }];
+  [a addAction:[UIAlertAction
+                   actionWithTitle:@"Tải"
+                             style:0
+                           handler:^(UIAlertAction *x) {
+                             NSURL *u = [NSURL URLWithString:a.textFields.firstObject.text];
+                             if (![u.scheme.lowercaseString isEqual:@"https"] || !u.host.length ||
+                                 u.user || u.password ||
+                                 ![u.pathExtension.lowercaseString isEqual:@"ipa"]) {
+                               [self notice:@"Cần đường dẫn HTTPS kết thúc bằng .ipa"];
+                               return;
+                             }
+                             self.downloading = YES;
+                             [self line:[@"Đang tải từ " stringByAppendingString:u.host] user:NO];
+                             NSURLSession *session = [NSURLSession
+                                 sessionWithConfiguration:NSURLSessionConfiguration
+                                                              .ephemeralSessionConfiguration];
+                             [[session
+                                 downloadTaskWithURL:u
+                                   completionHandler:^(NSURL *tmp, NSURLResponse *r, NSError *e) {
+                                     NSInteger status = [(NSHTTPURLResponse *)r statusCode];
+                                     NSError *err = e;
+                                     NSURL *dir = [[NSURL fileURLWithPath:NSTemporaryDirectory()]
+                                         URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+                                     NSURL *file = [dir URLByAppendingPathComponent:@"Download.ipa"];
+                                     BOOL ok =
+                                         tmp && status == 200 &&
+                                         [r.URL.scheme.lowercaseString isEqual:@"https"] &&
+                                         [NSFileManager.defaultManager createDirectoryAtURL:dir
+                                                                withIntermediateDirectories:YES
+                                                                                 attributes:nil
+                                                                                      error:&err] &&
+                                         [NSFileManager.defaultManager moveItemAtURL:tmp
+                                                                               toURL:file
+                                                                               error:&err];
+                                     dispatch_async(dispatch_get_main_queue(), ^{
+                                       self.downloading = NO;
+                                       if (!ok) {
+                                         [self
+                                             line:err.localizedDescription
+                                                      ?: [NSString
+                                                             stringWithFormat:@"Tải thất bại · HTTP %ld",
+                                                                              (long)status]
+                                             user:NO];
+                                         return;
+                                       }
+                                       self.downloaded = file;
+                                       [self line:@"Đã tải file tạm. Chọn Lưu vào Tệp để giữ lại."
+                                             user:NO];
+                                       if (!self.presentedViewController)
+                                         [self offerIPA:file];
+                                     });
+                                   }] resume];
+                             [session finishTasksAndInvalidate];
+                           }]];
+  if (self.downloaded)
+    [a addAction:[UIAlertAction actionWithTitle:@"Mở bản vừa tải"
+                                          style:0
+                                        handler:^(UIAlertAction *x) {
+                                          [self offerIPA:self.downloaded];
+                                        }]];
+  [self display:a];
+}
+
 - (void)actions {
   UIAlertController *a = [UIAlertController
       alertControllerWithTitle:@"GitHub Actions"
@@ -896,6 +1285,8 @@
       f.autocapitalizationType = 0;
       f.autocorrectionType = UITextAutocorrectionTypeNo;
     }];
+  a.textFields[0].text = @"vetcuongje-boop/horizon-pocket-edition-ios";
+  a.textFields[1].text = @"ios.yml";
   [a addAction:
           [UIAlertAction
               actionWithTitle:@"Xem trước"
@@ -914,13 +1305,17 @@
                           [self notice:@"Thiếu repo, workflow YAML, ref hoặc token."];
                           return;
                         }
+                        BOOL star = [repo isEqual:@"vetcuongje-boop/horizon-pocket-edition-ios"] &&
+                                    [file isEqual:@"ios.yml"];
                         NSString *path =
                             [NSString stringWithFormat:@"%@/actions/workflows/%@", repo, file];
                         UIAlertController *b = [UIAlertController
                             alertControllerWithTitle:@"Chạy trên GitHub?"
                                              message:[NSString
                                                          stringWithFormat:
-                                                             @"%@\nRef: %@ · inputs mặc định", path, ref]
+                                                             @"%@\nRef: %@ · %@", path, ref,
+                                                             star ? @"deliver=true · shared-worlds-mods"
+                                                                  : @"inputs mặc định"]
                                       preferredStyle:1];
                         [b addAction:
                                 [UIAlertAction
@@ -933,7 +1328,14 @@
                                                                              @"repos/%@/dispatches",
                                                                              path]
                                                   token:token
-                                                   body:@{@"ref" : ref}
+                                                   body:star ? @{
+                                                     @"ref" : ref,
+                                                     @"inputs" : @{
+                                                       @"deliver" : @"true",
+                                                       @"edition" : @"shared-worlds-mods"
+                                                     }
+                                                   }
+                                                             : @{@"ref" : ref}
                                                    done:^(NSInteger status, NSData *d, NSString *e) {
                                                      if (status < 200 || status >= 300) {
                                                        [self
