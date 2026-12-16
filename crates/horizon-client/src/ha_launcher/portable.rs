@@ -135,6 +135,9 @@ pub(crate) fn fallback(id: &str) -> Option<u32> {
 }
 
 pub(crate) fn description(id: &str, vi: bool) -> Option<&'static str> {
+    if let Some(row) = BUILTIN_HUD.iter().find(|row| row.0 == id) {
+        return Some(row.2);
+    }
     let mask = fallback(id)?;
     LOCAL_TOOLS.iter().find(|row|row.0 == mask).map(|row| if vi { row.1 } else { row.2 })
 }
@@ -155,6 +158,11 @@ pub(super) fn rows() -> &'static [(&'static str,&'static str,&'static str)] {
             if rows.iter().any(|row|row.0 == id) {continue;}
             if let Some(&(_,vi,_)) = LOCAL_TOOLS.iter().find(|row|row.0 == mask) {
                 rows.push((id,id,vi));
+            }
+        }
+        for &(id, _, description) in BUILTIN_HUD {
+            if !rows.iter().any(|row| row.0 == id) {
+                rows.push((id, id, description));
             }
         }
         rows.sort_by_key(|row|row.0);

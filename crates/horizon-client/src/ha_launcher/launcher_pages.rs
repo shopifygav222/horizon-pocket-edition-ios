@@ -1837,7 +1837,8 @@ impl Launcher {
                 crate::ha_launcher::client::mod_list::launcher_rows()
                     .iter().copied()
                     .filter(|(id, title, _)| {
-                        id.contains(&query) || title.to_lowercase().contains(&query)
+                        id.contains(&query) || title.to_lowercase().replace('_', " ").contains(&query)
+                            || id.replace('_', "").contains(&query)
                     })
                     .collect()
             } else {

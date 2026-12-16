@@ -1106,6 +1106,13 @@ impl Catalog {
                     subtitle: "Diamond · iOS".into(), mod_id: "mouse_tweaks".into(),
                 });
             }
+            for &(id, mask, _) in super::portable::BUILTIN_HUD {
+                if bits & mask != 0 {
+                    self.bundled_enabled.insert(id.to_owned());
+                } else {
+                    self.bundled_enabled.remove(id);
+                }
+            }
             for &(id,_,mask) in ADAPTERS {
                 if super::portable::fallback(id).is_none() {continue;}
                 if bits & mask != 0 {self.bundled_enabled.insert(id.to_owned());}
@@ -1126,7 +1133,7 @@ impl Catalog {
                     size_bytes: 0, badge: "iOS", subtitle: format!("Horizon · {version} · Tích hợp"), mod_id:id.clone(),
                 });
             }
-            for (id,mask,vi) in switches() {
+            for (id,mask,vi) in switches().chain(super::portable::BUILTIN_HUD.iter().copied()) {
                 if (extras.installed_tools | bits) & mask == 0 { continue; }
                 self.local.push(LocalItem {
                     kind: crate::ha_launcher::client::content_files::Kind::Mods, file: format!("adapter:{id}"),
@@ -2180,7 +2187,7 @@ impl Catalog {
         }
         #[cfg(target_os="ios")]
         if let Some(id) = item.file.strip_prefix("adapter:") {
-            if let Some(&(_,_,mask)) = super::portable::ADAPTERS.iter().find(|&&(key,_,_)| key == id) {
+            if let Some(mask) = super::portable::fallback(id) {
                 self.status = super::portable::set_tool(&game,mask,!item.enabled).map_or_else(|e|e,|()|"Đã lưu · Play".into());
                 self.refresh(home);
             }
@@ -2253,7 +2260,7 @@ impl Catalog {
             }
             #[cfg(target_os="ios")]
             if let Some(id) = item.file.strip_prefix("adapter:") {
-                if let Some(&(_,_,mask)) = super::portable::ADAPTERS.iter().find(|&&(key,_,_)|key == id) {
+                if let Some(mask) = super::portable::fallback(id) {
                     super::portable::uninstall(&game,mask)?;
                 }
                 return Ok(());
