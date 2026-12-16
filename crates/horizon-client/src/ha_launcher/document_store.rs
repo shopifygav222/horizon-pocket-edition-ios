@@ -168,7 +168,7 @@ fn row(home: &Path, id: &str) -> io::Result<Value> {
     } else {
         match doc.path.extension().and_then(|s| s.to_str()) {
             Some("jsonl") => "application/x-ndjson",
-            Some("zip" | "hmod" | "hshader") => "application/zip",
+            Some("zip" | "hmod" | "hnmod" | "dmod" | "hshader") => "application/zip",
             Some("png") => "image/png",
             Some("json") => "application/json",
             Some("txt" | "wgsl" | "glsl" | "fsh" | "vsh" | "toml") => "text/plain",
@@ -706,6 +706,7 @@ pub fn classify_entry_kind(path: &Path, is_dir: bool) -> String {
     {
         Some("hmod") => "Horizon Mod (.hmod)".into(),
         Some("hnmod") => "Native Mod (.hnmod)".into(),
+        Some("dmod") => "Diamond Mod (.dmod)".into(),
         Some("jar") => "Java Mod (.jar)".into(),
         Some("hshader") => "Horizon Shader (.hshader)".into(),
         Some("zip") => "Archive / Pack (.zip)".into(),

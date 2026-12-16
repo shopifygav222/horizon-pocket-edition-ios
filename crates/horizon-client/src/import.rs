@@ -184,6 +184,10 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
             6 => return Err(format!("{name}: no compatible iOS implementation")),
             _ => return Err(format!("{name}: invalid archive, read error or over 32 MiB")),
         };
+        crate::ha_launcher::documents::imported(
+            message,
+            crate::ha_launcher::content_files::Kind::Mods,
+        );
         return Ok(Installed { kind: Kind::Mod, message: message.into(), path: None });
     }
     let (kind, prefix) = classify(path);

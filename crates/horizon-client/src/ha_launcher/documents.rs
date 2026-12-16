@@ -85,7 +85,7 @@ fn notice(text: impl Into<String>, changed: bool) {
         kind: None,
     });
 }
-pub(super) fn imported(text: impl Into<String>, kind: Kind) {
+pub(crate) fn imported(text: impl Into<String>, kind: Kind) {
     let text = text.into();
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     s.toast = Some((text.clone(), std::time::Instant::now()));
