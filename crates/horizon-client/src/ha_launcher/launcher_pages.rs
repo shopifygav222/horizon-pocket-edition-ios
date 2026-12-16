@@ -1837,7 +1837,7 @@ impl Launcher {
                 crate::ha_launcher::client::mod_list::launcher_rows()
                     .iter().copied()
                     .filter(|(id, title, _)| {
-                        id.contains(&query) || title.to_lowercase().replace('_', " ").contains(&query)
+                        id.to_lowercase().contains(&query) || title.to_lowercase().replace('_', " ").contains(&query)
                             || id.replace('_', "").contains(&query)
                     })
                     .collect()
@@ -7757,6 +7757,13 @@ impl Launcher {
 
     fn toggle_bundled_mod(&mut self, id: &'static str) -> Result<()> {
         let game = self.catalog.config.game_home(&self.home);
+        #[cfg(target_os = "ios")]
+        if crate::ha_launcher::portable::EXTRAS.iter().any(|row| row.0 == id) {
+            let enabled = crate::ha_launcher::portable::toggle_extra(&game, id)?;
+            self.catalog.refresh(&self.home);
+            self.catalog.status = format!("{id} · {}", if enabled { "Bật · Play" } else { "Tắt" });
+            return Ok(());
+        }
         #[cfg(target_os="ios")]
         if let Some(mask) = crate::ha_launcher::portable::fallback(id) {
             let enabled = crate::extras::Extras::load(&game).local_tools & mask != 0;

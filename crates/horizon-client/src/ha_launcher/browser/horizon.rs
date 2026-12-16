@@ -450,6 +450,7 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
     let mut found: Vec<Project> = index
         .projects
         .iter()
+        .filter(|p| !cfg!(target_os = "ios") || p.id != "block_debris")
         .filter(|p| kind_of(&p.kind) == Some(query.kind) && matches(p, &query.text))
         .filter(|p| query.everything || p.versions.iter().any(|v| v.game == GAME))
         .filter(|p| {

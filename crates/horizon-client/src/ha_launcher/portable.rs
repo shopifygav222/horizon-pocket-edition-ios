@@ -150,6 +150,55 @@ pub(crate) fn switches() -> impl Iterator<Item=(&'static str,u32,&'static str)> 
     })
 }
 
+// Shortcuts to real game options, not downloadable native packages.
+pub(super) const EXTRAS: &[(&str, &str, &str)] = &[
+    ("fullbright", "Fullbright", "Tăng sáng trong hang"),
+    ("threeDSkinLayers", "3D Skin Layers", "Hiển thị lớp ngoài của skin dạng 3D"),
+    ("autoReconnect", "Auto Reconnect", "Tự kết nối lại khi mất mạng"),
+    ("ownNameTag", "Own Name Tag", "Hiện tên của bạn ở góc nhìn thứ ba"),
+    ("hideBlockParticles", "No Block Particles", "Ẩn hạt khi đào và phá khối"),
+    ("chatAnimation", "Chat Animation", "Hiệu ứng tin nhắn trong game"),
+];
+
+pub(super) fn extra_enabled(e: &crate::extras::Extras, key: &str) -> Option<bool> {
+    Some(match key {
+        "fullbright" => e.fullbright,
+        "threeDSkinLayers" => e.three_d_skin_layers,
+        "autoReconnect" => e.auto_reconnect,
+        "ownNameTag" => e.own_name_tag,
+        "hideBlockParticles" => e.hide_block_particles,
+        "chatAnimation" => e.chat_animation,
+        _ => return None,
+    })
+}
+
+pub(super) fn toggle_extra(home: &Path, key: &str) -> std::io::Result<bool> {
+    let _guard = PROFILE_IO.lock().unwrap_or_else(|e| e.into_inner());
+    fs::create_dir_all(home)?;
+    let file = home.join(crate::extras::FILE);
+    let old = match fs::read_to_string(&file) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let next = !extra_enabled(&crate::extras::Extras::parse(&old), key)
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut text = String::new();
+    for line in old.lines() {
+        if !line.split_once(':').is_some_and(|(k, _)| k.trim() == key) {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    text.push_str(&format!("{key}:{next}\n"));
+    let tmp = home.join(".launcher-extra.part");
+    let _ = fs::remove_file(&tmp);
+    let mut out = fs::File::create_new(&tmp)?;
+    std::io::Write::write_all(&mut out, text.as_bytes())?;
+    fs::rename(tmp, file)?;
+    Ok(next)
+}
+
 pub(super) fn rows() -> &'static [(&'static str,&'static str,&'static str)] {
     static ROWS: std::sync::OnceLock<Vec<(&str,&str,&str)>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
@@ -165,6 +214,7 @@ pub(super) fn rows() -> &'static [(&'static str,&'static str,&'static str)] {
                 rows.push((id, id, description));
             }
         }
+        rows.extend_from_slice(EXTRAS);
         rows.sort_by_key(|row|row.0);
         rows
     })

@@ -1106,6 +1106,13 @@ impl Catalog {
                     subtitle: "Diamond · iOS".into(), mod_id: "mouse_tweaks".into(),
                 });
             }
+            for &(key, _, _) in super::portable::EXTRAS {
+                if super::portable::extra_enabled(&extras, key) == Some(true) {
+                    self.bundled_enabled.insert(key.to_owned());
+                } else {
+                    self.bundled_enabled.remove(key);
+                }
+            }
             for &(id, mask, _) in super::portable::BUILTIN_HUD {
                 if bits & mask != 0 {
                     self.bundled_enabled.insert(id.to_owned());
