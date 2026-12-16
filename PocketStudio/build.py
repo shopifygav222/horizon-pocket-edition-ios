@@ -2,7 +2,7 @@ import os, sys, shutil, subprocess, tempfile, plistlib, zipfile, struct
 from pathlib import Path
 
 
-def build(work, sdks):
+def build(work, sdks, icons=None):
     # Luros sets a project-specific PATH. Python may come from another toolchain.
     env = os.environ.copy()
     for key in ('CPATH','C_INCLUDE_PATH','CPLUS_INCLUDE_PATH','OBJC_INCLUDE_PATH','LIBRARY_PATH','DEVELOPER_DIR'):
@@ -35,10 +35,16 @@ def build(work, sdks):
     print('SDKROOT:',sdkarg,flush=True)
     with tempfile.TemporaryDirectory(dir=work) as temp:
         root = Path(temp)
-        app = root/'Payload'/'PocketDemo.app'
+        name = 'HorizonStudio' if icons else 'PocketDemo'
+        app = root/'Payload'/(name+'.app')
         app.mkdir(parents=True)
-        exe = app/'PocketDemo'
+        exe = app/name
         plist = dict(CFBundleExecutable=exe.name, CFBundleIdentifier='vn.starling.pocketdemo', CFBundleName=exe.name, CFBundleDisplayName='Pocket Demo', CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0', MinimumOSVersion='16.0', UIDeviceFamily=[1], UILaunchScreen={}, LSRequiresIPhoneOS=True, CFBundleSupportedPlatforms=['iPhoneOS'])
+        if icons:
+            plist.update(CFBundleIdentifier='vn.starling.horizonstudio', CFBundleDisplayName='Horizon Studio',
+                         CFBundleShortVersionString='0.2.0', CFBundleIcons={'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon60']}})
+            for scale, data in icons.items():
+                (app/f'Icon60@{scale}x.png').write_bytes(data)
         (app/'Info.plist').write_bytes(plistlib.dumps(plist))
         env['SDKROOT'] = sdkarg
         env['TMPDIR'] = toolpath(root)
@@ -60,13 +66,13 @@ def build(work, sdks):
             raise ValueError('Lỗi linker. Chưa tạo IPA.')
         if struct.unpack('<4I',exe.read_bytes()[:16])[0:2] != (0xfeedfacf,0x100000c) or struct.unpack_from('<I',exe.read_bytes(),12)[0]!=2:
             raise ValueError('Đầu ra không phải executable Mach-O arm64')
-        out = root/'PocketDemo.ipa'
+        out = root/(name+'.ipa')
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
             for f in app.iterdir(): z.write(f, f.relative_to(root))
         with zipfile.ZipFile(out) as z:
             if z.testzip(): raise ValueError('IPA lỗi CRC')
         out.replace(work/out.name)
-        print('Đã tạo PocketDemo.ipa · Cần ký phù hợp để cài đặt.')
+        print('Đã tạo',out.name,'· Cần ký phù hợp để cài đặt.')
 
 if __name__=='__main__':
     try: build(Path(sys.argv[1]),Path(sys.argv[2]))

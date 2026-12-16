@@ -1,7 +1,7 @@
 """Install the editor only into a fresh Luros PocketStudio template."""
 import subprocess
 from pathlib import Path
-import sys, json, zipfile
+import sys, json, zipfile, os, shutil
 
 
 def main():
@@ -9,6 +9,25 @@ def main():
     data = project.parent.parent
     if project.name != 'PocketStudio' or project.parent.name != 'Projects':
         sys.exit('Mở Terminal trong dự án mới tên PocketStudio')
+    if sys.argv[1:] == ['studio']:
+        import build
+        from tempfile import TemporaryDirectory
+        clang = os.environ.get('STUDIO_CLANG') or shutil.which('clang')
+        if not clang:
+            sys.exit('Không tìm thấy clang')
+        python = next((p/'usr/bin/python3' for p in project.parents if p.name.startswith('.jbroot-') and (p/'usr/bin/python3').is_file()), Path(sys.executable))
+        with zipfile.ZipFile(sys.argv[0]) as z, TemporaryDirectory(dir=project) as tmp:
+            work = Path(tmp)
+            builder = 'import os\nos.environ["STUDIO_CLANG"]='+repr(clang)+'\n'+z.read('build.py').decode()
+            values = {'StudioPython':str(python).removeprefix('/rootfs'), 'StudioSDK':str(data/'SDKs'),
+                      'StudioBuilder':builder, 'StudioSample':z.read('sample.txt').decode()}
+            constants = ''.join('static NSString *const '+key+' = @'+json.dumps(value,ensure_ascii=False)+';\n' for key,value in values.items())
+            source = z.read('RootViewController.m').decode().replace('#import "RootViewController.h"', '#import <UIKit/UIKit.h>\n@interface RootViewController : UIViewController @end').replace('#import "StudioData.h"', constants)
+            (work/'main.m').write_text(source+'\n'+z.read('Launch.txt').decode())
+            build.build(work,data/'SDKs',{2:z.read('Icon120.png'),3:z.read('Icon180.png')})
+            (work/'HorizonStudio.ipa').replace(project/'HorizonStudio.ipa')
+            print(project/'HorizonStudio.ipa')
+        return
     if sys.argv[1:] == ['demo']:
         import build
         demo = project/'StudioDemo'

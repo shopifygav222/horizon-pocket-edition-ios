@@ -23,16 +23,16 @@
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title=@"Pocket Studio";
+    self.title=@"Horizon Studio";
     self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
-    self.view.backgroundColor=[UIColor systemBackgroundColor];
+    self.view.backgroundColor=[UIColor colorWithRed:0.035 green:0.055 blue:0.13 alpha:1]; self.view.tintColor=UIColor.systemCyanColor;
     self.work=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/vn.starling.studio"];
     NSError *error=nil;
     [[NSFileManager defaultManager] createDirectoryAtPath:self.work withIntermediateDirectories:YES attributes:nil error:&error];
     self.editor=[UITextView new]; self.console=[UITextView new];
     for (UITextView *v in @[self.editor,self.console]) {
         v.font=[UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
-        v.backgroundColor=UIColor.secondarySystemBackgroundColor;
+        v.backgroundColor=[UIColor colorWithRed:0.07 green:0.095 blue:0.17 alpha:1];
         v.textContainerInset=UIEdgeInsetsMake(12,10,12,10);
         v.autocorrectionType=UITextAutocorrectionTypeNo;
         v.autocapitalizationType=UITextAutocapitalizationTypeNone;
@@ -47,7 +47,7 @@
     self.buildButton=[self button:@"▶ Build IPA" action:@selector(buildIPA)];
     self.shareButton=[self button:@"Xuất IPA" action:@selector(shareIPA)];
     self.shareButton.enabled=NO;
-    UIStackView *bar=[[UIStackView alloc] initWithArrangedSubviews:@[[self button:@"Lưu" action:@selector(saveCode)],self.buildButton,self.shareButton,[self button:@"Ẩn phím" action:@selector(hideKeys)]]];
+    UIStackView *bar=[[UIStackView alloc] initWithArrangedSubviews:@[[self button:@"Lưu" action:@selector(saveCode)],[self button:@".m" action:@selector(exportCode)],self.buildButton,self.shareButton,[self button:@"Ẩn phím" action:@selector(hideKeys)]]];
     bar.distribution=UIStackViewDistributionEqualSpacing;
     UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[bar,self.editor,self.console]];
     stack.axis=UILayoutConstraintAxisVertical;stack.spacing=8;stack.translatesAutoresizingMaskIntoConstraints=NO;
@@ -86,6 +86,12 @@
             self.console.text=message.length ? message : @"Không có log. Kiểm tra quyền chạy Python.";
         });
     });
+}
+- (void)exportCode {
+    if(!self.buildButton.enabled || ![self writeSource]) return;
+    UIActivityViewController *sheet=[[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:[self path:@"main.m"]]] applicationActivities:nil];
+    sheet.popoverPresentationController.sourceView=self.editor;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)shareIPA {
     UIActivityViewController *sheet=[[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:[self path:@"PocketDemo.ipa"]]] applicationActivities:nil];
