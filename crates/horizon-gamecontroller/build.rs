@@ -14,7 +14,7 @@ fn main() {
         }
         println!("cargo:rerun-if-changed=src/pocket.m");
         cc::Build::new().file("src/pocket.m").flag("-fobjc-arc").flag("-fblocks").compile("pocket_ui");
-        for framework in ["UIKit", "ImageIO", "AVFoundation", "QuartzCore", "Metal"] {
+        for framework in ["SafariServices", "UIKit", "ImageIO", "AVFoundation", "QuartzCore", "Metal"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }

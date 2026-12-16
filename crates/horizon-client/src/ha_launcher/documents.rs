@@ -85,7 +85,7 @@ fn notice(text: impl Into<String>, changed: bool) {
         kind: None,
     });
 }
-fn imported(text: impl Into<String>, kind: Kind) {
+pub(super) fn imported(text: impl Into<String>, kind: Kind) {
     let text = text.into();
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     s.toast = Some((text.clone(), std::time::Instant::now()));
@@ -557,6 +557,22 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         output.sync_all()?;
         drop(output);
         notice("Checking archive...", false);
+        #[cfg(target_os = "ios")]
+        if request.kind == Kind::Mods {
+            if CANCEL.load(Ordering::Relaxed) { return Err("Import cancelled".into()); }
+            if super::portable::diamond(&staged, &request.home)? {
+                let _ = std::fs::remove_file(&staged);
+                notice("Mouse Tweaks · Đã bật bộ điều khiển iOS. Mở lại trò chơi.", true);
+                return Ok(());
+            }
+            super::portable::prepare(&staged)?;
+            if let Some(status) = super::portable::native_file(&staged,&request.home)? {
+                let _ = std::fs::remove_file(&staged);
+                imported(if status == 3 { "Punchy · Đã cài chuyển động tay. Mở lại ứng dụng." } else if status == 8 { "Đã bật mod tích hợp" } else { "Đã bật tiện ích iOS tương đương" },request.kind);
+                return Ok(());
+            }
+            super::portable::validate_content(&staged)?;
+        }
         let native_shader = content_files::validate(&staged, request.kind, &name, || {
             CANCEL.load(Ordering::Relaxed)
         })?;
@@ -593,6 +609,11 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
             );
         } else {
             std::fs::rename(&staged, &target)?;
+            #[cfg(target_os="ios")]
+            if request.kind == Kind::Mods && super::portable::enable_content(&target)? {
+                imported("Đã cài và bật gói nội dung · Play",request.kind);
+                return Ok(());
+            }
             imported(
                 format!(
                     "Imported {} into {}. Enable it in game settings.",
@@ -668,11 +689,13 @@ pub fn resolve(choice: Choice) {
             }
         }
         std::fs::rename(&c.staged, &c.target)?;
+        #[cfg(target_os="ios")]
+        if c.kind == Kind::Mods {super::portable::enable_content(&c.target)?;}
         Ok(())
     })();
     match result {
         Ok(()) => imported(
-            "Import completed. Enable it in Installed or game settings.",
+            "Import completed. Check selection in Installed.",
             c.kind,
         ),
         Err(e) => {

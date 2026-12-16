@@ -70,6 +70,8 @@ fn pack_files(world_tables: &Option<WorldTables>) -> horizon_world::loot::PackOv
     }
 }
 include!(concat!(env!("OUT_DIR"), "/game_modules.rs"));
+#[cfg(target_os = "ios")]
+pub(crate) use native_builds_ios::built_mods as ios_bundled_mods;
 /// Installs the dispatcher of each injection point a mod listens at as its function's entry,
 /// once the points are sealed. The prebuilt game's staging pass writes the call; a build without
 /// points has none to arm.
@@ -4422,6 +4424,8 @@ impl Game<'_> {
             return Ok(());
         }
         if self.mining.as_ref().is_none_or(|m| m.pos != hit.pos) {
+            #[cfg(target_os="ios")]
+            self.local_auto_tool(hit.pos);
             self.attack_block(hit.pos)?;
             self.mining = Some(Mining {
                 pos: hit.pos,

@@ -1803,6 +1803,31 @@ impl Game<'_> {
         self.list_native_builds_row();
         self.sync_native_switches();
         let built = self.mods.native.built();
+        #[cfg(target_os="ios")]
+        {
+            // Compare the actual host registry with IPA metadata, not download receipts.
+            let advertised = crate::game::ios_bundled_mods();
+            let mut enabled = 0;
+            for m in built {
+                let on = !self.settings.mods.disabled.contains(m.id);
+                enabled += usize::from(on);
+                match advertised.iter().find(|(id,_)|id == m.id) {
+                    Some((_,v)) if v == m.version => {},
+                    other => log::warn!("[Mods] stage=registry id={} host={} metadata={} reason=inventory_mismatch",m.id,m.version,other.map_or("missing",|(_,v)|v.as_str())),
+                }
+            }
+            for (id,version) in &advertised {
+                if !built.iter().any(|m| m.id == id.as_str()) {
+                    log::warn!("[Mods] stage=registry id={id} metadata={version} host=missing action=check_package");
+                }
+            }
+            log::info!("[Mods] stage=start native={} enabled={enabled} metadata={} adapters={:#x}",built.len(),advertised.len(),self.settings.extras.local_tools);
+            for id in ["connected_textures","sound_physics","freecam","freelook","footsteps","treefall","horizon_physics","punchy"] {
+                let version = built.iter().find(|m|m.id == id).map_or("absent",|m|m.version);
+                let state = if version == "absent" {"unavailable"} else if self.settings.mods.disabled.contains(id) {"disabled"} else {"enabled"};
+                log::info!("[Mods] id={id} native={version} state={state}");
+            }
+        }
         let built_mods = native_mods_detail(built);
         if let Some(list) = built_mods {
             mod_api::content::crash::set_detail("Native Mods", list);

@@ -24,10 +24,7 @@ pub fn source_only_mod(project: &Project) -> bool {
 pub fn native_unsupported(project: &Project) -> bool {
     #[cfg(target_os = "ios")]
     {
-        use horizon_client::mod_builds;
-        source_only_mod(project) && !mod_builds::older().contains_key(&project.id)
-            && !(mod_builds::sdk_version(&project.id).is_some()
-                && mod_builds::buildable_known().contains(&project.id))
+        source_only_mod(project) && !super::portable::available(&project.id)
     }
     #[cfg(not(target_os = "ios"))]
     { source_only_mod(project) && !native_mods_load() }
@@ -814,6 +811,7 @@ fn package_mod_id(path: &Path, file_name: &str) -> String {
     let stem = file_name
         .strip_suffix(".hmod")
         .or_else(|| file_name.strip_suffix(".hnmod"))
+        .or_else(|| file_name.strip_suffix(".dmod"))
         .or_else(|| file_name.strip_suffix(".jar"))
         .unwrap_or(file_name);
     let manifest = || -> Option<String> {
@@ -971,8 +969,8 @@ impl Catalog {
                     crate::ha_launcher::client::content_files::Kind::Packs => "PACK",
                     crate::ha_launcher::client::content_files::Kind::Shaders => "SHADER",
                 };
-                let ext_tag = if name.ends_with(".hmod") {
-                    "Horizon Mod (.hmod)"
+                let ext_tag = if kind == crate::ha_launcher::client::content_files::Kind::Mods && kind.accepts(&name) {
+                    "Horizon Mod"
                 } else if name.ends_with(".jar") {
                     "Java Mod (.jar)"
                 } else if name.ends_with(".hshader") {
@@ -985,6 +983,8 @@ impl Catalog {
                 let subtitle = format!("{ext_tag}  •  {}  •  {name}", format_file_size(size_bytes));
                 let clean_title = name
                     .strip_suffix(".hmod")
+                    .or_else(|| name.strip_suffix(".hnmod"))
+                    .or_else(|| name.strip_suffix(".dmod"))
                     .or_else(|| name.strip_suffix(".jar"))
                     .or_else(|| name.strip_suffix(".hshader"))
                     .or_else(|| name.strip_suffix(".zip"))
@@ -1030,7 +1030,7 @@ impl Catalog {
             let subtitle = format!(
                 "{} ({})  •  {}  •  {}",
                 if cfg!(target_os = "ios") && e.file.starts_with("horizon-native-mods/") {
-                    "Native · kiểm tra Build trong game"
+                    "Gói native · cần chức năng tương thích"
                 } else { "Mod Package" },
                 e.number,
                 format_file_size(size_bytes),
@@ -1093,6 +1093,39 @@ impl Catalog {
                 });
             }
         }
+        #[cfg(target_os="ios")]
+        {
+            use super::portable::{ADAPTERS, switches, bundled};
+            let bits = crate::extras::Extras::load(&game).local_tools;
+            for &(id,_,mask) in ADAPTERS {
+                if super::portable::fallback(id).is_none() {continue;}
+                if bits & mask != 0 {self.bundled_enabled.insert(id.to_owned());}
+                else {self.bundled_enabled.remove(id);}
+            }
+            for (id,version) in bundled() {
+                // Native rows default ON unless explicitly disabled (ModList::is_on).
+                let enabled = !on.disabled.contains(id);
+                if enabled { self.bundled_enabled.insert(id.clone()); }
+                if let Some(row) = self.local.iter_mut().find(|row| row.mod_id == *id) {
+                    row.enabled = enabled;
+                    row.subtitle = format!("Horizon · {version} · Tích hợp");
+                    continue;
+                }
+                self.local.push(LocalItem {
+                    kind: crate::ha_launcher::client::content_files::Kind::Mods, file: format!("builtin:{id}"),
+                    title: id.replace('_'," "), enabled,
+                    size_bytes: 0, badge: "iOS", subtitle: format!("Horizon · {version} · Tích hợp"), mod_id:id.clone(),
+                });
+            }
+            for (id,mask,vi) in switches() {
+                self.local.push(LocalItem {
+                    kind: crate::ha_launcher::client::content_files::Kind::Mods, file: format!("adapter:{id}"),
+                    title: id.replace('_'," "), enabled: bits & mask != 0,
+                    size_bytes:0, badge:"iOS", subtitle:format!("{vi} · Tiện ích tương đương"),mod_id:id.into(),
+                });
+            }
+        }
+        #[cfg(not(target_os="ios"))]
         // Include enabled built-in Horizon mods (ANDROID_BUNDLED) in Installed > Mods.
         for &(b_id, b_title, b_desc) in &crate::ha_launcher::client::mod_list::ANDROID_BUNDLED {
             if on.enabled.contains(b_id) && !on.disabled.contains(b_id) {
@@ -1372,6 +1405,10 @@ impl Catalog {
     pub fn download_label(&self, project: &Project) -> Option<String> {
         #[cfg(target_os = "ios")]
         if let Some(label) = pack_queue::label(&self.transfer_home, project) { return Some(label); }
+        #[cfg(target_os="ios")]
+        if source_only_mod(project) && super::portable::available(&project.id) {
+            return self.local.iter().any(|row| row.enabled && row.mod_id == project.id).then(|| "Enabled".into());
+        }
         if native_unsupported(project) {
             return Some("Unsupported".into());
         }
@@ -1802,7 +1839,7 @@ impl Catalog {
                 self.import_native(home);
             } else {
                 self.results.clear();
-                self.status = "Press Import .hmod to download this HTTPS link".into();
+                self.status = "Import HTTPS · HMOD / HNMOD / DMOD / SPA / Punchy".into();
             }
             return;
         }
@@ -1900,16 +1937,15 @@ impl Catalog {
         let url = self.query.trim().to_owned();
         let game = self.config.game_home(home);
         self.downloading = Some((browser::SourceId::Horizon, "https-import".into()));
-        self.downloading_title = "Custom .hmod Package".into();
+        self.downloading_title = "Horizon · HTTPS".into();
         self.downloading_size_mib = 2.4;
         self.paused.store(false, Ordering::Relaxed);
         self.cancelled.store(false, Ordering::Relaxed);
         *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.15;
         let progress = self.progress.clone();
-        self.job("Downloading sandboxed .hmod over HTTPS...", move || {
+        self.job("Downloading mod over HTTPS…", move || {
             use std::io::Read;
-            let mut bytes = Vec::new();
-            ureq::AgentBuilder::new()
+            let mut reader = ureq::AgentBuilder::new()
                 .https_only(true)
                 .timeout_connect(std::time::Duration::from_secs(20))
                 .timeout_read(std::time::Duration::from_secs(90))
@@ -1918,25 +1954,54 @@ impl Catalog {
                 .call()
                 .map_err(|e| e.to_string())?
                 .into_reader()
-                .take(32 * 1024 * 1024 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|e| e.to_string())?;
-            if bytes.len() > 32 * 1024 * 1024 {
-                return Err("Horizon mod exceeds 32 MiB".into());
-            }
-            *progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.85;
+                .take(32 * 1024 * 1024 + 1);
             let dir = game.join("horizon-mods");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let stage = dir.join("import.partial");
-            std::fs::write(&stage, bytes).map_err(|e| e.to_string())?;
             let result = (|| {
+                // Stream to the private staging file, not a second archive-sized allocation.
+                let mut out = std::fs::File::create(&stage).map_err(|e|e.to_string())?;
+                let size = std::io::copy(&mut reader,&mut out).map_err(|e|e.to_string())?;
+                drop(out);
+                if size > 32 * 1024 * 1024 {return Err("Horizon mod exceeds 32 MiB".into());}
+                *progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.85;
+                #[cfg(target_os = "ios")]
+                {
+                    if super::portable::diamond(&stage, &game)? {
+                        *progress.lock().unwrap_or_else(|e| e.into_inner()) = 1.0;
+                        return Ok(Reply::Done("Mouse Tweaks · iOS adapter enabled. Restart the game.".into(),
+                            crate::ha_launcher::client::content_files::Kind::Mods));
+                    }
+                    super::portable::prepare(&stage)?;
+                    if let Some(status) = super::portable::native_file(&stage,&game)? {
+                        *progress.lock().unwrap_or_else(|e| e.into_inner()) = 1.0;
+                        let msg = if status == 3 { "Punchy · Đã cài chuyển động tay. Mở lại ứng dụng." } else if status == 8 { "Đã bật mod tích hợp" } else { "Đã bật tiện ích iOS tương đương" };
+                        return Ok(Reply::Done(msg.into(),crate::ha_launcher::client::content_files::Kind::Mods));
+                    }
+                    if super::portable::validate_content(&stage).is_err() {
+                        let spa = crate::mobs::spa::valid_archive(&stage);
+                        if (spa || crate::mobs::punchy_motion::valid_archive(&stage))
+                            && super::portable::import_motion(&game,&stage,spa) {
+                            *progress.lock().unwrap_or_else(|e|e.into_inner()) = 1.0;
+                            let msg = if spa { "SPA · Đã tải dữ liệu chuyển động. Mở lại ứng dụng." }
+                                else { "Punchy · Bật chuyển động tay và mở lại ứng dụng." };
+                            return Ok(Reply::Done(msg.into(),crate::ha_launcher::client::content_files::Kind::Mods));
+                        }
+                        return Err("Không nhận ra gói nội dung hoặc dữ liệu chuyển động được hỗ trợ.".into());
+                    }
+                }
                 let package = horizon_mod_package::Package::read(&stage)?;
                 let destination = dir.join(format!("{}.hmod", package.manifest.id));
                 if destination.exists() {
                     std::fs::copy(&destination, destination.with_extension("hmod.previous"))
                         .map_err(|e| e.to_string())?;
                 }
-                std::fs::rename(&stage, destination).map_err(|e| e.to_string())?;
+                std::fs::rename(&stage, &destination).map_err(|e| e.to_string())?;
+                #[cfg(target_os="ios")]
+                if super::portable::enable_content(&destination)? {
+                    *progress.lock().unwrap_or_else(|e|e.into_inner()) = 1.0;
+                    return Ok(Reply::Done("Đã cài và bật gói nội dung · Play".into(),crate::ha_launcher::client::content_files::Kind::Mods));
+                }
                 *progress.lock().unwrap_or_else(|e| e.into_inner()) = 1.0;
                 Ok(Reply::Done(
                     format!(
@@ -1956,7 +2021,18 @@ impl Catalog {
         };
 
         if native_unsupported(&project) {
-            self.status = "Không có bản build tương thích cho mod native này.".into();
+            self.status = "Chưa có chức năng tương thích trên iOS.".into();
+            return;
+        }
+        #[cfg(target_os="ios")]
+        if source_only_mod(&project) && !self.busy() {
+            let game = self.config.game_home(home);
+            self.status = match super::portable::activate(&game,&project.id,None) {
+                Ok(8) => "Đã bật mod tích hợp · Play".into(),
+                Ok(_) => "Đã bật tiện ích iOS tương đương · Play".into(),
+                Err(e) => e,
+            };
+            self.refresh(home);
             return;
         }
         if self.busy() || self.download_label(&project).is_some() {
@@ -2045,7 +2121,7 @@ impl Catalog {
             }
             Ok(Reply::Done(
                 if native && cfg!(target_os = "ios") {
-                    format!("{}: đã tải mã native, chưa chạy. Vào game → Options → Mods → Build rồi cài IPA mới.",project.title)
+                    format!("{}: gói nguồn không tự chạy. Kiểm tra trạng thái trong Horizon Mods.",project.title)
                 } else if cfg!(target_os = "ios") && project.kind == Kind::Mod && !native {
                     format!("{}: đã cài. Đóng hẳn Starling rồi mở lại đúng profile để nạp mod.",project.title)
                 } else if native {
@@ -2069,6 +2145,14 @@ impl Catalog {
             return;
         };
         let game = self.config.game_home(home);
+        #[cfg(target_os="ios")]
+        if let Some(id) = item.file.strip_prefix("adapter:") {
+            if let Some(&(_,_,mask)) = super::portable::ADAPTERS.iter().find(|&&(key,_,_)| key == id) {
+                self.status = super::portable::set_tool(&game,mask,!item.enabled).map_or_else(|e|e,|()|"Đã lưu · Play".into());
+                self.refresh(home);
+            }
+            return;
+        }
         let path = game.join("options.txt");
         let mut settings = crate::ha_launcher::client::settings::Settings::load(&path);
         match item.kind {
@@ -2130,6 +2214,13 @@ impl Catalog {
         };
         let game = self.config.game_home(home);
         let result = (|| -> Result<(), String> {
+            #[cfg(target_os="ios")]
+            if let Some(id) = item.file.strip_prefix("adapter:") {
+                if let Some(&(_,_,mask)) = super::portable::ADAPTERS.iter().find(|&&(key,_,_)|key == id) {
+                    super::portable::set_tool(&game,mask,false)?;
+                }
+                return Ok(());
+            }
             if let Some(bid) = item.file.strip_prefix("builtin:") {
                 let mut on = crate::ha_launcher::client::mod_list::ModList::load(&game);
                 on.enabled.remove(bid);
@@ -2162,6 +2253,7 @@ impl Catalog {
                 let id = id
                     .strip_suffix(".hmod")
                     .or_else(|| id.strip_suffix(".hnmod"))
+                    .or_else(|| id.strip_suffix(".dmod"))
                     .or_else(|| id.strip_suffix(".jar"))
                     .unwrap_or(id);
                 on.enabled.remove(id);
@@ -2209,6 +2301,8 @@ impl Catalog {
                 if let Some(id) = item
                     .file
                     .strip_suffix(".hmod")
+                    .or_else(|| item.file.strip_suffix(".hnmod"))
+                    .or_else(|| item.file.strip_suffix(".dmod"))
                     .or_else(|| item.file.strip_suffix(".jar"))
                 {
                     on.enabled.remove(id);

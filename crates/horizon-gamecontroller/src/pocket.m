@@ -241,7 +241,7 @@ static void tone(int kind) {
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event { self.state=UIGestureRecognizerStateFailed; }
 - (void)reset { self.serial++; [super reset]; }
 @end
-static void invalidate(void) { [templates removeAllObjects]; hp_track(0,1); [pointer removeFromSuperview]; pointer=nil; }
+static void invalidate(void) { shownRole=-1; [pointer.layer removeAllAnimations]; [templates removeAllObjects]; hp_track(0,1); [pointer removeFromSuperview]; pointer=nil; }
 static void editRole(UIViewController *parent,NSInteger role);
 @interface HPGallery : UIViewController <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSArray<NSString *> *files;
@@ -279,7 +279,7 @@ static void editRole(UIViewController *parent,NSInteger role);
 }
 - (void)show {
     self.label.text=[NSString stringWithFormat:@"%@   ·   Ảnh %ld / %ld",[self name:self.selected],(long)self.index+1,(long)self.files.count];
-    loadImage(self.preview,self.files[self.index]);
+    if (!loadImage(self.preview,self.files[self.index])) self.label.text=@"Không đọc được ảnh trong thư viện";
 }
 - (void)choose:(UIButton *)sender {
     self.selected=sender.tag;
@@ -303,7 +303,7 @@ static void editRole(UIViewController *parent,NSInteger role);
 }
 - (void)edit { editRole(self,self.selected); }
 - (void)assignAll:(BOOL)all {
-    if (self.index<0) { [self next]; self.label.text=@"Chọn ảnh bằng ‹  › rồi nhấn Gán"; return; }
+    if (self.index<0) { self.label.text=@"Chọn ảnh bằng ‹  › hoặc + Ảnh rồi nhấn Gán"; return; }
     NSData *data=[NSData dataWithContentsOfFile:self.files[self.index]];
     if (!self.preview.image || !data.length || data.length>(64u << 20)) { self.label.text=@"Không đọc được ảnh"; return; }
     BOOL ok=YES;
@@ -373,7 +373,7 @@ static void editRole(UIViewController *parent,NSInteger role);
     [self.preview setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
     [self.preview setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     [NSLayoutConstraint activateConstraints:@[[stack.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],[stack.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],[stack.widthAnchor constraintEqualToAnchor:safe.widthAnchor multiplier:.94],[self.tiles.heightAnchor constraintEqualToConstant:66],[stage.heightAnchor constraintEqualToAnchor:safe.heightAnchor multiplier:.39],[buttons.heightAnchor constraintEqualToConstant:42]]];
-    if (self.files.count) [self show]; else [self choose:(UIButton *)self.tiles.arrangedSubviews.firstObject];
+    [self choose:(UIButton *)self.tiles.arrangedSubviews.firstObject];
 }
 @end
 static void installObserver(UIWindow *w) {
@@ -509,6 +509,11 @@ int hp_ui(int action,const char *path) {
             gallery.files=paths; gallery.index=(NSInteger)paths.count-1; gallery.modalPresentationStyle=UIModalPresentationFullScreen;
             [w.rootViewController presentViewController:gallery animated:YES completion:nil]; break;
         }
+        case 30:
+            for (NSString *role in roles()) {
+                [NSUserDefaults.standardUserDefaults removeObjectForKey:[@"hpPoint-" stringByAppendingString:role]];
+            }
+            invalidate(); break;
         case 6: invalidate(); break;
         case 7: gameWindow=w; invalidate(); break;
         case 8: invalidate(); [gameWindow makeKeyAndVisible]; gameWindow=nil; break;
@@ -741,4 +746,17 @@ void hp_pack_transfer(int delta) {
             if (old != UIBackgroundTaskInvalid) [app endBackgroundTask:old];
         }
     });
+}
+
+#import <SafariServices/SafariServices.h>
+// No JavaScript bridge into the game or its documents. Only the configured HTTPS origin.
+int hp_support(const char *address) {
+    if (!address || !NSThread.isMainThread) return 0;
+    NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address]];
+    UIViewController *root = window().rootViewController;
+    if (![url.scheme isEqualToString:@"https"] || !url.host.length || url.user || url.password ||
+        !root || root.presentedViewController) return 0;
+    SFSafariViewController *sheet = [[SFSafariViewController alloc] initWithURL:url];
+    [root presentViewController:sheet animated:YES completion:nil];
+    return 1;
 }

@@ -696,6 +696,15 @@ fn params(m: &Mob, s: &State, frame: &Frame, rule_index: f32, slots: &mut [f32])
             HurtTime => m.hurt_time.max(0) as f32,
             DeathTime => m.death_time.max(0) as f32,
             PosX => m.position.x as f32,
+            // FA+Player compares pos_y with var.pre_posy every render frame.
+            // A tick-only value looks like a levelling-off between physics ticks.
+            PosY if m.extra.local_jump_input.is_some() && !glide_pose && !m.extra.creative_flight
+                && !m.extra.passenger && !m.on_ground => {
+                let dy = m.position.y - m.previous.y;
+                if dy.abs() <= 2.0 {
+                    (m.previous.y + dy * f64::from(s.partial.clamp(0.,1.))) as f32
+                } else { m.position.y as f32 }
+            }
             PosY => m.position.y as f32,
             PosZ => m.position.z as f32,
             // EMF's getEntityRX/RY: radians, lerped within the tick (`Mth.rotLerp`) from the
@@ -1078,6 +1087,24 @@ mod tests {
             swing: 0.0,
             baby: false,
             partial: 0.0,
+        }
+    }
+
+    #[test]
+    fn local_jump_height_changes_between_ticks() {
+        let model = bone("root", vec![]);
+        let animation = animate(&model, &[("root.tx", "pos_y")]);
+        let mut m = mob();
+        m.extra.local_jump_input = Some(false);
+        m.on_ground = false;
+        let mut state = still();
+        for (from,to,partial,height) in [(1.,1.5,0.25,1.125),(1.,1.5,0.75,1.375),(1.5,1.,0.75,1.125)] {
+            m.previous.y = from;
+            m.position.y = to;
+            state.partial = partial;
+            let mut poses = Poses::new(&model);
+            animation.run_in(&Frame::default(), &m, &state, &mut poses);
+            assert_eq!(poses.get("root")[0],height);
         }
     }
 

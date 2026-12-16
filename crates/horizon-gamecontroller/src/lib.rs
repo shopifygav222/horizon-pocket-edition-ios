@@ -1365,6 +1365,7 @@ pub mod pocket {
         fn hp_track(token: u64, gain: f32);
         fn hp_cursor(x: f32, y: f32, size: f32, hx: f32, hy: f32) -> i32;
         fn hp_process_time() -> f64;
+        fn hp_support(address: *const c_char) -> i32;
         fn hp_metrics(out: *mut u64);
         fn hp_cores() -> i32;
         fn hp_pack_transfer(delta: i32);
@@ -1461,6 +1462,11 @@ pub mod pocket {
             };
             format!("iPhone {model} ({id})")
         })
+    }
+    pub fn open_support(address: &str) -> bool {
+        let Ok(address) = CString::new(address) else { return false; };
+        // SAFETY: UIKit entry checks the main thread and copies the live string synchronously.
+        unsafe { hp_support(address.as_ptr()) != 0 }
     }
     pub fn metal_metrics() -> [u64; 5] {
         let mut values = [u64::MAX; 5];

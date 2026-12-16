@@ -294,6 +294,7 @@ const FORK_SERVICE: &str = "https://horizon-pe-mod-builds.vetcuongje.workers.dev
 
 /// The service's address, without a slash at its end; None when this build has none.
 pub fn service() -> Option<&'static str> {
+    if cfg!(target_os = "ios") { return None; }
     address(Some(FORK_SERVICE)).or_else(|| address(BUILT_WITH))
 }
 

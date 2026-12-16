@@ -125,7 +125,9 @@ jobs:
   # repository at a pinned commit: here it comes from this repository's cache, else from what
   # native-tool-keep.yml kept of it, so a build does not need that repository to be there.
   stage:
-    if: ${{ inputs.mods }}
+    # A manually delivered Mods IPA must not silently ship with zero native mods.
+    # Explicit lists and builds requested by the service keep their own selection.
+    if: ${{ inputs.mods || (github.event_name == 'workflow_dispatch' && inputs.deliver && inputs.edition == 'shared-worlds-mods' && !inputs.catalog_mods && !inputs.artifact && inputs.runner != 'compile-check') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -139,7 +141,7 @@ jobs:
       # First, so a mod id that isn't one stops the run in seconds.
       - name: Fetch and check the native mods
         env:
-          MODS: ${{ inputs.mods }}
+          MODS: ${{ inputs.mods || 'connected_textures footsteps freecam freelook bridgingmod_pe horizon_physics punchy zoom' }}
         run: |
           set -euo pipefail -f
           # The registry is asked only for a mod that is not in native-mods/: without it, those are all there are.
@@ -315,15 +317,15 @@ jobs:
           # Keep what compiled even when the game itself did not, so the next run starts there.
           cache-on-failure: true
           # A build with mods reads the plain build's cache and keeps none of its own.
-          save-if: ${{ !inputs.mods && !inputs.catalog_mods }}
+          save-if: ${{ needs.stage.result == 'skipped' && !inputs.catalog_mods }}
       # The source with the older-format native mods applied, as the `stage` job left it.
       - uses: actions/download-artifact@v4
-        if: ${{ inputs.mods }}
+        if: ${{ needs.stage.result == 'success' }}
         with:
           name: staged-source
           path: ${{ runner.temp }}/staged
       - name: Take the source with the native mods applied
-        if: ${{ inputs.mods }}
+        if: ${{ needs.stage.result == 'success' }}
         run: |
           set -euo pipefail
           # Every file of the checkout goes first: the stage moves and drops some.
@@ -588,15 +590,15 @@ jobs:
         with:
           shared-key: ios-${{ env.IOS_TARGET }}
           cache-on-failure: true
-          save-if: ${{ !inputs.mods && !inputs.catalog_mods }}
+          save-if: ${{ needs.stage.result == 'skipped' && !inputs.catalog_mods }}
       # The source with the older-format native mods applied, as the `stage` job left it.
       - uses: actions/download-artifact@v4
-        if: ${{ inputs.mods }}
+        if: ${{ needs.stage.result == 'success' }}
         with:
           name: staged-source
           path: ${{ runner.temp }}/staged
       - name: Take the source with the native mods applied
-        if: ${{ inputs.mods }}
+        if: ${{ needs.stage.result == 'success' }}
         run: |
           set -euo pipefail
           # Every file of the checkout goes first: the stage moves and drops some.

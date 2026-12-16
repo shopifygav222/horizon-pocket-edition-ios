@@ -122,7 +122,7 @@ enum Act {
     /// Asks to remove the Installed view's row.
     RemoveLocal(usize),
     /// Turns off the Installed view's row: a native mod compiled into the app.
-    TurnOff(usize),
+    ToggleLocalMod(usize),
     /// Horizon PE: lists the Mods shelf's mods of one kind, or all of them.
     Kinds(Kinds),
     /// Horizon PE: opens the row's own page, and leaves it.
@@ -187,6 +187,9 @@ fn older_of(project: &Project) -> Option<&'static horizon_client::mod_builds::Ol
 
 /// Horizon PE: what an older-format mod's page says of it: how long a build with it takes.
 fn older_note(older: &horizon_client::mod_builds::Older) -> String {
+    if cfg!(target_os = "ios") {
+        return "Native archive: only bundled code or a supported local adapter can run. Use Launcher > Mods > Import file. No online builds.".into();
+    }
     use horizon_client::mod_builds::{FULL_MINUTES, USUAL_MINUTES};
     if older.hnmod {
         let minutes = if older.full {
@@ -346,8 +349,7 @@ struct PageText {
 
 /// Horizon PE: what the page of a native mod says when it is compiled into this app.
 fn built_in_note() -> &'static str {
-    "Native mod: it is built into this app already, so there is nothing to install. To stop \
-     it, turn it off in Options > Mods; the next build without it takes it out."
+    "Built into this app. Enable or disable in Options > Mods."
 }
 
 /// Horizon PE: whether `project` is a native mod compiled into this app.
@@ -370,8 +372,7 @@ fn kind_note(native: bool) -> &'static str {
         "Content mod: it adds content and changes none of the game's code. It loads the next \
          time you start the game."
     } else if cfg!(target_os = "ios") {
-        "Native mod: it changes the game's code, so it plays only once it is built into the \
-         app. After installing it, press Build at the top of the Mods page."
+        "Native mod: requires a matching implementation in this IPA or a local adapter. No online builds."
     } else {
         "Native mod: it changes the game's code, so it plays only once it is compiled. After \
          installing it, press Compile on its row of the Mods page."
@@ -411,6 +412,13 @@ fn page_lines(
         } else {
             kind_note(starling_catalog::is_native_mod(project)).to_owned()
         };
+        #[cfg(target_os="ios")]
+        let note = if starling_catalog::is_native_mod(project) && !compiled_in(card,project) {
+            match crate::ha_launcher::portable::description(&project.id,true) {
+                Some(detail) => format!("iOS · Hỗ trợ một phần: {detail}. Không chạy mã native của gói."),
+                None => "Chưa hỗ trợ trong phiên bản iOS này.".to_owned(),
+            }
+        } else {note};
         wrap_into(ui, &mut out, Style::Body, width, &note);
         out.push(gap.clone());
     }
@@ -693,6 +701,7 @@ fn meta_line(project: &Project) -> String {
 /// Something in a shelf's folders, as the Installed view lists it.
 #[derive(Clone, Debug, PartialEq)]
 struct Local {
+    enabled: bool,
     /// Its path from the game folder (`resourcepacks/Faithful.zip`); empty for a native mod
     /// compiled into the app, which has no file here.
     file: String,
@@ -727,10 +736,7 @@ fn built_in(id: &str) -> bool {
 /// the next build, and turning it off is the way to stop it without one.
 fn removal_note(native_id: Option<&str>) -> String {
     match native_id {
-        Some(id) if built_in(id) => "It is compiled into this app: removing it turns it off now, \
-            and it leaves the app with your next build (Options > Mods > Build on GitHub). Rather \
-            not rebuild? Cancel, and turn it off in Options > Mods instead."
-            .to_owned(),
+        Some(id) if built_in(id) => "This turns off the built-in mod. You can enable it again in Options > Mods.".to_owned(),
         _ => "This deletes its file from your game folder. You can install it again from here."
             .to_owned(),
     }
@@ -738,10 +744,7 @@ fn removal_note(native_id: Option<&str>) -> String {
 
 /// What removing a native mod compiled into the app says once it is done.
 fn removed_built_in(title: &str) -> String {
-    format!(
-        "{title} was removed and turned off. It stays in this app until your next build: \
-         Options > Mods > Build on GitHub."
-    )
+    format!("{title} is off. Its implementation stays in this app.")
 }
 
 /// A size in words.
@@ -830,6 +833,7 @@ fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
                 "added by you"
             };
             items.push(Local {
+                enabled: false,
                 file,
                 title,
                 about: format!("{what}, {from}."),
@@ -840,6 +844,19 @@ fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
         }
     }
     if shelf == Shelf::Mods {
+        let selection = horizon_client::mod_list::ModList::load(home);
+        #[cfg(target_os="ios")]
+        {
+            let bits = horizon_client::extras::Extras::load(home).local_tools;
+            for (id,mask,description) in crate::ha_launcher::portable::switches() {
+                items.push(Local {
+                    file: String::new(), title: id.replace('_'," "),
+                    about: format!("iOS · Hỗ trợ một phần: {description}"),
+                    entry: None, mod_id: Some(id.to_owned()), native: false,
+                    enabled: bits & mask != 0,
+                });
+            }
+        }
         for (id, version) in built_in_mods() {
             let listed = items
                 .iter()
@@ -848,9 +865,8 @@ fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
                 items.push(Local {
                     file: String::new(),
                     title: format!("{id} {version}"),
-                    about: "Native mod compiled into this app. Turning it off stops it now; \
-                            the next build without it takes it out."
-                        .to_owned(),
+                    enabled: !selection.disabled.contains(&id),
+                    about: "iOS · Built into this app".to_owned(),
                     entry: None,
                     mod_id: Some(id),
                     native: true,
@@ -1054,13 +1070,7 @@ fn button(
 /// What to do next, after an install.
 fn done_notice(done: Done, title: &str) -> String {
     match done {
-        // iOS compiles it into the app on GitHub (native_builds_ios.rs), from the Mods page's top.
-        Done::NativeMod if cfg!(target_os = "ios") => {
-            format!(
-                "{title} is added. Closing the catalog opens the Mods page: press Build at its \
-                 top to play with it."
-            )
-        }
+        Done::NativeMod if cfg!(target_os = "ios") => format!("{title}: check its switch in Options > Mods."),
         Done::NativeMod => {
             format!("{title} is in. Close this and press Compile on its row to play with it.")
         }
@@ -1446,7 +1456,7 @@ fn draw_local_list(
         ];
         let index = card.local.iter().position(|l| l == item).unwrap_or(i);
         let (word, act) = if item.file.is_empty() {
-            ("Turn off", Act::TurnOff(index))
+            (if item.enabled { "Turn off" } else { "Turn on" }, Act::ToggleLocalMod(index))
         } else {
             ("Remove", Act::RemoveLocal(index))
         };
@@ -1835,20 +1845,35 @@ impl Game<'_> {
 
     /// The Installed view's Turn off: a native mod compiled into the app stops now, and the
     /// Mods page offers the build without it.
-    fn turn_off_local(&mut self, item: &Local) {
+    fn toggle_local_mod(&mut self, item: &Local) {
         let Some(id) = &item.mod_id else {
             return;
         };
-        self.settings.mods.disabled.insert(id.clone());
+        #[cfg(target_os="ios")]
+        if !item.native {
+            let Some(mask) = crate::ha_launcher::portable::fallback(id) else {return};
+            if let Err(e) = crate::ha_launcher::portable::set_tool(&Self::game_dir(),mask,!item.enabled) {
+                self.catalog.notice = Some((e,true));
+                return;
+            }
+            if item.enabled { self.settings.extras.local_tools &= !mask; }
+            else { self.settings.extras.local_tools |= mask; }
+            self.mobile.controls.local_sprint = self.settings.extras.local_tools & horizon_client::extras::local::TOGGLE_SPRINT != 0;
+            self.refresh_installed();
+            self.catalog.notice = Some((format!("{} · {}",item.title,if item.enabled {"Tắt"} else {"Bật"}),false));
+            return;
+        }
+        if item.enabled {
+            self.settings.mods.disabled.insert(id.clone());
+            self.settings.mods.enabled.remove(id);
+        } else {
+            self.settings.mods.disabled.remove(id);
+            self.settings.mods.enabled.insert(id.clone());
+        }
         self.settings.mods.save(&Self::game_dir());
+        self.sync_native_switches();
         self.refresh_mods_page(None);
-        self.catalog.notice = Some((
-            format!(
-                "{} is off. It stays in the app until a build without it.",
-                item.title
-            ),
-            false,
-        ));
+        self.catalog.notice = Some((format!("{} · {}",item.title,if item.enabled {"Off"} else {"On"}),false));
         self.refresh_installed();
     }
 
@@ -2271,6 +2296,32 @@ impl Game<'_> {
         let everything = card.everything;
         let home = Self::game_dir();
         let title = project.title.clone();
+        // Native catalog entries select local features only. Do not install an
+        // unusable source archive and label the download as a working mod.
+        #[cfg(target_os="ios")]
+        if starling_catalog::is_native_mod(&project) {
+            let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            state.installing = None;
+            state.line.clear();
+            drop(state);
+            let id = project.id.as_str();
+            if card.built.contains(id) {
+                card.notice = Some((format!("{title} · Options > Mods"),false));
+            } else if let Some(mask) = crate::ha_launcher::portable::fallback(id) {
+                let description = crate::ha_launcher::portable::description(id,true).unwrap_or(id);
+                card.notice = Some(match crate::ha_launcher::portable::set_tool(&home,mask,true) {
+                    Ok(()) => {
+                        self.settings.extras.local_tools |= mask;
+                        self.mobile.controls.local_sprint = self.settings.extras.local_tools & horizon_client::extras::local::TOGGLE_SPRINT != 0;
+                        (format!("{title} · Đã bật một phần: {description}. Tắt trong Installed."),false)
+                    }
+                    Err(error) => (error,true),
+                });
+            } else {
+                card.notice = Some((format!("{title} · Chưa hỗ trợ trong bản iOS này. Không tải mã native."),true));
+            }
+            return;
+        }
         let started = std::thread::Builder::new()
             .name("catalog install".into())
             .spawn(move || {
@@ -2520,9 +2571,9 @@ impl Game<'_> {
                 card.removing_note = removal_note(native_id);
                 card.removing_local = item;
             }
-            Act::TurnOff(index) => {
+            Act::ToggleLocalMod(index) => {
                 if let Some(item) = card.local.get(index).cloned() {
-                    self.turn_off_local(&item);
+                    self.toggle_local_mod(&item);
                 }
             }
             Act::Kinds(kinds) => {

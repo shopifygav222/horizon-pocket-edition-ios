@@ -24,7 +24,9 @@ fn read(path: &Path) -> Option<[Action;3]> {
     let file = std::fs::File::open(path).ok()?;
     if file.metadata().ok()?.len() > 8 << 20 { return None; }
     let mut zip = zip::ZipArchive::new(file).ok()?;
-    let entry = zip.by_name("native-mods/punchy/mixins/punchy/engine/data/animations.json").ok()?;
+    let flat = "mixins/punchy/engine/data/animations.json";
+    let name = if zip.by_name(flat).is_ok() {flat} else {"native-mods/punchy/mixins/punchy/engine/data/animations.json"};
+    let entry = zip.by_name(name).ok()?;
     let mut bytes = Vec::new();
     entry.take(3_000_001).read_to_end(&mut bytes).ok()?;
     if bytes.len() > 3_000_000 { return None; }

@@ -30,6 +30,8 @@ pub(crate) mod display;
 pub(crate) mod document_bridge;
 pub(crate) mod document_store;
 pub(crate) mod documents;
+#[cfg(target_os = "ios")]
+pub(crate) mod portable;
 #[cfg(target_os = "android")]
 pub(crate) mod gallery;
 #[cfg(target_os = "ios")]
@@ -218,6 +220,12 @@ pub(crate) mod client {
     /// listed beside the installed ones; Starling's has none.
     pub mod mod_list {
         pub use horizon_client::mod_list::*;
+        pub fn launcher_rows() -> &'static [(&'static str,&'static str,&'static str)] {
+            #[cfg(target_os="ios")]
+            { crate::ha_launcher::portable::rows() }
+            #[cfg(not(target_os="ios"))]
+            { &ANDROID_BUNDLED }
+        }
         pub const ANDROID_BUNDLED: [(&str, &str, &str); 0] = [];
     }
 

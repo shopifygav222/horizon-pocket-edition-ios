@@ -1,6 +1,8 @@
 //! Breaking blocks: a held tool mining a block, `break_block` and the player's break with its drops
 //! (`Block.popResource` for a broken block), the destroy-progress cracks shown to everyone, and a
 //! bundle dropping its content.
+#[cfg(target_os="ios")]
+use horizon_client::extras::local as ios_tools;
 use super::*;
 
 impl Game<'_> {
@@ -38,6 +40,11 @@ impl Game<'_> {
         let outer = self.lan_break_pos.replace(pos);
         let broken = self.with_player_actor(|game| game.break_block_as_player(pos));
         self.lan_break_pos = outer;
+        #[cfg(target_os="ios")]
+        if outer.is_none() && self.lan_acting.is_none() && self.settings.extras.local_tools & ios_tools::BLOCK_COUNTER != 0
+            && matches!(&broken, Ok(true)) {
+            self.extras.mined_blocks = self.extras.mined_blocks.saturating_add(1);
+        }
         broken
     }
 

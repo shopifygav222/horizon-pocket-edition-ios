@@ -3,6 +3,7 @@
 // Copyright (c) 2026 Ludovic Marie and the Horizon contributors.
 // See THIRD_PARTY_NOTICES.md and LICENSE.
 //! Extra desktop keys, a touch keyboard and menu scrolling on Android.
+use horizon_client::extras::local as ios_tools;
 use super::input_trace::InputOrigin;
 use super::*;
 use horizon_client::{
@@ -226,8 +227,11 @@ impl Game<'_> {
             || self.mobile.custom_keys.contains(&KeyCode::ControlLeft)
             || self.mobile.custom_keys.contains(&KeyCode::ControlRight)
     }
-    fn mobile_click_feedback(&mut self) {
-        if std::mem::take(&mut self.mobile.controls.clicked) {
+    fn mobile_click_feedback(&mut self, phase: TouchPhase) {
+        // Drain on every event, even when a swipe activated a custom binding.
+        if std::mem::take(&mut self.mobile.controls.clicked)
+            && (!cfg!(target_os = "ios") || phase == TouchPhase::Started)
+        {
             self.audio.play_button_click();
             self.android_touch_haptic(10);
         }
@@ -499,6 +503,7 @@ impl Game<'_> {
             return;
         }
         self.mobile.loaded = true;
+        self.mobile.controls.local_sprint = cfg!(target_os="ios") && self.settings.extras.local_tools & ios_tools::TOGGLE_SPRINT != 0;
         self.input_used(self.input_mode);
         if let Some(w) = &self.window {
             horizon_client::android_control_theme::set_android_dpi(w.scale_factor() as f32);
@@ -549,9 +554,22 @@ impl Game<'_> {
                 self.settings.max_fps = saved.max_fps;
                 self.settings.vsync = saved.vsync;
                 self.settings.horizon = saved.horizon;
-                self.settings.mods = saved.mods;
+                // Saved selections have no runtime rows, dependency notices or mod panels.
+                // Do not replace the live inventory with an empty parsed ModList.
+                self.settings.mods.enabled = saved.mods.enabled;
+                self.settings.mods.disabled = saved.mods.disabled;
+                self.settings.mods.keys = saved.mods.keys;
+                self.settings.mods.wasm_memory_cap_mib = saved.mods.wasm_memory_cap_mib;
+                self.settings.extras = saved.extras;
+                self.mobile.controls.local_sprint = self.settings.extras.local_tools & ios_tools::TOGGLE_SPRINT != 0;
+                self.sync_native_switches();
+                let previous_reload = self.mods.live;
+                self.switch_mods(true);
+                let content_reload = previous_reload != self.mods.live;
+                log::info!("[Mods] stage=resume disabled={} adapters={:#x} content_reload={content_reload}",
+                    self.settings.mods.disabled.len(),self.settings.extras.local_tools);
                 self.apply_ui_settings();
-                if changed {
+                if changed && !content_reload {
                     log::info!("Launcher return: reloading {} selected packs", self.settings.resource_packs.len());
                     self.reload_packs();
                 }
@@ -632,7 +650,8 @@ impl Game<'_> {
         // The mods' buttons (game/pocket/mod_keys.rs): in the editor while a mod they are for is
         // in the app, and there while one is on.
         use super::mod_keys::{ADD_WAYPOINT, PUSH_TO_TALK, VOICE_MENU, VOICE_MUTE, ZOOM};
-        let zoom_mod = (self.mod_button_built(&ZOOM), self.mod_button_ready(&ZOOM));
+        let local_zoom = cfg!(target_os="ios") && self.settings.extras.local_tools & ios_tools::ZOOM != 0;
+        let zoom_mod = (local_zoom || self.mod_button_built(&ZOOM), local_zoom || self.mod_button_ready(&ZOOM));
         let voice_menu_mod = (
             self.mod_button_built(&VOICE_MENU),
             self.mod_button_ready(&VOICE_MENU),
@@ -810,6 +829,12 @@ impl Game<'_> {
     #[cfg(target_os = "ios")]
     pub(in crate::game) fn draw_pointer_over_cards(&self, b: &mut HudBatch) {
         if !self.title_card_open() { return; }
+        // The full-screen catalog covers the ordinary HUD pass.
+        if self.catalog_open() && self.has_touch() && !self.ui.hide_gui
+            && self.mobile.controls.in_menu && self.mobile.controls.editor.is_none()
+        {
+            self.mobile.controls.draw(b, &self.gui.atlas);
+        }
         if self.input_mode == horizon_client::input_mode::InputMode::KeyboardMouse {
             self.draw_ios_pointer(b);
             return;
@@ -921,6 +946,9 @@ impl Game<'_> {
         id: WindowId,
     ) {
         self.mobile_init();
+        // A previous finger may have left via an early return or a screen switch.
+        #[cfg(target_os = "ios")]
+        { self.mobile.controls.clicked = false; }
         let [w, h] = self.touch_size();
         if self.touch_menu_owns(t.id) {
             self.android_menu_touch(t, events, id);
@@ -961,7 +989,7 @@ impl Game<'_> {
                 matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
             );
             self.settings.touch = self.mobile.controls.settings.clone();
-            self.mobile_click_feedback();
+            self.mobile_click_feedback(t.phase);
             return;
         }
         if t.phase == TouchPhase::Started
@@ -984,7 +1012,7 @@ impl Game<'_> {
                         t.location.x,
                         t.location.y
                     );
-                    self.mobile_click_feedback();
+                    self.mobile_click_feedback(t.phase);
                     return;
                 }
                 Err(e) => {
@@ -1046,10 +1074,15 @@ impl Game<'_> {
             let _ = self.pad_back();
             return;
         }
+        #[cfg(target_os = "ios")]
+        let catalog_button = self.catalog_open() && t.phase == TouchPhase::Started
+            && self.mobile.controls.control_at_point(n);
+        #[cfg(not(target_os = "ios"))]
+        let catalog_button = false;
         let menu_custom = in_menu
             && (self.mobile.controls.owns_pointer(t.id)
                 || (t.phase == TouchPhase::Started && self.mobile.controls.custom_at(n).is_some()));
-        if (menu_custom || inventory_control)
+        if (menu_custom || inventory_control || catalog_button)
             && self.mobile.controls.menu_update(
                 t.id,
                 n,
@@ -1058,7 +1091,7 @@ impl Game<'_> {
             )
         {
             self.android_custom_events();
-            self.mobile_click_feedback();
+            self.mobile_click_feedback(t.phase);
             return;
         }
         if inventory_control
@@ -1144,6 +1177,8 @@ impl Game<'_> {
             t.phase == TouchPhase::Started,
             matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
         );
+        #[cfg(target_os = "ios")]
+        self.mobile_click_feedback(t.phase);
         let turn = horizon_client::android_controls::camera_delta_with_mouse(
             delta,
             w,
@@ -2833,7 +2868,8 @@ impl Game<'_> {
         if let Some(moved) = self.mobile.ui.relative_scroll(t.id, at, t.phase) {
             #[cfg(target_os = "ios")]
             horizon_gamecontroller::pocket::track(0, 1.0);
-            let steps = moved / 18.0;
+            let gain = self.mobile.controls.settings.two_finger_scroll.clamp(0.5, 12.0);
+            let steps = moved * gain / 18.0;
             if steps == 0.0 {
                 return;
             }
@@ -2860,7 +2896,7 @@ impl Game<'_> {
             );
             return;
         }
-        // The catalog covers PRI/SEC, so a trackpad tap must remain usable there.
+        // Keep the existing catalog tap fallback for layouts without PRI/SEC.
         let clicks = !self.mobile.controls.settings.pointer_pri_only || self.catalog_open();
         let position = self.mobile.ui.relative_touch(
             t.id,

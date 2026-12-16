@@ -579,7 +579,7 @@ async function start(request, env, s, api, fetcher, now) {
   }
   if (!asked) asked = await post(WORKFLOW, { ref: tag, inputs: { mods, key } });
   if (asked.status === 404 || asked.status === 422) {
-    return refuse(400, "This app's version has no builds with mods.");
+    return refuse(400, `Release builder unavailable (${asked.status}). Check the mod-build workflow and release tag.`);
   }
   if (!asked.ok) return refuse(502, `GitHub did not start the build (${asked.status}).`);
   await Promise.all([

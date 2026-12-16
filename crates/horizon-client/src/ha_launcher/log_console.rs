@@ -33,6 +33,28 @@ fn tail(path: &std::path::Path) -> std::io::Result<Vec<String>> {
     Ok(lines)
 }
 
+// Classify only when the user opens Issues; evidence is kept in the original line.
+fn issue_hint(line: &str) -> Option<&'static str> {
+    let upper = line.to_ascii_uppercase();
+    let has = |words: &[&str]| words.iter().any(|w| upper.contains(*w));
+    if has(&["JETSAM","OUT OF MEMORY","MEMORY PRESSURE","ALLOCATION FAILED"]) {
+        Some("RAM · thử giảm tầm nhìn và độ phân giải pack")
+    } else if has(&["INVENTORY_MISMATCH","HOST=MISSING","VERSION_MISMATCH","NO_IMPLEMENTATION"]) {
+        Some("Mod · đối chiếu ID và phiên bản với Horizon Mods")
+    } else if has(&["BAD_EXPRESSION","NONFINITE","UNKNOWN_INPUT"]) {
+        Some("Hoạt ảnh · thử tắt từng pack CEM, kiểm tra biểu thức")
+    } else if has(&["NO SPACE LEFT","DISK FULL"]) {
+        Some("Bộ nhớ máy · kiểm tra dung lượng trống")
+    } else if has(&["PANIC","EXC_BAD_ACCESS","SIGABRT","FATAL"]) {
+        Some("Dừng bất thường · lưu ZIP và nhật ký iOS")
+    } else if has(&["TIMED OUT","TIMEOUT","TLS ERROR","CONNECTION RESET"]) {
+        Some("Mạng · kiểm tra kết nối và máy chủ")
+    } else if has(&["WARN","ERROR","INVALID","FAILED","DROPPED="]) {
+        if has(&["METAL","SHADER","GPU"]) {Some("Đồ họa · thử tắt shader để đối chiếu")}
+        else {Some("")}
+    } else {None}
+}
+
 impl Console {
     pub(super) fn copy(&self) {
         if !self.lines.is_empty() { crate::ha_launcher::platform::clipboard_set(&self.lines.join("\n")); }
@@ -43,12 +65,13 @@ impl Console {
     }
     fn update(&mut self) {
         self.offset = 0.;
-        self.lines = self.source.iter().filter(|line| {
-            if !self.warnings { return true; }
-            let upper = line.to_ascii_uppercase();
-            ["WARN","ERROR","INVALID","NONFINITE","PANIC","FAILED","BAD_EXPRESSION","UNKNOWN_INPUT","DROPPED="]
-                .iter().any(|w| upper.contains(*w))
-        }).cloned().collect();
+        self.lines.clear();
+        for (index,line) in self.source.iter().enumerate() {
+            if !self.warnings {self.lines.push(line.clone());continue;}
+            let Some(hint) = issue_hint(line) else {continue};
+            if !hint.is_empty() { self.lines.push(format!("#{} · {hint}",index+1)); }
+            self.lines.push(line.clone());
+        }
     }
     pub(crate) fn scroll(&mut self, delta: f32) {
         self.offset = (self.offset - delta).max(0.);
@@ -93,7 +116,12 @@ impl Console {
         let (tx,rx) = std::sync::mpsc::channel();
         self.pending = Some(rx);
         let _ = std::thread::Builder::new().name("launcher-log-tail".into()).spawn(move || {
-            let _ = tx.send(tail(&path).unwrap_or_default());
+            let lines = match tail(&path) {
+                Ok(lines) => lines,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => vec![format!("ERROR · Không đọc được nhật ký: {}",e.kind())],
+            };
+            let _ = tx.send(lines);
         });
     }
 }
@@ -164,7 +192,11 @@ fn bounded_tail_redacts_and_keeps_newest_lines() {
 fn issues_filter_preserves_snapshot() {
     let mut console = Console { source: vec!["frame".into(), "warn: slow".into(), "ERROR".into(), "player BAD_EXPRESSION".into(), "UNKNOWN_INPUT".into()], ..Default::default() };
     console.filter();
-    assert_eq!(console.lines, ["warn: slow", "ERROR", "player BAD_EXPRESSION", "UNKNOWN_INPUT"]);
+    assert_eq!(console.lines.len(),6);
+    assert!(console.lines[2].contains("Hoạt ảnh"));
+    assert_eq!(console.lines[3],"player BAD_EXPRESSION");
+    assert!(issue_hint("WARN reason=version_mismatch").unwrap().contains("Horizon Mods"));
+    assert!(issue_hint("jetsam").unwrap().contains("RAM"));
     console.filter();
     assert_eq!(console.lines,console.source);
 }

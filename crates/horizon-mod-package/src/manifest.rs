@@ -1438,7 +1438,8 @@ fn check_folder_file(root: &Path, name: &str) -> Result<(), String> {
     check_file(name, mode, || std::fs::File::open(&path)).map_err(|e| e.to_string())
 }
 
-/// The `.hmod` files and mod folders in `dir`, by name.
+/// Portable manifests in the content directory may use mobile/desktop suffixes.
+/// Do not scan legacy native bundles as content in the separate native directory.
 pub fn find(dir: &Path) -> Vec<PathBuf> {
     let Ok(read) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -1446,7 +1447,12 @@ pub fn find(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = read
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "hmod") || p.join(MANIFEST).is_file())
+        .filter(|p| {
+            p.join(MANIFEST).is_file() || p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("hmod") || (dir.ends_with(crate::mod_list::DIR)
+                    && (ext.eq_ignore_ascii_case("hnmod") || ext.eq_ignore_ascii_case("dmod")))
+            })
+        })
         .collect();
     found.sort();
     found

@@ -32,32 +32,10 @@ static CURSOR_RESULT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8:
 #[cfg(target_os = "ios")]
 static MOTION_IMPORT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-#[cfg(target_os = "ios")]
-fn import_motion(home: &std::path::Path, source: &std::path::Path, spa: bool) -> bool {
-    use std::{fs, io::Read};
-    let folder = home.join("animations");
-    let name = if spa { "smooth.jar" } else { "punchy-code.hnmod" };
-    let limit = if spa { 16_u64 << 20 } else { 8_u64 << 20 };
-    let Ok(input) = fs::File::open(source) else { return false };
-    if fs::create_dir_all(&folder).is_err() { return false; }
-    let tmp = folder.join(format!(".{name}.part"));
-    let _ = fs::remove_file(&tmp);
-    let Ok(mut output) = fs::File::create_new(&tmp) else { return false };
-    let copied = std::io::copy(&mut input.take(limit + 1), &mut output);
-    drop(output);
-    let valid = copied.is_ok_and(|n| n <= limit) && if spa {
-        crate::mobs::spa::valid_archive(&tmp)
-    } else {
-        crate::mobs::punchy_motion::valid_archive(&tmp)
-    };
-    if valid && fs::rename(&tmp, folder.join(name)).is_ok() { return true; }
-    let _ = fs::remove_file(tmp);
-    false
-}
+#[cfg(target_os="ios")]
+use crate::ha_launcher::portable::{LOCAL_TOOLS,import_motion};
 
-/// Identify packages by payload, not by desktop/mobile filename convention.
-/// Never forward a native-only package to the build queue from this action.
-#[cfg(target_os = "ios")]
+#[cfg(target_os="ios")]
 fn portable_mod(home: &std::path::Path, source: &std::path::Path) -> u8 {
     use horizon_mod_package::Package;
     use std::{fs, io::Read};
@@ -70,16 +48,32 @@ fn portable_mod(home: &std::path::Path, source: &std::path::Path) -> u8 {
         let mut input = fs::File::open(source).ok()?.take((32 << 20) + 1);
         if std::io::copy(&mut input, &mut file).ok()? > 32 << 20 { return None; }
         drop(file);
+        match crate::ha_launcher::portable::diamond(&stage, home) {
+            Ok(true) => return Some(10),
+            Err(_) => return Some(6),
+            Ok(false) => {}
+        }
+        crate::ha_launcher::portable::prepare(&stage).ok()?;
         if let Ok(package) = Package::read(&stage)
             && !package.is_native()
         {
-            if package.manifest.wasm.is_some() { Package::read_wasm(&stage).ok()?; }
-            let id = &package.manifest.id;
+            // The desktop wasm host is not linked by the iOS game.
+            if package.manifest.wasm.is_some() { return Some(9); }
+            let id = crate::ha_launcher::portable::validate_content(&stage).ok()?;
             let destination = dir.join(format!("{id}.hmod"));
             if destination.parent() != Some(dir.as_path()) { return None; }
-            if destination.exists() { return Some(7); }
-            fs::rename(&stage, destination).ok()?;
-            return Some(5);
+            if destination.exists() || horizon_mod_package::find(&dir).iter().any(|other| {
+                Package::read(other).is_ok_and(|existing| existing.manifest.id == id)
+            }) { return Some(7); }
+            fs::rename(&stage, &destination).ok()?;
+            return Some(if crate::ha_launcher::portable::enable_content(&destination).unwrap_or(false) {12} else {5});
+        }
+        // A native archive can select an exact signed-in implementation, never
+        // supply an executable. Do not enable an unrelated version by id alone.
+        match crate::ha_launcher::portable::native_file(&stage,home) {
+            Ok(Some(status)) => return Some(status),
+            Err(_) => return Some(6),
+            Ok(None) => {}
         }
         if crate::mobs::punchy_motion::valid_archive(&stage) && import_motion(home,&stage,false) {
             return Some(3);
@@ -376,6 +370,8 @@ pub(super) enum Action {
     Logs,
     RecordPerformance,
     ExportPerformance,
+    #[cfg(target_os="ios")]
+    SupportInbox,
     ExportDiagnostics,
     Account,
     AddAccount,
@@ -467,6 +463,10 @@ pub(super) enum Action {
     #[cfg(target_os = "ios")]
     ImportMotion(Option<bool>),
     #[cfg(target_os = "ios")]
+    DiamondMouse(u8),
+    #[cfg(target_os="ios")]
+    LocalTool(u32),
+    #[cfg(target_os = "ios")]
     ProbeJvm,
     #[cfg(target_os = "ios")]
     CameraDamping,
@@ -502,6 +502,7 @@ pub(super) enum Action {
     MouseSensDelta(f32),
     TouchSensDelta(f32),
     VirtualMouseSpeedDelta(f32),
+    ScrollGain(f32),
     ButtonScaleDelta(f32),
     ToggleControlScheme,
     SelectControlMode(crate::ha_launcher::client::touch::ControlStyle),
@@ -1839,7 +1840,7 @@ impl Launcher {
                 &mut self.targets,
                 [content_x + field_w + 8.0, search_y, search_btn_w, 36.0],
                 if page == Page::Mods && self.catalog.query.trim().starts_with("https://") {
-                    tr("Import .hmod")
+                    tr("Import HTTPS")
                 } else {
                     tr("Search")
                 },
@@ -1892,8 +1893,8 @@ impl Launcher {
                     == crate::ha_launcher::shader_catalog::Origin::Horizon
             {
                 let query = self.catalog.query.to_lowercase();
-                crate::ha_launcher::client::mod_list::ANDROID_BUNDLED
-                    .into_iter()
+                crate::ha_launcher::client::mod_list::launcher_rows()
+                    .iter().copied()
                     .filter(|(id, title, _)| {
                         id.contains(&query) || title.to_lowercase().contains(&query)
                     })
@@ -1909,7 +1910,7 @@ impl Launcher {
                 .filter(|(_, p)| {
                     !(page == Page::Mods
                         && p.source == crate::ha_launcher::browser::SourceId::Horizon
-                        && crate::ha_launcher::client::mod_list::ANDROID_BUNDLED
+                        && crate::ha_launcher::client::mod_list::launcher_rows()
                             .iter()
                             .any(|(id, _, _)| *id == p.id))
                 })
@@ -1983,6 +1984,8 @@ impl Launcher {
                     .enriched_summaries
                     .get(*id)
                     .map_or(*description, String::as_str);
+                #[cfg(target_os="ios")]
+                let rich_desc = crate::ha_launcher::portable::description(id,vi).unwrap_or(rich_desc);
                 let summary = ui.fit_text(Face::Regular, 12.5, rich_desc, text_max);
                 ui.text(
                     Face::SemiBold,
@@ -2006,7 +2009,14 @@ impl Launcher {
                     content_x + 64.0,
                     y + 45.0,
                     my3_accent(),
-                    "Horizon Built-in • Tap for versions, Modrinth info & screenshots",
+                    {
+                        #[cfg(target_os="ios")]
+                        if crate::ha_launcher::portable::fallback(id).is_some() {
+                            if vi { "iOS · Hỗ trợ một phần" } else { "iOS · Partial support" }
+                        } else if vi { "iOS · Tích hợp sẵn" } else { "iOS · Built in" }
+                        #[cfg(not(target_os="ios"))]
+                        { "Horizon Built-in" }
+                    },
                 );
                 if let Some(c) = ui.clip_rect(card_rect) {
                     self.targets.push((c, Action::OpenBundledProject(id)));
@@ -2015,7 +2025,10 @@ impl Launcher {
                     &mut ui,
                     &mut self.targets,
                     btn_rect,
-                    if enabled { tr("Installed") } else { tr("Install") },
+                    match (vi,enabled) {
+                        (true,true) => "Đang bật", (true,false) => "Bật",
+                        (false,true) => "Enabled", (false,false) => "Enable",
+                    },
                     Action::ToggleBundled(id),
                     !enabled,
                 );
@@ -2072,9 +2085,9 @@ impl Launcher {
                 let text_max = (content_w - 190.0).max(80.0);
                 let title = ui.fit_text(Face::SemiBold, 15.0, &p.title, text_max);
                 let rich_summary = if crate::ha_launcher::catalog::native_unsupported(p) {
-                    "Không có bản build tương thích."
+                    "Chưa hỗ trợ trong phiên bản iOS này."
                 } else if cfg!(target_os = "ios") && crate::ha_launcher::catalog::source_only_mod(p) {
-                    "Native · Tải xong cần vào Options → Mods → Build và cài IPA mới."
+                    "Horizon Mods · Bật chức năng có sẵn trên iOS."
                 } else {
                     self.catalog
                         .enriched_summaries
@@ -2648,7 +2661,7 @@ impl Launcher {
                     content_x + 74.0,
                     top + 42.0,
                     (content_w - 92.0).max(80.0),
-                    "Import .hmod/.jar mods, .zip resource packs, or shader packs — or browse files in File Manager.",
+                    "Import .hmod/.hnmod/.dmod content, .zip resource packs, or shader packs — or browse files in File Manager.",
                     my3_muted(),
                 );
                 let cta_y = top + card_h - 46.0;
@@ -3129,7 +3142,7 @@ impl Launcher {
 
             let entry_icon = if entry.is_dir {
                 Icon::Folder
-            } else if entry.name.ends_with(".hmod") || entry.name.ends_with(".jar") {
+            } else if crate::ha_launcher::content_files::Kind::Mods.accepts(&entry.name) || entry.name.ends_with(".jar") {
                 Icon::Mods
             } else if entry.name.ends_with(".hshader") {
                 Icon::Shaders
@@ -3534,12 +3547,12 @@ impl Launcher {
                 .map_or_else(|| "Latest".to_owned(), |v| v.number.clone());
             if let Some(bundled) = modal.bundled_id {
                 if self.catalog.bundled_enabled.contains(bundled) {
-                    "Installed (Tap to Disable)".to_owned()
+                    "Enabled (Tap to Disable)".to_owned()
                 } else {
-                    format!("Enable Built-in ({version})")
+                    "Enable · iOS".to_owned()
                 }
             } else if crate::ha_launcher::catalog::native_unsupported(&modal.project) {
-                "Không có bản build tương thích".to_owned()
+                "Chưa hỗ trợ trên iOS".to_owned()
             } else if let Some(state) = self.catalog.download_label(&modal.project) {
                 state
             } else {
@@ -4401,8 +4414,8 @@ impl Launcher {
                         SettingControl::Button(&fps_str, Action::CycleMaxFps, false),
                     ),
                     (
-                        "Vertical Sync & Cloud Rendering",
-                        "Tap switch to toggle VSync, or cycle Clouds in in-game video options",
+                        if vi { "Đồng bộ dọc (VSync)" } else { "Vertical Sync (VSync)" },
+                        if vi { "Tắt: render có thể vượt Hz. Bật: giới hạn theo màn hình và mức FPS đã chọn." } else { "Off: render beyond refresh. On: use the lower of display Hz and your FPS limit." },
                         SettingControl::Toggle(opts.vsync, Action::ToggleVsync),
                     ),
                     (
@@ -5249,6 +5262,8 @@ impl Launcher {
                 let invert_y_active = opts.invert_y || touch_cfg.invert_y;
                 let sprint_latch_active = opts.toggle_sprint || touch_cfg.sprint_toggle;
 
+                let scroll_gain = touch_cfg.two_finger_scroll.clamp(0.5, 12.0);
+                let scroll_label = format!("{scroll_gain:.1}×");
                 let speed = touch_cfg.virtual_mouse_sensitivity;
                 let speed_label = format!("{:.0}%", speed * 100.0);
                 let padding = format!("+{} ›", touch_cfg.pointer_padding);
@@ -5291,7 +5306,7 @@ impl Launcher {
                     #[cfg(target_os = "ios")]
                     (
                         if vi { "Con trỏ mặc định" } else { "Default cursor" },
-                        if vi { "Xóa ảnh con trỏ đã nhập" } else { "Remove the imported cursor" },
+                        if vi { "Đặt lại cả 7 kiểu chuột, giữ ảnh trong thư viện" } else { "Reset all 7 cursor roles, keeping library images" },
                         SettingControl::Button(if vi { "Khôi phục" } else { "Reset" }, Action::ResetCursor, true),
                     ),
                     (if vi { "THAO TÁC CHUỘT" } else { "POINTER INPUT" },
@@ -5318,6 +5333,16 @@ impl Launcher {
                     #[cfg(not(target_os = "ios"))]
                     ("Hotspot Y", if vi { "Điểm nhấn từ trên xuống" } else { "Click point from top" },
                         SettingControl::Button(&hy, Action::Hotspot(1), true)),
+                    (
+                        if vi { "Tốc độ cuộn hai ngón" } else { "Two-finger scroll speed" },
+                        if vi { "Khi bật chuột ảo · 1× là tốc độ cũ" } else { "Virtual mouse only · 1× is the original speed" },
+                        SettingControl::Slider {
+                            value_label: &scroll_label,
+                            fraction: (scroll_gain - 0.5) / 11.5,
+                            minus_action: Action::ScrollGain(-0.5),
+                            plus_action: Action::ScrollGain(0.5),
+                        },
+                    ),
                     (
                         if vi { "Tốc độ chuột ảo" } else { "Virtual Mouse Speed" },
                         if vi { "Điều chỉnh tốc độ di chuyển con trỏ" } else { "Adjust pointer speed" },
@@ -5777,8 +5802,20 @@ impl Launcher {
                             (1,false) => "Starting JVM…",
                             (25..,true) => "Đã chạy Java 25+. Chưa có Fabric.",
                             (25..,false) => "Java 25+ verified. No Fabric loader.",
-                            (8..=24,true) => "Java chạy được nhưng chưa đủ Java 25 cho SPA.",
-                            (8..=24,false) => "Java works but SPA requires Java 25.",
+                            (8..=24,true) => "Java hoạt động. Đọc dữ liệu SPA không cần JVM.",
+                            (8..=24,false) => "Java works. SPA data import does not require Java.",
+                            (-1,true) => "Không nạp được thư viện JVM đã ký trong ứng dụng.",
+                            (-2,true) => "Thư viện thiếu điểm khởi tạo JNI_CreateJavaVM.",
+                            (-3,true) => "JNI không tạo được máy ảo. Kiểm tra runtime iOS.",
+                            (-4,true) => "JVM không hoàn thành bài kiểm tra lớp Java cơ bản.",
+                            (-6,true) => "Thiếu RAM khả dụng. Cần ít nhất 1 GiB để thử JVM.",
+                            (-7,true) => "Không tạo được luồng kiểm tra JVM.",
+                            (-1,false) => "Could not load the signed JVM library.",
+                            (-2,false) => "JNI_CreateJavaVM not found in the library.",
+                            (-3,false) => "JNI could not create a virtual machine.",
+                            (-4,false) => "Java class or version test failed.",
+                            (-6,false) => "At least 1 GiB memory headroom required.",
+                            (-7,false) => "Could not start the JVM test thread.",
                             (_,true) => "Không khởi động được JVM. Xem nhật ký Launcher.",
                             (_,false) => "JVM failed. See launcher log.",
                         };
@@ -5798,6 +5835,16 @@ impl Launcher {
                         (5, false) => "Installed. Reopen the app, review permissions and enable in Mods.",
                         (6, true) => "Không có dữ liệu tương thích. Mã native mới vẫn cần build.",
                         (6, false) => "No compatible payload. New native code still needs a build.",
+                        (8, true) => "Đã bật bản cùng ID và phiên bản có sẵn trong IPA. Mở lại ứng dụng.",
+                        (8, false) => "Enabled matching built-in version. Restart the app.",
+                        (12, true) => "Đã cài và bật gói nội dung · Play",
+                        (12, false) => "Content installed and enabled · Play",
+                        (11, true) => "Đã bật tiện ích iOS tương đương, không chạy mã gốc. Mở lại ứng dụng.",
+                        (11, false) => "Enabled a local alternative, not the original code. Restart the app.",
+                        (10, true) => "Mouse Tweaks · Đã bật bản iOS. Mở lại trò chơi.",
+                        (10, false) => "Mouse Tweaks · iOS adapter enabled. Restart the game.",
+                        (9, true) => "Gói có mã WASM. Bản iOS này chưa chạy được mã đó.",
+                        (9, false) => "This iOS build has no WASM code runtime.",
                         (7, true) => "Đã có mod cùng ID. Không ghi đè.",
                         (7, false) => "Mod ID already installed. No files replaced.",
                         (_, true) => "Đọc dữ liệu chuyển động, không chạy mã trong tệp.",
@@ -5806,8 +5853,32 @@ impl Launcher {
                     rows.push((if vi { "Hoạt ảnh người chơi" } else { "Player animations" }, motion_status,
                         SettingControl::SectionHeader("SPA", Icon::Gear)));
                     rows.push((if vi { "Cài mod không build IPA" } else { "Install without IPA build" },
-                        "HMOD / HNMOD / DMOD · Horizon WASM / Data / SPA / Punchy ≤ 32 MB",
+                        "HMOD / HNMOD / DMOD · Data / Built-in / SPA / Punchy ≤ 32 MiB",
                         SettingControl::Button(if vi { "Chọn tệp" } else { "Choose file" }, Action::ImportMotion(None), false)));
+                    rows.push((if vi { "Tiện ích cục bộ" } else { "Local tools" },
+                        if vi { "Chức năng tương đương, không chạy mã mod gốc" } else { "Built-in alternatives, not original mod code" },
+                        SettingControl::SectionHeader("iOS", Icon::Gear)));
+                    for &(mask, label, english) in LOCAL_TOOLS {
+                        rows.push((if vi { label } else { english }, "Starling · iOS",
+                            SettingControl::Toggle(opts.extras.local_tools & mask != 0, Action::LocalTool(mask))));
+                    }
+                    if let Some(bits) = opts.extras.diamond_mouse {
+                        rows.push(("Mouse Tweaks", "Diamond · iOS", SettingControl::Toggle(
+                            opts.extras.mouse_tweaks, Action::DiamondMouse(0))));
+                        for (mask, label, english) in [
+                            (1, "Kéo chuột phải để chia đồ", "Right-drag to distribute"),
+                            (2, "Cuộn để chuyển đồ", "Wheel transfers"),
+                            (4, "Kéo chuột trái khi cầm đồ", "Left-drag with item"),
+                            (8, "Shift + kéo khi tay trống", "Shift-drag with empty hand"),
+                            (16, "Tìm từ ô cuối về đầu", "Search last slot first"),
+                            (32, "Đảo chiều theo vị trí túi đồ", "Position-aware scrolling"),
+                            (64, "Một món mỗi lần cuộn", "One item per scroll event"),
+                            (128, "Nhật ký gỡ lỗi", "Debug logging"),
+                        ] {
+                            rows.push((if vi { label } else { english }, "Mouse Tweaks",
+                                SettingControl::Toggle(if mask == 2 { opts.extras.mouse_tweaks_wheel } else { bits & mask != 0 }, Action::DiamondMouse(mask))));
+                        }
+                    }
                     rows.push(("Smooth Player Animations", "Fabric 26.3 · 2.1.0 · JAR ≤ 16 MB",
                         SettingControl::Button(if vi { "Nhập JAR" } else { "Import JAR" }, Action::ImportMotion(Some(true)), false)));
                     rows.push(("Punchy", "punchy-code.hnmod ≤ 8 MB",
@@ -5896,6 +5967,14 @@ impl Launcher {
                         "RUNTIME HEALTH & CRASH DIAGNOSTICS",
                         "Live engine summary, shader/Vulkan health check, crash logs & ZIP bundle export",
                         SettingControl::SectionHeader(health_badge, Icon::Terminal),
+                    ),
+                    #[cfg(target_os="ios")]
+                    (
+                        if vi { "Báo lỗi và trò chuyện riêng" } else { "Report a bug · private chat" },
+                        if option_env!("STARLING_SUPPORT_URL").is_some_and(|v| v.starts_with("https://")) {
+                            if vi { "Ảnh và tệp tới 128 MiB. Chỉ gửi những gì bạn chọn." } else { "Photos and files up to 128 MiB. Only what you choose is sent." }
+                        } else if vi { "Chưa có máy chủ hỗ trợ. Lưu ZIP để gửi sau." } else { "Support server not configured. Save a ZIP for later." },
+                        SettingControl::Button(if vi { "Hỗ trợ" } else { "Support" },Action::SupportInbox,true),
                     ),
                     (
                         "Inspect logs & device summary",
@@ -6024,6 +6103,9 @@ impl Launcher {
         }
         self.feedback = action.map(|action| (action, std::time::Instant::now()));
         self.focus = None;
+        // iOS already has gesture feedback in HPObserver. Do not start a second
+        // Minecraft mixer or change the game's volumes for a launcher action.
+        #[cfg(not(target_os = "ios"))]
         if action.is_some() && crate::ha_launcher::client::official_install::ready(&self.home) {
             let audio = self.audio.get_or_insert_with(|| {
                 let mut audio = crate::ha_launcher::client::audio::Audio::new(
@@ -6079,7 +6161,7 @@ impl Launcher {
             }
             Some(Action::OpenBundledProject(id)) => {
                 if let Some((_, title, desc)) =
-                    crate::ha_launcher::client::mod_list::ANDROID_BUNDLED
+                    crate::ha_launcher::client::mod_list::launcher_rows()
                         .iter()
                         .find(|(bid, _, _)| *bid == id)
                 {
@@ -6094,7 +6176,7 @@ impl Launcher {
                         icon: None,
                         page: String::new(),
                         kind: crate::ha_launcher::browser::Kind::Mod,
-                        license: "MIT / Apache-2.0".into(),
+                        license: String::new(),
                         game_versions: vec![crate::ha_launcher::browser::GAME.into()],
                         loaders: vec!["horizon".into()],
                     };
@@ -6534,6 +6616,9 @@ impl Launcher {
                     t.sensitivity = (t.sensitivity + delta).clamp(0.10, 3.0);
                 });
             }
+            Some(Action::ScrollGain(delta)) => {
+                self.modify_touch_settings(|ts| ts.two_finger_scroll = (ts.two_finger_scroll + delta).clamp(0.5,12.0));
+            }
             Some(Action::VirtualMouseSpeedDelta(delta)) => {
                 self.modify_touch_settings(|t| {
                     t.virtual_mouse_sensitivity =
@@ -6620,7 +6705,8 @@ impl Launcher {
             #[cfg(target_os = "ios")]
             Some(Action::ResetCursor) => {
                 let reset = crate::hud::custom_cursor::reset();
-                horizon_gamecontroller::pocket::ui(6,None);
+                if reset { self.modify_touch_settings(|ts| ts.pointer_hotspot = [0;2]); }
+                horizon_gamecontroller::pocket::ui(30,None);
                 CURSOR_RESULT.store(if reset { 3 } else { 4 }, Ordering::Release);
             }
             Some(Action::TogglePriOnly) => {
@@ -7173,6 +7259,16 @@ impl Launcher {
             Some(Action::TraceAnimation) => {
                 self.console.toggle(&self.catalog.config.game_home(&self.home))?;
             }
+            #[cfg(target_os="ios")]
+            Some(Action::SupportInbox) => {
+                if let Some(url) = option_env!("STARLING_SUPPORT_URL").filter(|v|v.starts_with("https://")) {
+                    if !horizon_gamecontroller::pocket::open_support(url) {
+                        self.error = Some("Không mở được hộp thư hỗ trợ. Thử lại sau.".into());
+                    }
+                } else {
+                    self.error = Some("Chưa cấu hình máy chủ hỗ trợ. Dùng Export ZIP để lưu báo cáo.".into());
+                }
+            }
             Some(Action::CloseDiagnosticsSummary) => {
                 self.diagnostics_modal_open = false;
             }
@@ -7238,6 +7334,20 @@ impl Launcher {
                 if code == -6 { self.catalog.status = "JVM: cần ít nhất 1 GiB RAM khả dụng".into(); }
             }
             #[cfg(target_os = "ios")]
+            Some(Action::LocalTool(mask)) => {
+                self.modify_game_settings(|s| s.extras.local_tools ^= mask);
+                self.catalog.refresh(&self.home);
+            }
+            #[cfg(target_os="ios")]
+            Some(Action::DiamondMouse(mask)) => {
+                self.modify_game_settings(|settings| {
+                    let e = &mut settings.extras;
+                    if mask == 0 { e.mouse_tweaks ^= true; }
+                    else if mask == 2 { e.mouse_tweaks_wheel ^= true; }
+                    else if let Some(bits) = &mut e.diamond_mouse { *bits ^= mask; }
+                });
+            }
+            #[cfg(target_os = "ios")]
             Some(Action::ImportMotion(spa)) => {
                 if MOTION_IMPORT.swap(1, Ordering::AcqRel) != 1 {
                     let home = self.catalog.config.profile_home(&self.home);
@@ -7251,6 +7361,15 @@ impl Launcher {
                             },
                             _ => 4,
                         };
+                        if matches!(status,5|8|10|11|12) {
+                            let message = match status {
+                                5 => "Đã cài · Xem quyền trong Mods",
+                                8 => "Đã bật mod tích hợp · Play",
+                                12 => "Đã bật gói nội dung · Play",
+                                _ => "Đã bật tiện ích iOS tương đương · Play",
+                            };
+                            crate::ha_launcher::documents::imported(message,crate::ha_launcher::client::content_files::Kind::Mods);
+                        }
                         MOTION_IMPORT.store(status, Ordering::Release);
                     })) { MOTION_IMPORT.store(4, Ordering::Release); }
                 }
@@ -7746,8 +7865,16 @@ impl Launcher {
 
     fn toggle_bundled_mod(&mut self, id: &'static str) -> Result<()> {
         let game = self.catalog.config.game_home(&self.home);
+        #[cfg(target_os="ios")]
+        if let Some(mask) = crate::ha_launcher::portable::fallback(id) {
+            let enabled = crate::extras::Extras::load(&game).local_tools & mask != 0;
+            crate::ha_launcher::portable::set_tool(&game,mask,!enabled)?;
+            self.catalog.refresh(&self.home);
+            self.catalog.status = format!("{id} · iOS · {}", if enabled {"Tắt"} else {"Bật · Play"});
+            return Ok(());
+        }
         let mut list = crate::ha_launcher::client::mod_list::ModList::load(&game);
-        let enabled = list.enabled.contains(id) && !list.disabled.contains(id);
+        let enabled = self.catalog.bundled_enabled.contains(id);
         if enabled {
             list.enabled.remove(id);
             list.disabled.insert(id.into());
@@ -7832,6 +7959,9 @@ impl Launcher {
             Action::ButtonScaleDelta(_) => {
                 let v = ((0.60 + t * 1.00) * 100.0).round() / 100.0;
                 self.modify_touch_settings(|ts| ts.button_scale = v.clamp(0.60, 1.60));
+            }
+            Action::ScrollGain(_) => {
+                self.modify_touch_settings(|ts| ts.two_finger_scroll = (1.0 + (t * 23.0).round()) / 2.0);
             }
             Action::VirtualMouseSpeedDelta(_) => {
                 self.modify_touch_settings(|ts| {

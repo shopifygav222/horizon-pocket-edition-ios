@@ -8844,17 +8844,22 @@ impl Renderer {
         let eligible = !fg && !self.frame_gen.on && self.hdr.is_none()
             && self.screenshot.is_none() && checks.is_none() && frame.menu_blur.is_none()
             && self.first_frame == FirstFrame::Drawn && self.start_marker.is_none()
-            && self.output.frame.format == self.config.format.remove_srgb_suffix();
+            // A shader can render RGBA16F even on an SDR display. Readback::target
+            // and finish/present already resolve it into the 8-bit scratch image,
+            // exactly as for a drawable. Only frame generation needs equal formats.
+            && (self.output.frame.format == self.config.format.remove_srgb_suffix()
+                || self.output.frame.format == LINEAR_FRAME);
         #[cfg(target_os = "ios")]
         {
             use std::sync::atomic::{AtomicU32, Ordering};
             static MODE: AtomicU32 = AtomicU32::new(u32::MAX);
             let flags = [self.unlock_render, self.config.present_mode == wgpu::PresentMode::Fifo,
-                self.frame_gen.on, self.hdr.is_some(), frame.menu_blur.is_some(), eligible];
+                self.frame_gen.on, self.hdr.is_some(), frame.menu_blur.is_some(), eligible,
+                self.output.frame.format == LINEAR_FRAME];
             let state = flags.iter().fold(0u32, |n, &flag| n * 2 + u32::from(flag));
             if MODE.swap(state, Ordering::Relaxed) != state {
-                log::info!("Metal pacing: unlock={} fifo={} frameGen={} hdr={} blur={} intermediateEligible={}",
-                    flags[0], flags[1], flags[2], flags[3], flags[4], flags[5]);
+                log::info!("Metal pacing: unlock={} fifo={} frameGen={} hdr={} blur={} intermediateEligible={} linear16={}",
+                    flags[0], flags[1], flags[2], flags[3], flags[4], flags[5], flags[6]);
             }
         }
         let intermediate = self.intermediate_frame(eligible);

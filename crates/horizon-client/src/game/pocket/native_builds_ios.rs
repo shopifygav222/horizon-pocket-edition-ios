@@ -158,7 +158,7 @@ fn forget_builds() {
 }
 
 /// The mods this app was built with: (id, version), from the lists beside its program.
-pub(super) fn built_mods() -> Vec<(String, String)> {
+pub(crate) fn built_mods() -> Vec<(String, String)> {
     let Ok(exe) = std::env::current_exe() else {
         return Vec::new();
     };
@@ -563,9 +563,11 @@ fn follow(shared: Arc<Mutex<Shared>>, service: &'static str, device: String) {
         if !p.under_way() {
             return set(&|s| s.following = false);
         }
-        // Asked for until the service knows the build; then only read.
+        // Persist the deterministic key before POST. Even a lost reply or restart
+        // must only poll, never dispatch the same request again.
         let answer = match &p.key {
             None => {
+                keyed(&mod_builds::build_key(&p.tag, &p.mods), "Checking the build...".to_owned());
                 let body = mod_builds::request(&p.tag, &p.mods, &device);
                 ask(service, "/v1/build", Some(&body))
             }
@@ -608,17 +610,14 @@ fn follow(shared: Arc<Mutex<Shared>>, service: &'static str, device: String) {
                 }
                 return fail(reason);
             }
-            // Known by its key and gone: asked for again, unless it never starts.
+            // Allow for GitHub indexing delays, but do not POST on a status miss.
             Ok((_, State::None)) if now().saturating_sub(p.asked) > NEVER_STARTED.as_secs() => {
                 return fail(
                     "The build was asked for but never started. Try again later.".to_owned(),
                 );
             }
             Ok((_, State::None)) => set(&|s| {
-                if let Some(p) = &mut s.pending {
-                    p.key = None;
-                }
-                s.progress = "Asking for the build...".to_owned();
+                s.progress = "Waiting for GitHub to list the build...".to_owned();
             }),
             Err(why) if refused_for_good(&why) => return fail(why),
             Err(why) => set(&|s| s.progress = format!("{why} Trying again.")),
@@ -704,7 +703,7 @@ impl Game<'_> {
     /// next build (a box on their rows), and the page's top says what the app has and offers it.
     pub(super) fn offer_compile(&mut self) {
         for row in &mut self.settings.mods.installed {
-            if row.problem.as_deref() == Some(NOT_BUILT) {
+            if mod_builds::service().is_some() && row.problem.as_deref() == Some(NOT_BUILT) {
                 row.native = Some(NativePage::default());
             }
         }
@@ -753,6 +752,19 @@ impl Game<'_> {
     /// that it lacks, from asking for it to the install.
     fn native_game(&self) -> Option<NativeGame> {
         let built = built_mods();
+        if mod_builds::service().is_none() {
+            let mut game = NativeGame::default();
+            title(&mut game, "Starling · Local Mods");
+            text(&mut game, format!("{} native mods in this IPA. No online builds.", built.len()));
+            text(&mut game, "Import content packs and supported adapters in Launcher > Mods. Enable content before starting a world.".into());
+            let missing = self.settings.mods.installed.iter()
+                .filter(|row| row.problem.as_deref() == Some(NOT_BUILT))
+                .map(|row| row.title.clone()).collect::<Vec<_>>();
+            if !missing.is_empty() {
+                text(&mut game,format!("Native code unavailable in this IPA: {}",mods_label(&missing)));
+            }
+            return Some(game);
+        }
         let catalog = built_catalog_mods();
         let (wanted, build, untaken) = self.wanted_mods();
         let state = shared(&self.native_builds);
@@ -790,7 +802,9 @@ impl Game<'_> {
             let of = p.tag.trim_start_matches('v');
             if let Some(why) = &p.failed {
                 title(&mut game, "The build failed");
-                let message = if why.contains("no machine free") || why.contains("could not assign a macOS runner") {
+                let message = if why.contains("no builds with mods") || why.contains("Release builder unavailable") {
+                    "Dịch vụ Build Mods không nhận bản này. Kiểm tra workflow hoặc phiên bản. Mod dữ liệu và mod đã tích hợp không cần Build.".to_owned()
+                } else if why.contains("no machine free") || why.contains("could not assign a macOS runner") {
                     "GitHub chưa cấp máy macOS. Chưa tạo IPA. Giữ nguyên danh sách mod và thử lại sau.".to_owned()
                 } else { why.clone() };
                 warning(&mut game, message);
@@ -1139,6 +1153,7 @@ impl Game<'_> {
     /// Every frame: the build asked for before the app last closed is followed again, and the
     /// page's top is redrawn when the build moved on.
     pub(super) fn poll_native_builds(&mut self) {
+        if mod_builds::service().is_none() { return; }
         if !self.native_builds.loaded {
             self.native_builds.loaded = true;
             let mut pending = load_pending();

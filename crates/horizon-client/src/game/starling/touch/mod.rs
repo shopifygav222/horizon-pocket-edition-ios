@@ -926,6 +926,18 @@ impl Game<'_> {
         // its native builds are the Mods page's). Horizon PE: not the virtual mouse's fingers,
         // which move its pointer: its taps come to them as clicks (`title_cards_pointer`).
         #[cfg(target_os = "ios")]
+        if self.catalog_open() && !self.mobile.ui.virtual_mouse && self.mobile_controls_enabled()
+            && self.mobile.controls.in_menu && !self.ui.hide_gui
+        {
+            let [w,h] = self.touch_size();
+            let n = [t.location.x as f32 / w.max(1) as f32, t.location.y as f32 / h.max(1) as f32];
+            if self.mobile.controls.owns_pointer(t.id) || (t.phase == TouchPhase::Started
+                && self.mobile.controls.control_at_point(n)) {
+                self.mobile_touch(t,event_loop,id);
+                return true;
+            }
+        }
+        #[cfg(target_os = "ios")]
         if !self.mobile.ui.virtual_mouse && self.title_cards_touch(t) {
             return true;
         }

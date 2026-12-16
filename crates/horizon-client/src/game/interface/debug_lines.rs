@@ -4,6 +4,8 @@
 //! entries that read the server's level ask the integrated server for their
 //! lines (`ServerDebug`); on another server they show what vanilla shows
 //! there, nothing or `??`.
+#[cfg(target_os="ios")]
+use horizon_client::extras::local as ios_tools;
 use super::Game;
 use horizon_client::{
     debug_entries::{self, ENTRIES},
@@ -42,7 +44,8 @@ pub(super) struct ServerDebug {
 impl Game<'_> {
     pub(super) fn compact_f3(&self) -> bool {
         #[cfg(target_os = "ios")]
-        return self.debug && horizon_client::android_display::DisplayOption::F3Layout.value(&self.settings) == 1;
+        return self.debug && (self.settings.extras.local_tools & ios_tools::SMARTF3 != 0
+            || horizon_client::android_display::DisplayOption::F3Layout.value(&self.settings) == 1);
         #[cfg(not(target_os = "ios"))]
         false
     }

@@ -205,8 +205,11 @@ pub fn apply_perf_mode(mode: PerfMode, s: &mut Settings) {
             g.dynamic_resolution = true;
         }
         PerfMode::Balanced => {
-            s.max_fps = 120;
-            s.vsync = true;
+            // Quality presets must not override manual pacing on iOS.
+            if !cfg!(target_os = "ios") {
+                s.max_fps = 120;
+                s.vsync = true;
+            }
             s.render_distance = 12;
             s.simulation_distance = 8;
             s.clouds = "fast".into();

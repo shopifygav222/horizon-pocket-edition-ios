@@ -587,6 +587,8 @@ pub struct Settings {
     pub virtual_mouse_pointer_scale: f32,
     #[serde(default)]
     pub pointer_pri_only: bool,
+    #[serde(default = "default_scroll_gain")]
+    pub two_finger_scroll: f32,
     #[serde(default)]
     pub pointer_padding: u8,
     #[serde(default)]
@@ -755,6 +757,8 @@ fn default_feedback_enabled() -> bool {
 fn default_floating_pos() -> [f32; 2] {
     [0.44, 0.05]
 }
+fn default_scroll_gain() -> f32 { 3.0 }
+
 fn default_pointer_scale() -> f32 {
     1.0
 }
@@ -884,6 +888,7 @@ impl Default for Settings {
             virtual_mouse_sensitivity: 1.4,
             virtual_mouse_pointer_scale: default_pointer_scale(),
             pointer_pri_only: false,
+            two_finger_scroll: default_scroll_gain(),
             pointer_padding: 0,
             pointer_slop: 0,
             pointer_hotspot: [0; 2],

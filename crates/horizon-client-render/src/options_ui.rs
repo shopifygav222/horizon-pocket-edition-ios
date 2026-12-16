@@ -6535,6 +6535,10 @@ impl OptionsUi {
         let calibration_slider = self.calibration.as_mut().is_some_and(|c| c.release());
         let split_drop = self.split_setup.release();
         if slider || shell_slider.is_some() || calibration_slider {
+            // Lifting a finger after a slider drag is not a fresh button tap on iOS.
+            #[cfg(target_os = "ios")]
+            let mut events = vec![Event::Changed];
+            #[cfg(not(target_os = "ios"))]
             let mut events = vec![Event::ButtonClick, Event::Changed];
             // What the screen does once a drag ends: a shader pack's option is saved, and the
             // pack rebuilt, once per drag.

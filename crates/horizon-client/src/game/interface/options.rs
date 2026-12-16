@@ -440,6 +440,9 @@ impl Game<'_> {
             false,
         );
         self.ui.options = ui;
+        // Drag updates may change settings but cannot be a new button press.
+        #[cfg(target_os = "ios")]
+        let events = events.into_iter().filter(|event| !matches!(event, Event::ButtonClick)).collect();
         self.handle_option_events(events)
     }
     pub(super) fn options_key(&mut self, key: KeyCode, text: Option<&str>) -> Result<()> {
@@ -1100,7 +1103,7 @@ impl Game<'_> {
             r.gamma = s.gamma;
             r.improved_transparency = s.improved_transparency;
             let (vsync, mode) = s.horizon.presentation(s.vsync);
-            r.unlock_render = s.horizon.unlock_fps && !s.vsync;
+            r.unlock_render = (cfg!(target_os = "ios") || s.horizon.unlock_fps) && !s.vsync;
             r.set_present_mode(vsync, mode);
             r.animated_textures = s.horizon.animated_textures;
             r.screenshot_quality = s.horizon.screenshot_quality;

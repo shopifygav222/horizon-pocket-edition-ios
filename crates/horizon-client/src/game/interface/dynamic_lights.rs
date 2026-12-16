@@ -1,5 +1,6 @@
 //! Horizon Extras' dynamic lights (`horizon_client::dynamic_light`): the light sources near the
 //! camera this frame. Nothing is gathered while the extra is off.
+use horizon_client::extras::local as ios_tools;
 use super::{Game, shield};
 use glam::DVec3;
 use horizon_client::dynamic_light::{self, BURNING, Luminance, Source};
@@ -36,11 +37,9 @@ impl Game<'_> {
         &self,
         alpha: f64,
     ) -> impl Iterator<Item = (Source, Option<&str>)> {
-        let lum = self
-            .settings
-            .extras
-            .dynamic_lights
-            .then(|| self.luminance());
+        let extras = &self.settings.extras;
+        let enabled = extras.dynamic_lights || (cfg!(target_os="ios") && extras.local_tools & ios_tools::DYNAMICLIGHTS != 0);
+        let lum = enabled.then(|| self.luminance());
         lum.into_iter().flat_map(move |lum| {
             let player = self.player.as_ref().filter(|p| !p.spectator).map(move |p| {
                 let feet = self

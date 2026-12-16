@@ -39,6 +39,7 @@ fn decode(bytes: &[u8]) -> Option<super::PackedImage> {
 }
 
 type Timeline = Vec<(u64, String)>;
+static RESET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static FRAMES: std::sync::RwLock<Timeline> = std::sync::RwLock::new(Vec::new());
 
 fn frames(data: &[u8]) -> Option<(Vec<super::PackedImage>, Timeline)> {
@@ -72,12 +73,15 @@ fn frames(data: &[u8]) -> Option<(Vec<super::PackedImage>, Timeline)> {
 
 pub(super) fn load() -> Vec<super::PackedImage> {
     let (images, timeline) = read(&path()).and_then(|data| frames(&data)).unwrap_or_default();
+    RESET.store(images.is_empty(), std::sync::atomic::Ordering::Release);
     *FRAMES.write().unwrap_or_else(|e| e.into_inner()) = timeline;
     images
 }
 
 pub fn current<T>(draw: impl FnOnce(&str) -> T) -> T {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    // The previous atlas can outlive an assignment change when returning to the launcher.
+    if RESET.load(std::sync::atomic::Ordering::Acquire) { return draw(""); }
     let timeline = FRAMES.read().unwrap_or_else(|e| e.into_inner());
     let Some((duration, _)) = timeline.last() else { return draw(SPRITE) };
     let t = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 % *duration;
@@ -215,10 +219,15 @@ pub fn reset() -> bool {
         let folder = crate::logging::private_home().join("cursors");
         if fs::create_dir_all(&folder).is_err() || archive(&folder, &old).is_none() { return false; }
     }
-    match fs::remove_file(path()) {
-        Ok(()) => true,
-        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    let mut ok = true;
+    let active = path();
+    for role in ["pointer", "text", "blocked", "vertical", "horizontal", "drag", "arrow"] {
+        let file = if role == "arrow" { active.clone() } else { active.with_file_name(format!("cursor-{role}.png")) };
+        if let Err(e) = fs::remove_file(file) { ok &= e.kind() == std::io::ErrorKind::NotFound; }
     }
+    RESET.store(true, std::sync::atomic::Ordering::Release);
+    FRAMES.write().unwrap_or_else(|e| e.into_inner()).clear();
+    ok
 }
 
 // Match complete filename stems only: an arbitrary theme name remains an arrow.
