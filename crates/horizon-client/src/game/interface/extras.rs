@@ -247,7 +247,9 @@ impl Game<'_> {
                 line(format!("Speed ~{:.1} m/s", v.x.hypot(v.z) * 20.0));
             }
             if flags & ios_tools::HEALTH_HUD != 0 && !player.spectator {
-                line(format!("HP {:.1}", player.health.health()));
+                let hp = player.health.health();
+                let badge = crate::ha_launcher::launcher::live_badge(true, hp.ceil() as i32);
+                line(format!("HP {hp:.1}{badge}"));
             }
             if flags & ios_tools::MOON_CLOCK != 0 {
                 let tick = self.view_day_time().rem_euclid(24000);
@@ -309,7 +311,11 @@ impl Game<'_> {
                 let minutes = (time.rem_euclid(24000) * 60 / 1000 + 360) % 1440;
                 line(format!("Day {} · {:02}:{:02}",time.div_euclid(24000),minutes/60,minutes%60));
             }
-            if flags & ios_tools::FPS_HUD != 0 { line(format!("{} FPS",self.frame_reading().0)); }
+            if flags & ios_tools::FPS_HUD != 0 {
+                let fps = self.frame_reading().0;
+                let badge = crate::ha_launcher::launcher::live_badge(false, fps as i32);
+                line(format!("{fps} FPS{badge}"));
+            }
             if !self.creative && !player.spectator {
                 if flags & ios_tools::APPLESKIN != 0 {
                     let food = &player.health.food;

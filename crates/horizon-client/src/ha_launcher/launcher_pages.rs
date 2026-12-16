@@ -43,6 +43,9 @@ fn live_colors(light: bool) -> Option<(u32, u32)> {
 
 #[cfg(target_os = "ios")]
 struct LiveUi {
+    button: Option<horizon_mod_package::live_layout::Margin>,
+    hp: Option<horizon_mod_package::live_layout::Margin>,
+    fps: Option<horizon_mod_package::live_layout::Margin>,
     colors: [(u32, u32); 2],
     responsive: Option<horizon_mod_package::live_layout::Margin>,
     radius: Option<u8>,
@@ -66,6 +69,9 @@ fn live_ui() -> Option<&'static LiveUi> {
     struct Theme {
         version: u8,
         margin_wasm: Option<Vec<u8>>,
+        button_wasm: Option<Vec<u8>>,
+        hp_wasm: Option<Vec<u8>>,
+        fps_wasm: Option<Vec<u8>>,
         light: Palette,
         dark: Palette,
         radius: Option<u8>,
@@ -98,9 +104,15 @@ fn live_ui() -> Option<&'static LiveUi> {
         if theme.version != 1 {
             return None;
         }
+        let parse = |code: Option<Vec<u8>>| {
+            code.as_deref().and_then(horizon_mod_package::live_layout::Margin::parse)
+        };
         Some(LiveUi {
+            button: parse(theme.button_wasm),
+            hp: parse(theme.hp_wasm),
+            fps: parse(theme.fps_wasm),
             colors: [pair(&theme.dark)?, pair(&theme.light)?],
-            responsive: theme.margin_wasm.as_deref().and_then(horizon_mod_package::live_layout::Margin::parse),
+            responsive: parse(theme.margin_wasm),
             backgrounds: [theme.dark.background.as_deref().and_then(rgb),
                           theme.light.background.as_deref().and_then(rgb)],
             radius: theme.radius,
@@ -108,6 +120,18 @@ fn live_ui() -> Option<&'static LiveUi> {
             slide: theme.slide,
         })
     }).as_ref()
+}
+
+/// Optional indicators only: never replace the actual readings or vanilla warnings.
+#[cfg(target_os = "ios")]
+pub(crate) fn live_badge(hp: bool, value: i32) -> &'static str {
+    let Some(ui) = live_ui() else { return "" };
+    let script = if hp { &ui.hp } else { &ui.fps };
+    match script.as_ref().and_then(|p| p.run(value)) {
+        Some(1) => " !",
+        Some(2) => " !!",
+        _ => "",
+    }
 }
 
 /// Centralized dynamic theme accessors backed by `crate::ha_launcher::client::ui_theme::active_theme()`.
@@ -624,8 +648,9 @@ pub(super) fn button(
 ) {
     let radius = (rect[3] * 0.42).clamp(10.0, 22.0);
     #[cfg(target_os = "ios")]
-    let radius = live_ui().and_then(|v| v.radius)
-        .map_or(radius, |r| f32::from(r.min(22)).min(rect[3] * 0.5));
+    let radius = live_ui().and_then(|v| {
+        v.button.as_ref().and_then(|p| p.run(rect[3] as i32)).or_else(|| v.radius.map(i32::from))
+    }).map_or(radius, |r| (r.clamp(0, 22) as f32).min(rect[3] * 0.5));
     button_rounded(ui, targets, rect, label, action, accent, radius);
 }
 

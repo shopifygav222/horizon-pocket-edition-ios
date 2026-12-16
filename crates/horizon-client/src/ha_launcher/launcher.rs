@@ -10,6 +10,8 @@ mod gesture;
 mod login;
 #[path = "launcher_pages.rs"]
 mod pages;
+#[cfg(target_os = "ios")]
+pub(crate) use pages::live_badge;
 #[path = "wardrobe.rs"]
 mod wardrobe;
 use crate::ha_launcher::client::{
