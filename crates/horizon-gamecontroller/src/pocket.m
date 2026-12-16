@@ -45,16 +45,16 @@ static BOOL loadImage(UIImageView *view, NSString *file) {
     [view.layer removeAllAnimations];
     view.image = nil;
     NSData *data = [NSData dataWithContentsOfFile:file options:NSDataReadingMappedIfSafe error:nil];
-    if (!data.length || data.length > 2097152) return NO;
+    if (!data.length || data.length > (64u << 20)) return NO;
     CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
     if (!src) return NO;
     size_t n = CGImageSourceGetCount(src);
     NSMutableArray *frames = [NSMutableArray array], *times = [NSMutableArray array];
     double total = 0;
-    for (size_t i=0; i<n && n<=48; i++) {
+    for (size_t i=0; i<n && n<=512; i++) {
         NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src,i,NULL));
         double w = [props[@"PixelWidth"] doubleValue], h = [props[@"PixelHeight"] doubleValue];
-        if (w<1 || h<1 || w>512 || h>512 || w*h*n>1000000) break;
+        if (w<1 || h<1 || w>512 || h>512 || w*h*n>(8u << 20)) break;
         CGImageRef image = CGImageSourceCreateImageAtIndex(src,i,NULL);
         if (!image) break;
         [frames addObject:(__bridge id)image]; CGImageRelease(image);
@@ -305,7 +305,7 @@ static void editRole(UIViewController *parent,NSInteger role);
 - (void)assignAll:(BOOL)all {
     if (self.index<0) { [self next]; self.label.text=@"Chọn ảnh bằng ‹  › rồi nhấn Gán"; return; }
     NSData *data=[NSData dataWithContentsOfFile:self.files[self.index]];
-    if (!self.preview.image || !data.length || data.length>2097152) { self.label.text=@"Không đọc được ảnh"; return; }
+    if (!self.preview.image || !data.length || data.length>(64u << 20)) { self.label.text=@"Không đọc được ảnh"; return; }
     BOOL ok=YES;
     for (NSInteger i=0;i<7;i++) if (all || i==self.selected) {
         if (![data writeToFile:rolePath(i) atomically:YES]) ok=NO;

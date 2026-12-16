@@ -8,7 +8,10 @@ use std::{
 };
 
 pub const SPRITE: &str = "starling:gui/sprites/touch/custom_cursor";
-const MAX_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_BYTES: u64 = 64 << 20;
+const MAX_FRAMES: usize = 512;
+const PIXELS: usize = 8 << 20;
+const THEME_BYTES: usize = 128 << 20;
 
 fn path() -> PathBuf {
     crate::logging::private_home().join("custom-cursor.png")
@@ -16,7 +19,9 @@ fn path() -> PathBuf {
 
 fn read(path: &Path) -> Option<Vec<u8>> {
     let file = fs::File::open(path).ok()?;
-    let mut bytes = Vec::new();
+    let size = file.metadata().ok()?.len();
+    if size > MAX_BYTES { return None; }
+    let mut bytes = Vec::with_capacity(size as usize);
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= MAX_BYTES).then_some(bytes)
 }
@@ -52,7 +57,7 @@ fn frames(data: &[u8]) -> Option<(Vec<super::PackedImage>, Timeline)> {
     let mut end = 0u64;
     let mut visible = false;
     for (i, frame) in gif.into_frames().enumerate() {
-        if i >= 48 || (i + 1) * (w * h) as usize > 1_000_000 { return None; }
+        if i >= MAX_FRAMES || (i + 1) * (w * h) as usize > PIXELS { return None; }
         let frame = frame.ok()?;
         let (ms, divisor) = frame.delay().numer_denom_ms();
         end += u64::from((ms / divisor.max(1)).max(20));
@@ -87,8 +92,28 @@ fn normalize(bytes: Vec<u8>) -> Option<Vec<u8>> {
     let data = if bytes.starts_with(b"RIFF") || bytes.starts_with(&[0,0,2,0]) {
         ani::convert(&bytes)?
     } else { bytes };
-    frames(&data)?;
-    Some(data)
+    if frames(&data).is_some() { return Some(data); }
+    // Large GIFs: stream a compact copy instead of retaining every full-size frame.
+    use image::{AnimationDecoder, ImageDecoder, codecs::gif::{GifDecoder, GifEncoder, Repeat}};
+    let mut decoder = GifDecoder::new(std::io::Cursor::new(&data)).ok()?;
+    let (w,h) = decoder.dimensions();
+    if w.max(h) <= 128 || w.max(h) > 1024 || w.min(h) == 0 { return None; }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(16 << 20);
+    decoder.set_limits(limits).ok()?;
+    let mut compact = Vec::new();
+    {
+        let mut encoder = GifEncoder::new_with_speed(&mut compact, 10);
+        encoder.set_repeat(Repeat::Infinite).ok()?;
+        for (i,frame) in decoder.into_frames().enumerate() {
+            if i >= MAX_FRAMES || (i+1)*(w*h) as usize > 128 << 20 { return None; }
+            let frame = frame.ok()?;
+            let thumb = image::imageops::thumbnail(frame.buffer(),(128*w/w.max(h)).max(1),(128*h/w.max(h)).max(1));
+            encoder.encode_frame(image::Frame::from_parts(thumb,0,0,frame.delay())).ok()?;
+        }
+    }
+    frames(&compact)?;
+    Some(compact)
 }
 
 pub fn gallery_copy(source: &Path, destination: &Path) -> bool {
@@ -106,11 +131,11 @@ pub fn import(source: &Path) -> Option<()> {
 // Only inspect image entries. Never extract archive paths or run install.inf.
 fn import_theme(source: &Path) -> Option<()> {
     let file = fs::File::open(source).ok()?;
-    if file.metadata().ok()?.len() > 16 << 20 { return None; }
+    if file.metadata().ok()?.len() > THEME_BYTES as u64 { return None; }
     let mut zip = zip::ZipArchive::new(file).ok()?;
     if zip.len() > 256 { return None; }
     let mut ready = Vec::new();
-    let mut budget = 16usize << 20;
+    let mut budget = THEME_BYTES;
     let mut output = 0usize;
     for i in 0..zip.len() {
         let entry = zip.by_index(i).ok()?;
@@ -128,7 +153,7 @@ fn import_theme(source: &Path) -> Option<()> {
         budget -= bytes.len();
         let data = normalize(bytes)?;
         output += data.len();
-        if output > 16 << 20 { return None; }
+        if output > THEME_BYTES { return None; }
         ready.push((file, data));
     }
     if ready.is_empty() { return None; }
@@ -220,4 +245,20 @@ fn pc_cursor_file_roles() {
         assert_eq!(role_name(Path::new(file)), Some(role));
     }
     assert_eq!(role_name(Path::new("dragon.gif")),None);
+}
+
+#[cfg(test)]
+#[test]
+fn animated_cursor_preserves_long_sequences() {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut bytes);
+        for _ in 0..MAX_FRAMES {
+            let pixels = image::RgbaImage::from_pixel(2,2,image::Rgba([0,0,0,255]));
+            encoder.encode_frame(image::Frame::new(pixels)).unwrap();
+        }
+    }
+    let (images, timeline) = frames(&bytes).unwrap();
+    assert_eq!(images.len(), MAX_FRAMES);
+    assert_eq!(timeline.len(), MAX_FRAMES);
 }

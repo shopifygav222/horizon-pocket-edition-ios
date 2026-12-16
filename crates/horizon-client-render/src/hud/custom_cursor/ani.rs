@@ -65,7 +65,7 @@ pub(super) fn convert(data: &[u8]) -> Option<Vec<u8>> {
                     while !frames.is_empty() {
                         let (tag, body) = chunk(&mut frames)?;
                         if tag == b"icon" {
-                            if icons.len() == 48 { return None; }
+                            if icons.len() == super::MAX_FRAMES { return None; }
                             icons.push(body);
                         }
                     }
@@ -81,7 +81,7 @@ pub(super) fn convert(data: &[u8]) -> Option<Vec<u8>> {
     } else {
         icons.push(data);
     }
-    if !(1..=48).contains(&steps) { return None; }
+    if !(1..=super::MAX_FRAMES).contains(&steps) { return None; }
     let mut out = Vec::new();
     let mut size = None;
     {
@@ -91,7 +91,10 @@ pub(super) fn convert(data: &[u8]) -> Option<Vec<u8>> {
             let index = match seq { Some(s) => word(s, i * 4)?, None => i };
             let pixels = icon(icons.get(index)?)?;
             let (w, h) = pixels.dimensions();
-            if steps * (w * h) as usize > 1_000_000 || size.replace((w,h)).is_some_and(|s| s != (w,h)) { return None; }
+            if size.replace((w,h)).is_some_and(|s| s != (w,h)) { return None; }
+            let pixels = if steps * (w*h) as usize > super::PIXELS {
+                image::imageops::thumbnail(&pixels,(128*w/w.max(h)).max(1),(128*h/w.max(h)).max(1))
+            } else { pixels };
             let ticks = match rate { Some(r) => word(r, i * 4)?, None => delay };
             let ms = ((ticks.clamp(1, 36000) * 1000 + 30) / 60).max(20);
             gif.encode_frame(Frame::from_parts(pixels, 0, 0, Delay::from_numer_denom_ms(ms as u32, 1))).ok()?;
