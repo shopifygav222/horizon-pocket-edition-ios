@@ -11,7 +11,7 @@ mod login;
 #[path = "launcher_pages.rs"]
 mod pages;
 #[cfg(target_os = "ios")]
-pub(crate) use pages::live_badge;
+pub(crate) use pages::{Reading, live_badge, live_widgets};
 #[path = "wardrobe.rs"]
 mod wardrobe;
 use crate::ha_launcher::client::{

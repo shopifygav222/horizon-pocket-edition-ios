@@ -344,6 +344,36 @@ impl Game<'_> {
                 }
             }
         }
+        #[cfg(target_os = "ios")]
+        if !self.debug && let Some(player) = &self.player {
+            use crate::ha_launcher::launcher::{Reading, live_widgets};
+            for widget in live_widgets() {
+                let survival = !player.spectator && !self.creative;
+                let value = match widget.source {
+                    Reading::Hp if survival => player.health.health().ceil() as i32,
+                    Reading::Food if survival => player.health.food.food as i32,
+                    Reading::Saturation if survival => player.health.food.saturation.ceil() as i32,
+                    Reading::Speed => (player.velocity.x.hypot(player.velocity.z) * 20.0).round() as i32,
+                    Reading::Fps => self.frame_reading().0 as i32,
+                    Reading::Day => self.view_day_time().div_euclid(24000) as i32,
+                    Reading::Clock => ((self.view_day_time().rem_euclid(24000) * 60 / 1000 + 360) % 1440) as i32,
+                    Reading::Sunset | Reading::Dawn => {
+                        let tick = self.view_day_time().rem_euclid(24000) as i32;
+                        let target = if matches!(widget.source, Reading::Sunset) { 12000 } else { 24000 };
+                        ((target - tick).rem_euclid(24000) + 19) / 20
+                    }
+                    _ => continue,
+                };
+                let Some(color) = widget.tint(value) else { continue };
+                let label = &widget.label;
+                let text = match widget.source {
+                    Reading::Clock | Reading::Dawn | Reading::Sunset => format!("{label} {:02}:{:02}", value / 60, value % 60),
+                    _ => format!("{label} {value}"),
+                };
+                let corner = if widget.right { Corner::TopRight } else { Corner::TopLeft };
+                extras_hud::draw_lines(batch, atlas, &mut corners, corner, &[(&text, color)]);
+            }
+        }
         self.draw_pvp_hud(batch, &mut corners);
         self.native_render_gui_post(batch, &mut corners);
         // Starling: the old hook, for the mods made for it (native_compat.rs).

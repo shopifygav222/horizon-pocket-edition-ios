@@ -84,7 +84,37 @@ def live(dest, selected=None, rows=None):
         raise ValueError('Không tìm thấy HMOD: '+selected)
 
 
-def update(dest, restore=False):
+def select(threshold, below, otherwise):
+    assert all(0 <= n <= 63 for n in (threshold, below, otherwise))
+    code = [65, below, 65, otherwise, 32, 0, 65, threshold, 72, 27, 11]
+    prefix = bytes.fromhex('0061736d01000000 01060160017f017f 03020100 070a0106') + b'margin\0\0\x0a'
+    return [*prefix, len(code)+3, 1, len(code)+1, 0, *code]
+
+
+def preset(raw, mode):
+    if mode == 'classic':
+        return raw
+    theme = json.loads(raw)
+    def widget(source, label, color='#83E9D2', right=True, below=None, script=None):
+        return dict(source=source, label=label, color=color, right=right, below=below, script=script)
+    hp = widget('hp', 'HP', script=select(7, 2, 0))
+    fps = widget('fps', 'FPS', script=select(30, 1, 0))
+    food = widget('food', 'Food', '#FFE1A0', script=select(8, 2, 0))
+    speed = widget('speed', 'Speed m/s', '#A6CAFF')
+    modes = {
+        'survival': [hp, food, widget('saturation', 'Sat'), widget('clock', 'Time'),
+                     widget('sunset', 'Sunset', '#FFB775', False, 61),
+                     widget('dawn', 'Dawn', '#CBB5FF', False, 61)],
+        'pvp': [fps, hp, food, speed],
+        'travel': [speed, widget('day', 'Day'), widget('clock', 'Time'),
+                   widget('sunset', 'Sunset', '#FFB775'), widget('dawn', 'Dawn', '#CBB5FF')],
+        'minimal': [dict(hp, below=7), dict(food, below=8), dict(fps, below=30)],
+    }
+    theme.update(widgets=modes[mode], button_wasm=select(40, 8, 16))
+    return json.dumps(theme, separators=(',', ':')).encode()
+
+
+def update(dest, restore=False, mode='classic'):
     current = Path('StarlingLive.zip')
     backup = Path('StarlingPrevious.zip')
     if current.is_symlink() or backup.is_symlink():
@@ -101,6 +131,7 @@ def update(dest, restore=False):
             if not re.fullmatch('[a-f0-9]{40}', rev):
                 raise ValueError('Sai commit')
             theme = fetch('/contents/PocketStudio/StarlingUI.json?ref='+rev, True)
+            theme = preset(theme, mode)
             if len(theme)>4096 or json.loads(theme)['version'] != 1:
                 raise ValueError('Sai Live UI')
             rows = json.loads(fetch('/contents/mods/horizon?ref='+rev))
@@ -110,6 +141,11 @@ def update(dest, restore=False):
                 for name in selected:
                     path = live(dest, name, rows)
                     z.writestr(zipfile.ZipInfo(name), path.read_bytes())
+        if pending.stat().st_size > 32*1024**2:
+            raise ValueError('Gói Live vượt 32 MiB')
+        with zipfile.ZipFile(pending) as package:
+            if len(package.infolist()) > 33 or package.testzip():
+                raise ValueError('Gói Live lỗi hoặc vượt 32 mod')
         if current.exists():
             if current.read_bytes() == pending.read_bytes():
                 print('Không có thay đổi')
@@ -118,7 +154,7 @@ def update(dest, restore=False):
             shutil.copyfile(current, old)
             old.replace(backup)
         pending.replace(current)
-    print('Giải nén StarlingLive.zip trong Files, nhập HMOD thủ công. UI cần IPA hỗ trợ.')
+    print('StarlingLive.zip sẵn sàng. Chỉ chia sẻ vào Starling có hỗ trợ Live tương ứng.')
 
 
 def smoke():
@@ -142,13 +178,13 @@ if __name__=='__main__':
             check()
         elif args==['smoke']:
             smoke()
-        elif args in (['stage'], ['update'], ['restore']) or (args[0]=='live' and len(args)<=2):
+        elif (len(args)==2 and args[0]=='update' and args[1] in ('pvp','survival','travel','minimal','classic')) or args in (['stage'], ['update'], ['restore']) or (args[0]=='live' and len(args)<=2):
             dest=Path('StarlingInbox')
             if dest.is_symlink():
                 sys.exit('StarlingInbox không được là liên kết')
             dest.mkdir(exist_ok=True)
             if args[0] in ('update','restore'):
-                update(dest, args[0]=='restore')
+                update(dest, args[0]=='restore', args[1] if len(args)==2 else 'classic')
             elif args[0]=='live':
                 live(dest,*args[1:])
             else:
@@ -157,6 +193,6 @@ if __name__=='__main__':
                     sys.exit('Thiếu mods/horizon cạnh PocketStudio')
                 stage(repo,dest)
         else:
-            sys.exit('check.py [live [tên.hmod] | update | restore | stage | smoke]')
+            sys.exit('check.py [live [tên.hmod] | update [pvp|survival|travel|minimal|classic] | restore | stage | smoke]')
     except (KeyError,TypeError,ValueError,OSError,subprocess.SubprocessError,zipfile.BadZipFile) as exc:
         sys.exit(str(exc))

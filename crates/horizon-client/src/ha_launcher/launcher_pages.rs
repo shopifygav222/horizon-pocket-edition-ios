@@ -42,7 +42,55 @@ fn live_colors(light: bool) -> Option<(u32, u32)> {
 }
 
 #[cfg(target_os = "ios")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Reading {
+    Hp, Food, Saturation, Speed, Fps, Day, Sunset, Dawn, Clock,
+}
+
+#[cfg(target_os = "ios")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WidgetSpec {
+    source: Reading,
+    label: String,
+    color: String,
+    right: bool,
+    below: Option<i32>,
+    script: Option<Vec<u8>>,
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) struct Widget {
+    pub(crate) source: Reading,
+    pub(crate) right: bool,
+    pub(crate) label: String,
+    color: u32,
+    below: Option<i32>,
+    script: Option<horizon_mod_package::live_layout::Margin>,
+}
+
+#[cfg(target_os = "ios")]
+impl Widget {
+    pub(crate) fn tint(&self, value: i32) -> Option<u32> {
+        if self.below.is_some_and(|limit| value >= limit) { return None; }
+        match self.script.as_ref().and_then(|s| s.run(value)) {
+            Some(1) => Some(0xffffcc55),
+            Some(2) => Some(0xffff5555),
+            Some(3) => None,
+            _ => Some(self.color),
+        }
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn live_widgets() -> &'static [Widget] {
+    live_ui().map_or(&[], |theme| theme.widgets.as_slice())
+}
+
+#[cfg(target_os = "ios")]
 struct LiveUi {
+    widgets: Vec<Widget>,
     button: Option<horizon_mod_package::live_layout::Margin>,
     hp: Option<horizon_mod_package::live_layout::Margin>,
     fps: Option<horizon_mod_package::live_layout::Margin>,
@@ -68,6 +116,7 @@ fn live_ui() -> Option<&'static LiveUi> {
     #[serde(deny_unknown_fields)]
     struct Theme {
         version: u8,
+        widgets: Option<Vec<WidgetSpec>>,
         margin_wasm: Option<Vec<u8>>,
         button_wasm: Option<Vec<u8>>,
         hp_wasm: Option<Vec<u8>>,
@@ -107,7 +156,19 @@ fn live_ui() -> Option<&'static LiveUi> {
         let parse = |code: Option<Vec<u8>>| {
             code.as_deref().and_then(horizon_mod_package::live_layout::Margin::parse)
         };
+        let widgets = theme.widgets.unwrap_or_default().into_iter().take(6).filter_map(|w| {
+            if w.label.is_empty() || w.label.chars().count() > 16
+                || w.label.chars().any(|c| c.is_control() || c == '§') { return None; }
+            let hex = w.color.strip_prefix('#')?;
+            if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+            Some(Widget {
+                source: w.source, label: w.label, right: w.right, below: w.below,
+                color: 0xff00_0000 | u32::from_str_radix(hex, 16).ok()?,
+                script: parse(w.script),
+            })
+        }).collect();
         Some(LiveUi {
+            widgets,
             button: parse(theme.button_wasm),
             hp: parse(theme.hp_wasm),
             fps: parse(theme.fps_wasm),
