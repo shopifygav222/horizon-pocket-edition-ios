@@ -3127,6 +3127,31 @@ fn explicit_menu_visibility_survives_sanitize() {
 }
 
 #[test]
+fn witch_ime_and_drawer_with_same_label_survive_round_trip() {
+    let map = serde_json::json!({
+        "mControlDataList":[{"name":"Keyboard","keycodes":[-1,0,0,0],"x":800,"y":20}],
+        "mDrawerDataList":[{"orientation":"FREE",
+            "properties":{"name":"Keyboard","keycodes":[0,0,0,0],
+                "dynamicX":"0.991251 * ${screen_width} - (px(72.348946) / 100.000000 * ${preferred_scale})",
+                "dynamicY":"0.986315 * ${screen_height} - ${height} - ${margin}"},
+            "buttonProperties":[{"name":"Ctrl","keycodes":[345,0,0,0],"x":500,"y":100},
+                {"name":"F12","keycodes":[301,0,0,0],"x":400,"y":100}]}]
+    });
+    let imported = Settings::launcher_layout(map.to_string().as_bytes()).unwrap();
+    let mut saved: Settings = serde_json::from_slice(&serde_json::to_vec(&imported).unwrap()).unwrap();
+    saved.sanitize();
+    let keys = saved.custom_buttons;
+    assert_eq!(keys.len(),4);
+    assert_eq!(keys[0].key,"mouse.keyboard");
+    assert_eq!(keys[1].custom_label,"Keyboard");
+    assert_eq!(keys[2].key,"key.keyboard.right.control");
+    assert_eq!(keys[3].key,"key.keyboard.f12");
+    for (key,role) in keys.iter().zip([0,1,2,2]) {
+        assert!(key.layouts.iter().all(|p| p.drawer == role));
+    }
+}
+
+#[test]
 fn amethyst_import_preserves_keyboard_bar_and_fixed_stick() {
     use serde_json::json;
     let keys: Vec<_> = (65..=90).chain(290..=301).chain(48..=57).chain(65..=90)

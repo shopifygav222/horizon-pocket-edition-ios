@@ -896,6 +896,10 @@ fn install_version_guarded(
         return Err(format!("{} was taken down: {}", p.name, r.reason));
     }
     let native = p.kind == index::Kind::NativeMod;
+    #[cfg(target_os = "ios")]
+    if native {
+        return Err(format!("{}: cần bản tích hợp iOS. Không cài mã nguồn vào thư mục mod.", p.id));
+    }
     let relative = match native {
         true => format!("{}/{}.hmod", crate::native_mods::INSTALLED, p.id),
         false => relative(project.kind, &p.id, &v.file.name)?,
@@ -925,6 +929,11 @@ fn install_version_guarded(
         }
     }
     if old.as_ref().is_some_and(|o| o.version == v.version) {
+        #[cfg(target_os = "ios")]
+        if project.kind == Kind::Mod {
+            index::check_file(index, p, v, &home.join(&relative))?;
+            horizon_mod_package::Package::check_direct_content(&home.join(&relative), &p.id)?;
+        }
         return Ok(old.expect("checked"));
     }
     let target = home.join(&relative);
@@ -959,6 +968,11 @@ fn install_version_guarded(
                 true => Ok(trust),
                 false => Err(format!("it is {}, not {}", b.id(), p.id)),
             }),
+            #[cfg(target_os = "ios")]
+            false if project.kind == Kind::Mod => {
+                horizon_mod_package::Package::check_direct_content(&path, &p.id)?;
+                Ok(trust)
+            }
             false => Ok(trust),
         }
     });

@@ -26,7 +26,10 @@ static START: Once = Once::new();
 pub fn game_started() { START.call_once(|| {}); }
 pub(super) fn begin(root: PathBuf) {
     START.call_once(|| {
-        if !room() { return; }
+        // On 4 GiB iPhones do not build the registry and entity models while
+        // the launcher's Metal device and wardrobe are still resident.
+        if horizon_client::system_stats::device_ram().is_some_and(|n| n <= 4_u64 << 30)
+            || !room() { return; }
         let (Some(facts), Some(models)) = (stamp(&root.join("facts.json")), stamp(&root.join("entity-models.json"))) else { return };
         let (a, registry) = mpsc::channel();
         let (b, entities) = mpsc::channel();

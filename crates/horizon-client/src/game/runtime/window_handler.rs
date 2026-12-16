@@ -325,9 +325,16 @@ impl Game<'_> {
             ));
             return;
         }
+        // Wait for the render deadline, not for input. UIKit can deliver touches,
+        // timers and Core Animation transactions even with a 10 FPS game cap.
+        #[cfg(target_os = "ios")]
+        if let Some(deadline) = self.ios_next_frame.filter(|d| *d > Instant::now()) {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            return;
+        }
         // UIKit can coalesce request_redraw to one event per refresh. Drive one
         // frame per event-loop turn while focused, yielding to touches between draws.
-        let direct_render = cfg!(target_os = "ios") && self.focused
+        let direct_render = cfg!(target_os = "ios") && self.gameplay_view()
             && !self.settings.vsync && !self.options.paced_by_split
             && self.renderer.as_ref().is_some_and(|r| !r.detached && !r.suspended);
         if let Some(w) = &self.window {

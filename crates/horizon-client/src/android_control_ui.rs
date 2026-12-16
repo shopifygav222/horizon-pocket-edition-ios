@@ -960,7 +960,7 @@ impl TouchUi {
         }
         match phase {
             TouchPhase::Started => {
-                self.relative_second = Some((id, point[1]));
+                self.relative_second.get_or_insert((id, point[1]));
                 Some(0.0)
             }
             TouchPhase::Moved => {

@@ -811,6 +811,8 @@ impl ApplicationHandler for Launcher {
                 .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(200))
         {
             16
+        } else if cfg!(target_os = "ios") {
+            100 // Idle launcher only; input wakes the event loop immediately.
         } else {
             33
         };

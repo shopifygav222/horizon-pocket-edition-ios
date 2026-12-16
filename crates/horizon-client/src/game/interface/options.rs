@@ -39,9 +39,9 @@ const IOS_FRAME_POLICY: bool = cfg!(target_os = "ios");
 /// Starling: on a phone a menu over the world (pause, inventory, ...) draws at most 60 frames a
 /// second. A paused game's menu draws its kept backdrop (`menu_blur_cache`) so cheaply that it
 /// ran at 300+ FPS, warming the phone for nothing. A computer keeps its limit, and so does
-/// Unlock FPS everywhere.
+/// Unlock FPS outside iOS menus.
 fn menu_frame_cap(limit: i32, has_screen: bool, unlock_fps: bool) -> i32 {
-    if unlock_fps || !(horizon_client::PHONE && has_screen) {
+    if (unlock_fps && !IOS_FRAME_POLICY) || !(horizon_client::PHONE && has_screen) {
         limit
     } else {
         limit.min(60)
@@ -49,6 +49,16 @@ fn menu_frame_cap(limit: i32, has_screen: bool, unlock_fps: bool) -> i32 {
 }
 
 impl Game<'_> {
+    // Use one policy for CPU pacing, direct redraws and Metal scratch frames.
+    pub(super) fn gameplay_view(&self) -> bool {
+        #[cfg(target_os = "ios")]
+        { self.focused && self.player.is_some() && self.screen == super::Screen::Playing
+            && !self.pad_in_menu() && !self.dialog_open() && !self.catalog_open()
+            && !self.overlay_holds_view() && self.pack_reload.is_none() && self.rest_loader.is_none() }
+        #[cfg(not(target_os = "ios"))]
+        { self.title.is_none() && self.screen == super::Screen::Playing }
+    }
+
     /// One of the game's folders (packs, shader packs, mods) in the file manager. On a phone the
     /// Files app shows it through Starling's own provider, wherever the game keeps it. A folder it
     /// can't show from the app's private files gets the offer of the Starling folder instead.
@@ -1113,7 +1123,7 @@ impl Game<'_> {
             r.gamma = s.gamma;
             r.improved_transparency = s.improved_transparency;
             let (vsync, mode) = s.horizon.presentation(s.vsync);
-            r.unlock_render = (cfg!(target_os = "ios") || s.horizon.unlock_fps) && !s.vsync;
+            r.unlock_render = !IOS_FRAME_POLICY && s.horizon.unlock_fps && !s.vsync;
             r.set_present_mode(vsync, mode);
             r.animated_textures = s.horizon.animated_textures;
             r.screenshot_quality = s.horizon.screenshot_quality;
@@ -1287,7 +1297,7 @@ impl Game<'_> {
             now_ms: self.started.elapsed().as_millis() as i64,
             latest_input_ms: self.last_input.duration_since(self.started).as_millis() as i64,
             has_level: self.title.is_none(),
-            has_screen: self.title.is_some() || self.screen != super::Screen::Playing,
+            has_screen: !self.gameplay_view(),
             has_overlay: false,
         };
         // Unlock FPS: 260 is the unlimited sentinel, not a 260 FPS ceiling.
@@ -1461,6 +1471,13 @@ impl Game<'_> {
                     self.settings.max_fps, self.settings.vsync, self.settings.horizon.battery);
             }
             self.display_paced(cap);
+            if self.focused && self.window.is_some() && !self.options.offscreen {
+                self.ios_next_frame = (1..260).contains(&cap).then(|| {
+                    self.previous + std::time::Duration::from_secs_f64(1.0 / f64::from(cap))
+                });
+                return;
+            }
+            self.ios_next_frame = None;
             cap
         };
         match self.settings.horizon.pacing {
@@ -1724,10 +1741,11 @@ mod menu_frame_cap_tests {
         assert_eq!(menu_frame_cap(30, true, false), 30);
     }
 
-    /// Unlock FPS keeps the limit everywhere, a phone's menu included.
+    /// iOS unlocks only the gameplay view.
     #[test]
     fn unlock_fps_keeps_the_limit_in_menus() {
-        assert_eq!(menu_frame_cap(300, true, true), 300);
+        assert_eq!(menu_frame_cap(300, true, true), if super::IOS_FRAME_POLICY { 60 } else { 300 });
+        assert_eq!(menu_frame_cap(30, true, true), 30);
         assert_eq!(menu_frame_cap(300, false, true), 300);
     }
 }

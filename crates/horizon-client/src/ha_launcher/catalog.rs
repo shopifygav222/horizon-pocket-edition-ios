@@ -1096,7 +1096,16 @@ impl Catalog {
         #[cfg(target_os="ios")]
         {
             use super::portable::{ADAPTERS, switches, bundled};
-            let bits = crate::extras::Extras::load(&game).local_tools;
+            let extras = crate::extras::Extras::load(&game);
+            let bits = extras.local_tools;
+            if extras.diamond_mouse.is_some() {
+                self.local.push(LocalItem {
+                    kind: crate::ha_launcher::client::content_files::Kind::Mods,
+                    file: "diamond:mouse_tweaks".into(), title: "Mouse Tweaks".into(),
+                    enabled: extras.mouse_tweaks, size_bytes: 0, badge: "DMOD",
+                    subtitle: "Diamond · iOS".into(), mod_id: "mouse_tweaks".into(),
+                });
+            }
             for &(id,_,mask) in ADAPTERS {
                 if super::portable::fallback(id).is_none() {continue;}
                 if bits & mask != 0 {self.bundled_enabled.insert(id.to_owned());}
@@ -1118,6 +1127,7 @@ impl Catalog {
                 });
             }
             for (id,mask,vi) in switches() {
+                if (extras.installed_tools | bits) & mask == 0 { continue; }
                 self.local.push(LocalItem {
                     kind: crate::ha_launcher::client::content_files::Kind::Mods, file: format!("adapter:{id}"),
                     title: id.replace('_'," "), enabled: bits & mask != 0,
@@ -1934,15 +1944,18 @@ impl Catalog {
         });
     }
     pub fn import_native(&mut self, home: &Path) {
+        if self.busy() { return; }
         let url = self.query.trim().to_owned();
         let game = self.config.game_home(home);
         self.downloading = Some((browser::SourceId::Horizon, "https-import".into()));
         self.downloading_title = "Horizon · HTTPS".into();
-        self.downloading_size_mib = 2.4;
+        self.downloading_size_mib = 0.0;
         self.paused.store(false, Ordering::Relaxed);
         self.cancelled.store(false, Ordering::Relaxed);
         *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.15;
         let progress = self.progress.clone();
+        let cancelled = self.cancelled.clone();
+        let paused = self.paused.clone();
         self.job("Downloading mod over HTTPS…", move || {
             use std::io::Read;
             let mut reader = ureq::AgentBuilder::new()
@@ -1960,8 +1973,22 @@ impl Catalog {
             let stage = dir.join("import.partial");
             let result = (|| {
                 // Stream to the private staging file, not a second archive-sized allocation.
-                let mut out = std::fs::File::create(&stage).map_err(|e|e.to_string())?;
-                let size = std::io::copy(&mut reader,&mut out).map_err(|e|e.to_string())?;
+                use std::io::Write;
+                let _ = std::fs::remove_file(&stage);
+                let mut out = std::fs::File::create_new(&stage).map_err(|e|e.to_string())?;
+                let mut buf = vec![0; 65536];
+                let mut size = 0;
+                loop {
+                    while paused.load(Ordering::Relaxed) && !cancelled.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    if cancelled.load(Ordering::Relaxed) { return Err("Download cancelled".into()); }
+                    let n = reader.read(&mut buf).map_err(|e|e.to_string())?;
+                    if n == 0 { break; }
+                    size += n;
+                    out.write_all(&buf[..n]).map_err(|e|e.to_string())?;
+                }
+                if cancelled.load(Ordering::Relaxed) { return Err("Download cancelled".into()); }
                 drop(out);
                 if size > 32 * 1024 * 1024 {return Err("Horizon mod exceeds 32 MiB".into());}
                 *progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.85;
@@ -1969,7 +1996,7 @@ impl Catalog {
                 {
                     if super::portable::diamond(&stage, &game)? {
                         *progress.lock().unwrap_or_else(|e| e.into_inner()) = 1.0;
-                        return Ok(Reply::Done("Mouse Tweaks · iOS adapter enabled. Restart the game.".into(),
+                        return Ok(Reply::Done("Mouse Tweaks · Đã cài và bật · Play".into(),
                             crate::ha_launcher::client::content_files::Kind::Mods));
                     }
                     super::portable::prepare(&stage)?;
@@ -2123,7 +2150,7 @@ impl Catalog {
                 if native && cfg!(target_os = "ios") {
                     format!("{}: gói nguồn không tự chạy. Kiểm tra trạng thái trong Horizon Mods.",project.title)
                 } else if cfg!(target_os = "ios") && project.kind == Kind::Mod && !native {
-                    format!("{}: đã cài. Đóng hẳn Starling rồi mở lại đúng profile để nạp mod.",project.title)
+                    format!("{}: đã cài · Play. Mod thêm khối, vật phẩm hoặc địa hình cần mở lại game.",project.title)
                 } else if native {
                     format!(
                         "Installed {count} item(s). In the game, Options > Mods > Compile plays \
@@ -2145,6 +2172,12 @@ impl Catalog {
             return;
         };
         let game = self.config.game_home(home);
+        #[cfg(target_os="ios")]
+        if item.file == "diamond:mouse_tweaks" {
+            self.status = super::portable::mouse_change(&game,Some((0,!item.enabled))).map_or_else(|e|e,|()|"Đã lưu · Play".into());
+            self.refresh(home);
+            return;
+        }
         #[cfg(target_os="ios")]
         if let Some(id) = item.file.strip_prefix("adapter:") {
             if let Some(&(_,_,mask)) = super::portable::ADAPTERS.iter().find(|&&(key,_,_)| key == id) {
@@ -2215,9 +2248,13 @@ impl Catalog {
         let game = self.config.game_home(home);
         let result = (|| -> Result<(), String> {
             #[cfg(target_os="ios")]
+            if item.file == "diamond:mouse_tweaks" {
+                return super::portable::mouse_change(&game,None);
+            }
+            #[cfg(target_os="ios")]
             if let Some(id) = item.file.strip_prefix("adapter:") {
                 if let Some(&(_,_,mask)) = super::portable::ADAPTERS.iter().find(|&&(key,_,_)|key == id) {
-                    super::portable::set_tool(&game,mask,false)?;
+                    super::portable::uninstall(&game,mask)?;
                 }
                 return Ok(());
             }

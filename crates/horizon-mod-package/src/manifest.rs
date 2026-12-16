@@ -832,6 +832,21 @@ pub struct Package {
     pub layouts: crate::layouts::Layouts,
 }
 impl Package {
+    /// Both iOS catalogs call this before replacing an installed package.
+    /// Source bundles and executable guests have separate, explicit routes.
+    #[cfg(target_os = "ios")]
+    pub fn check_direct_content(path: &std::path::Path, expected: &str) -> Result<(), String> {
+        let package = Self::read(path)?;
+        if package.manifest.id != expected || package.is_native() || package.manifest.wasm.is_some() {
+            return Err(format!("{expected}: không có gói nội dung iOS tương thích"));
+        }
+        if !package.manifest.capabilities.is_empty() {
+            return Err(format!("{expected}: cần xem quyền trước khi bật. Nhập qua Tệp."));
+        }
+        crate::Content::read(path, &package.manifest)?;
+        Ok(())
+    }
+
     /// The kind of this validated package, independent of its install folder.
     pub fn is_native(&self) -> bool {
         self.manifest.native.is_some()

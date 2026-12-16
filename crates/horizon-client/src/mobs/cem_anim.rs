@@ -180,6 +180,7 @@ struct Bound {
 
 /// One compiled `target = expression`.
 struct Step {
+    jump_state: bool,
     slot: u32,
     expr: Expr,
 }
@@ -444,7 +445,10 @@ pub(super) fn compile_animation(
                 })
             });
             match compiled {
-                Ok(expr) => steps.push(Step { slot, expr }),
+                Ok(expr) => steps.push(Step {
+                    jump_state: matches!(&target[..], "varb.jumping" | "varb.falling" | "varb.isjmp" | "var.t_jump" | "var.t_land"),
+                    slot, expr,
+                }),
                 Err(e) => {
                     trace::compile_event(file, "BAD_EXPRESSION", target);
                     log::warn!("Horizon: custom entity model {file}: {target}: {e}");
@@ -578,7 +582,16 @@ impl Animation {
                 }
                 vars = Some(v);
             }
+            // FA derives takeoff from height deltas even when is_jumping is false.
+            // Clear persisted state before any expression can read last frame's jump.
+            let flying = slots[Param::Flying as usize] != 0.;
+            if flying {
+                for step in self.steps.iter().filter(|s| s.jump_state) {
+                    slots[step.slot as usize] = 0.;
+                }
+            }
             for (index, step) in self.steps.iter().enumerate() {
+                if flying && step.jump_state { continue; }
                 let v = step.expr.eval(slots);
                 // A part keeps the pose vanilla gave it, a variable its last value.
                 if v.is_finite() {
@@ -1087,6 +1100,20 @@ mod tests {
             swing: 0.0,
             baby: false,
             partial: 0.0,
+        }
+    }
+
+    #[test]
+    fn creative_flight_clears_pack_jump_state() {
+        let model = bone("root", vec![]);
+        let animation = animate(&model, &[("varb.jumping", "pos_y > 0"), ("root.tx", "if(varb.jumping, 1, 0)")]);
+        let mut m = mob();
+        m.position.y = 12.;
+        for (frame_counter, flying, expected) in [(1,false,1.), (2,true,0.), (3,false,1.)] {
+            m.extra.creative_flight = flying;
+            let mut poses = Poses::new(&model);
+            animation.run_in(&Frame { frame_counter, ..Frame::default() }, &m, &still(), &mut poses);
+            assert_eq!(poses.get("root")[0], expected);
         }
     }
 

@@ -1,4 +1,4 @@
-//! Bounded interpreter for Diamond settings modules. Import-time only: guest
+//! Bounded interpreter for Diamond settings modules. On import and settings changes, guest
 //! pointers address a private data page, never a host pointer or a game object.
 use wasmparser::{DataKind, ExternalKind, Operator, Parser, Payload, TypeRef, Validator};
 
@@ -89,6 +89,16 @@ impl<'a> Settings<'a> {
 /// Probe initialization and both transitions of each switch. Only bind an
 /// implementation whose calls agree with the declared host contract.
 pub fn mouse_profile(bytes: &[u8], keys: &[&str;8], defaults: u8) -> Option<()> {
+    run_profile(bytes, keys, defaults, None).map(|_| ())
+}
+
+/// Restore settings by sending the module its registered button IDs. The four
+/// game-facing flags come from the guest, not the order of the manifest rows.
+pub fn mouse_settings(bytes: &[u8], keys: &[&str;8], defaults: u8, requested: u8) -> Option<u8> {
+    run_profile(bytes, keys, defaults, Some(requested))
+}
+
+fn run_profile(bytes: &[u8], keys: &[&str;8], defaults: u8, requested: Option<u8>) -> Option<u8> {
     if bytes.len() > 65536 || !bytes.starts_with(b"\0asm\x01\0\0\0") { return None; }
     Validator::new().validate_all(bytes).ok()?;
     let mut vm = Settings { fuel: 16384, ..Default::default() };
@@ -143,6 +153,18 @@ pub fn mouse_profile(bytes: &[u8], keys: &[&str;8], defaults: u8) -> Option<()> 
     vm.run(init?,None,0)?;
     let expected = |bits:u8| [0,2,3,1].map(|i| i32::from((bits >> i) & 1u8));
     if vm.flags? != expected(defaults) || vm.keys.len() != keys.len() { return None; }
+    if let Some(requested) = requested {
+        for (i,key) in keys.iter().enumerate() {
+            let id = vm.keys.iter().position(|k| k == key)? as i32 + 1;
+            if (requested ^ defaults) & (1 << i) != 0 {
+                vm.flags = None;
+                vm.run(click?, Some(id), 0)?;
+                if vm.keys.len() != keys.len() { return None; }
+            }
+        }
+        let [right,left,shift,wheel] = vm.flags?.map(|v| v as u8);
+        return Some((requested & 0xf0) | right | (wheel << 1) | (left << 2) | (shift << 3));
+    }
     for (i,key) in keys.iter().enumerate() {
         let id = vm.keys.iter().position(|k| k == key)? as i32 + 1;
         for bits in [defaults ^ (1 << i), defaults] {
@@ -151,7 +173,7 @@ pub fn mouse_profile(bytes: &[u8], keys: &[&str;8], defaults: u8) -> Option<()> 
             if vm.flags? != expected(bits) || vm.keys.len() != keys.len() { return None; }
         }
     }
-    Some(())
+    Some(defaults)
 }
 
 #[cfg(test)]

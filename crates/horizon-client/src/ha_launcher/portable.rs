@@ -13,7 +13,6 @@ pub(super) const LOCAL_TOOLS: &[(u32,&str,&str)] = &[
     (local::DURABILITY_NOTIFIER,"Cảnh báo độ bền dưới 10%","Durability warning at 10%"),
     (local::APPLESKIN,"Đói và độ no","Hunger and saturation"),
     (local::DYNAMICLIGHTS,"Ánh sáng động","Dynamic lights"),
-    (local::SMARTF3,"F3 thu gọn","Compact F3"),
     (local::LIGHT_OVERLAY,"Ánh sáng tại chân","Light at feet"),
     (local::BIOMECOMPASS,"Quần xã hiện tại","Current biome"),
     (local::DEATH_COORDS,"Vị trí chết gần nhất","Last death coordinates"),
@@ -41,7 +40,6 @@ pub(super) const ADAPTERS: &[(&str,&str,u32)] = &[
     ("durability_notifier","1.0.0",local::DURABILITY_NOTIFIER),
     ("appleskin","0.1.3",local::APPLESKIN),
     ("dynamiclights","1.0.3",local::DYNAMICLIGHTS),
-    ("smartf3","0.1.0",local::SMARTF3),
     ("light_overlay","1.0.0",local::LIGHT_OVERLAY),
     ("biomecompass","0.2.2",local::BIOMECOMPASS),
     ("death_coords","1.0.0",local::DEATH_COORDS),
@@ -103,22 +101,34 @@ pub(super) fn available(id: &str) -> bool {
 /// Keep other settings (including third-party lines) intact. Serialize imports
 /// from Files, URL and Installed; never modify the selected source archive.
 pub(crate) fn set_tool(home: &Path, mask: u32, enabled: bool) -> Result<(),String> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    change_tool(home, mask, Some(enabled))
+}
+
+static PROFILE_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn uninstall(home: &Path, mask: u32) -> Result<(),String> {
+    change_tool(home, mask, None)
+}
+
+fn change_tool(home: &Path, mask: u32, enabled: Option<bool>) -> Result<(),String> {
+    let _guard = PROFILE_IO.lock().unwrap_or_else(|e| e.into_inner());
     let path = home.join(crate::extras::FILE);
     let old = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind()==std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.to_string()),
     };
-    let bits = crate::extras::Extras::parse(&old).local_tools;
-    let next = if enabled {bits | mask} else {bits & !mask};
+    let e = crate::extras::Extras::parse(&old);
+    let bits = e.local_tools;
+    let installed = e.installed_tools | bits;
+    let installed = if enabled.is_some() {installed | mask} else {installed & !mask};
+    let next = if enabled == Some(true) {bits | mask} else {bits & !mask};
     let mut text = String::new();
-    for line in old.lines().filter(|l| !l.starts_with("iosLocalTools:")) {
+    for line in old.lines().filter(|l| !l.starts_with("iosLocalTools:") && !l.starts_with("iosInstalledTools:")) {
         text.push_str(line);
         text.push('\n');
     }
-    text.push_str(&format!("iosLocalTools:{next}\n"));
+    text.push_str(&format!("iosInstalledTools:{installed}\niosLocalTools:{next}\n"));
     fs::create_dir_all(home).map_err(|e|e.to_string())?;
     let tmp = home.join(".local-tools.part");
     let _ = fs::remove_file(&tmp);
@@ -288,9 +298,58 @@ pub(super) fn validate_content(path: &Path) -> Result<String,String> {
 
 /// Diamond's Mouse Tweaks module only registers buttons and calls the host.
 /// Validate the settings protocol once before binding Rust inventory hooks.
-pub(super) fn diamond(stage: &Path, home: &Path) -> Result<bool,String> {
-    const KEYS: [&str;8] = ["mt_rmb","mt_wheel","mt_lmb_item","mt_lmb_shift",
+const KEYS: [&str;8] = ["mt_rmb","mt_wheel","mt_lmb_item","mt_lmb_shift",
         "mt_wheel_search_order","mt_wheel_scroll_direction","mt_scroll_item_scaling","mt_debug"];
+
+const MOUSE_MODULE: &str = "diamond-mouse.bin";
+
+fn write_profile_file(home: &Path, name: &str, data: &[u8]) -> Result<(), String> {
+    let tmp = home.join(".diamond-mouse.part");
+    let _ = fs::remove_file(&tmp);
+    let mut file = fs::File::create_new(&tmp).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut file,data).and_then(|()| fs::rename(&tmp,home.join(name)))
+        .map_err(|e| e.to_string())
+}
+
+/// A legacy profile may predate module storage. Keep its native settings until reimport.
+pub(crate) fn mouse_change(home: &Path, change: Option<(u8,bool)>) -> Result<(),String> {
+    let _guard = PROFILE_IO.lock().unwrap_or_else(|e| e.into_inner());
+    let text = fs::read_to_string(home.join(crate::extras::FILE)).map_err(|e| e.to_string())?;
+    let e = crate::extras::Extras::parse(&text);
+    let mut bits = e.diamond_mouse.ok_or("Mouse Tweaks is not installed")?;
+    let mut enabled = e.mouse_tweaks;
+    bits = (bits & !2) | (u8::from(e.mouse_tweaks_wheel) << 1);
+    let mut out = String::new();
+    for line in text.lines().filter(|s| !matches!(s.split(':').next(), Some("diamondMouse" | "mouseTweaks" | "mouseTweaksWheel"))) {
+        out.push_str(line); out.push('\n');
+    }
+    if let Some((mask,on)) = change {
+        if mask == 0 { enabled = on; }
+        else if mask.is_power_of_two() { bits = if on {bits | mask} else {bits & !mask}; }
+        else { return Err("Invalid Diamond switch".into()); }
+        if enabled {
+            match fs::File::open(home.join(MOUSE_MODULE)) {
+                Ok(file) => {
+                    let mut data = Vec::new();
+                    file.take(65538).read_to_end(&mut data).map_err(|e| e.to_string())?;
+                    let (&defaults,module) = data.split_first().ok_or("Missing Diamond module")?;
+                    bits = horizon_mod_package::diamond::mouse_settings(module,&KEYS,defaults,bits)
+                        .ok_or("Diamond settings rejected; reimport the DMOD")?;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+                Err(err) => return Err(err.to_string()),
+            }
+        }
+        out.push_str(&format!("mouseTweaks:{enabled}\nmouseTweaksWheel:{}\ndiamondMouse:{bits}\n",bits & 2 != 0));
+    } else {
+        out.push_str("mouseTweaks:false\nmouseTweaksWheel:false\n");
+    }
+    write_profile_file(home,crate::extras::FILE,out.as_bytes())?;
+    if change.is_none() { let _ = fs::remove_file(home.join(MOUSE_MODULE)); }
+    Ok(())
+}
+
+pub(super) fn diamond(stage: &Path, home: &Path) -> Result<bool,String> {
     let file = fs::File::open(stage).map_err(|e| e.to_string())?;
     if file.metadata().map_err(|e| e.to_string())?.len() > LIMIT { return Err("Mod exceeds 32 MiB".into()); }
     let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
@@ -316,6 +375,9 @@ pub(super) fn diamond(stage: &Path, home: &Path) -> Result<bool,String> {
     }
     horizon_mod_package::diamond::mouse_profile(&module,&KEYS,bits)
         .ok_or("Unsupported Diamond settings protocol")?;
+    let _guard = PROFILE_IO.lock().unwrap_or_else(|e| e.into_inner());
+    fs::create_dir_all(home).map_err(|e| e.to_string())?;
+    let defaults = bits;
     // Preserve unrelated settings (including entries owned by third-party hooks).
     let path = home.join(crate::extras::FILE);
     let old = match fs::read_to_string(&path) {
@@ -337,11 +399,10 @@ pub(super) fn diamond(stage: &Path, home: &Path) -> Result<bool,String> {
         }
     }
     lines.push_str(&format!("mouseTweaks:true\nmouseTweaksWheel:{wheel}\ndiamondMouse:{bits}\n"));
-    let tmp = home.join(".diamond-mouse.part");
-    let mut output = fs::File::create_new(&tmp).map_err(|e| e.to_string())?;
-    let result = std::io::Write::write_all(&mut output,lines.as_bytes()).and_then(|()| fs::rename(&tmp,path));
-    if result.is_err() { let _ = fs::remove_file(tmp); }
-    result.map_err(|e| e.to_string())?;
+    let mut cache = vec![defaults];
+    cache.extend_from_slice(&module);
+    write_profile_file(home,MOUSE_MODULE,&cache)?;
+    write_profile_file(home,crate::extras::FILE,lines.as_bytes())?;
     Ok(true)
 }
 
@@ -375,6 +436,27 @@ mod switch_tests {
     use super::*;
 
     #[test]
+    fn legacy_mouse_settings_survive_upgrade_and_reject_a_broken_guest() {
+        let home = std::env::temp_dir().join(format!("starling-mouse-{}",std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let path = home.join(crate::extras::FILE);
+        fs::write(&path, "external:keep\ndiamondMouse:31\nmouseTweaks:true\nmouseTweaksWheel:true\n").unwrap();
+        mouse_change(&home,Some((2,false))).unwrap();
+        let e = crate::extras::Extras::load(&home);
+        assert_eq!(e.diamond_mouse, Some(29));
+        assert!(!e.mouse_tweaks_wheel);
+        fs::write(home.join(MOUSE_MODULE),b"invalid").unwrap();
+        assert!(mouse_change(&home,Some((1,false))).is_err());
+        assert_eq!(crate::extras::Extras::load(&home),e);
+        mouse_change(&home,None).unwrap();
+        assert!(!home.join(MOUSE_MODULE).exists());
+        assert!(crate::extras::Extras::load(&home).diamond_mouse.is_none());
+        assert!(fs::read_to_string(&path).unwrap().contains("external:keep"));
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(home).unwrap();
+    }
+
+    #[test]
     fn import_switches_are_idempotent_and_profile_local() {
         let home = std::env::temp_dir().join(format!("horizon-switch-{}",std::process::id()));
         fs::create_dir_all(&home).unwrap();
@@ -383,7 +465,11 @@ mod switch_tests {
         for _ in 0..2 { set_tool(&home,local::LIVELY,true).unwrap(); }
         assert_eq!(crate::extras::Extras::load(&home).local_tools,1 | local::LIVELY);
         set_tool(&home,local::LIVELY,false).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(),"external:keep\niosLocalTools:1\n");
+        let off = crate::extras::Extras::load(&home);
+        assert_eq!(off.installed_tools, 1 | local::LIVELY);
+        assert_eq!(off.local_tools, 1);
+        uninstall(&home,local::LIVELY).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(),"external:keep\niosInstalledTools:1\niosLocalTools:1\n");
         assert!(activate(&home,"actions_stuff_pe",Some("bad-version")).is_err());
         fs::remove_file(path).unwrap();
         fs::remove_dir(home).unwrap();

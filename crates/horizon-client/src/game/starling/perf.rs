@@ -95,7 +95,9 @@ impl Game<'_> {
             #[cfg(target_os = "ios")]
             let lines = {
                 let mut panel = lines;
-                let (cpu, cores) = horizon_gamecontroller::pocket::process_sample();
+                let (cpu, cores) = if mask & 2 != 0 {
+                    horizon_gamecontroller::pocket::process_sample()
+                } else { (-1.0, 0) };
                 if cpu >= 0.0 && cores > 0 {
                     if let Some((at, before)) = self.stats_overlay.cpu_sample.replace((now,cpu)) {
                         let elapsed = now.duration_since(at).as_secs_f64();

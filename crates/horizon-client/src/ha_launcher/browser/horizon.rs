@@ -723,6 +723,10 @@ fn install_version(
         return Err(format!("{} was taken down: {}", p.name, r.reason));
     }
     let native = p.kind == index::Kind::NativeMod;
+    #[cfg(target_os = "ios")]
+    if native {
+        return Err(format!("{}: cần bản tích hợp iOS. Không cài mã nguồn vào thư mục mod.", p.id));
+    }
     let relative = match native {
         true => {
             let ext = if v.file.name.ends_with(".hnmod") { "hnmod" } else { "hmod" };
@@ -736,7 +740,11 @@ fn install_version(
     if let Some(entry) = old.as_ref().filter(|o| o.version == v.version && o.file == relative)
         && index::check_file(index, p, v, &home.join(&relative)).is_ok()
     {
-        if project.kind == Kind::Mod { java::set_enabled(home, &p.id, true)?; }
+        if project.kind == Kind::Mod {
+            #[cfg(target_os = "ios")]
+            horizon_mod_package::Package::check_direct_content(&home.join(&relative), &p.id)?;
+            java::set_enabled(home, &p.id, true)?;
+        }
         return Ok(entry.clone());
     }
     let target = home.join(&relative);
@@ -772,10 +780,7 @@ fn install_version(
             }),
             #[cfg(target_os = "ios")]
             false if p.kind == index::Kind::Mod => {
-                let package = horizon_mod_package::Package::read(&path)?;
-                if package.is_native() || package.manifest.wasm.is_some() {
-                    return Err(format!("{}: gói chứa mã không chạy trực tiếp trên iOS",p.name));
-                }
+                horizon_mod_package::Package::check_direct_content(&path, &p.id)?;
                 Ok(trust)
             }
             false => Ok(trust),

@@ -1495,7 +1495,7 @@ fn affine_inverse(m: &[[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
 /// model matrix `m` (column-major; the banner's, before its parts: model units of a sixteenth
 /// of a block, y down), at banner position `pos`, time `t` (seconds). The pole and the bar stay.
 pub fn banner_deform(verts: &mut [crate::mesher::Vertex], m: [[f32; 4]; 4], pos: [i32; 3], t: f64) {
-    if verts.len() % 4 != 0 || verts.is_empty() {
+    if !verts.len().is_multiple_of(4) || verts.is_empty() {
         return;
     }
     let Some(inv) = affine_inverse(&m) else {
@@ -1505,7 +1505,7 @@ pub fn banner_deform(verts: &mut [crate::mesher::Vertex], m: [[f32; 4]; 4], pos:
     // Which quads are the flag's: the flag lies in front of the pole (its back face at the
     // pole's front), the bar and the pole are narrow.
     let flag: Vec<bool> = verts
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .map(|q| {
             let l: Vec<[f32; 3]> = q.iter().map(|v| local(v.pos)).collect();
             let (x0, x1) = l.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
@@ -1514,7 +1514,7 @@ pub fn banner_deform(verts: &mut [crate::mesher::Vertex], m: [[f32; 4]; 4], pos:
         })
         .collect();
     let (mut top, mut bottom) = (f32::MAX, f32::MIN);
-    for (q, f) in verts.chunks_exact(4).zip(&flag) {
+    for (q, f) in verts.as_chunks::<4>().0.iter().zip(&flag) {
         if *f {
             for v in q {
                 let y = local(v.pos)[1];

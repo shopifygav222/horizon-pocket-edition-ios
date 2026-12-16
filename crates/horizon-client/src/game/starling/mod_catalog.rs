@@ -359,6 +359,9 @@ fn compiled_in(card: &Catalog, project: &Project) -> bool {
 
 /// Horizon PE: what `project`'s row and page say where its button is.
 fn state_of(card: &Catalog, shared: &Shared, project: &Project) -> RowState {
+    if cfg!(target_os = "ios") && compiled_in(card, project) && card.disabled_built.contains(&project.id) {
+        return RowState::Install;
+    }
     row_state(
         shared.installing.as_deref() == Some(project.title.as_str()),
         card.installed.contains(&project.id),
@@ -761,6 +764,15 @@ fn listed_name(name: &str) -> bool {
     !name.starts_with('.') && !name.ends_with(".txt") && !name.ends_with(".partial")
 }
 
+#[cfg(target_os = "ios")]
+const MOUSE_OPTIONS: [(u8, &str); 9] = [
+    (0, "Bật Mouse Tweaks"), (1, "Kéo chuột phải để chia đồ"),
+    (2, "Cuộn để chuyển đồ"), (4, "Kéo chuột trái khi cầm đồ"),
+    (8, "Shift + kéo khi tay trống"), (16, "Tìm từ ô cuối về đầu"),
+    (32, "Đảo chiều theo vị trí túi đồ"), (64, "Một món mỗi lần cuộn"),
+    (128, "Nhật ký gỡ lỗi"),
+];
+
 /// What the shelf's folders in the game folder `home` hold, by title.
 fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
     use horizon_client::mod_list::{DIR, NATIVE_DIR};
@@ -847,8 +859,24 @@ fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
         let selection = horizon_client::mod_list::ModList::load(home);
         #[cfg(target_os="ios")]
         {
-            let bits = horizon_client::extras::Extras::load(home).local_tools;
+            let extras = horizon_client::extras::Extras::load(home);
+            let bits = extras.local_tools;
+            if let Some(profile) = extras.diamond_mouse {
+                for (mask, title) in MOUSE_OPTIONS {
+                    items.push(Local {
+                        file: String::new(), title: format!("Mouse Tweaks · {title}"),
+                        about: "Diamond · iOS".into(), entry: None, native: false,
+                        mod_id: Some(format!("diamond:{mask}")),
+                        enabled: match mask {
+                            0 => extras.mouse_tweaks,
+                            2 => extras.mouse_tweaks_wheel,
+                            _ => profile & mask != 0,
+                        },
+                    });
+                }
+            }
             for (id,mask,description) in crate::ha_launcher::portable::switches() {
+                if (extras.installed_tools | bits) & mask == 0 { continue; }
                 items.push(Local {
                     file: String::new(), title: id.replace('_'," "),
                     about: format!("iOS · Hỗ trợ một phần: {description}"),
@@ -937,6 +965,7 @@ pub(super) struct Catalog {
     /// Horizon PE (iOS): the native mods compiled into this app, by id. Their rows say Installed
     /// whether a file of theirs is in the game folder or not.
     built: HashSet<String>,
+    disabled_built: HashSet<String>,
     /// The project the player was asked about removing: nothing else takes a touch meanwhile.
     removing: Option<Project>,
     /// What that question says (`removal_note`).
@@ -1074,6 +1103,7 @@ fn done_notice(done: Done, title: &str) -> String {
         Done::NativeMod => {
             format!("{title} is in. Close this and press Compile on its row to play with it.")
         }
+        Done::ContentMod if cfg!(target_os = "ios") => format!("{title} · Đã cài. Đóng Catalog để áp dụng. Mod thêm khối, vật phẩm hoặc địa hình cần mở lại game."),
         Done::ContentMod => format!("{title} is in. It loads the next time you start the game."),
         Done::ResourcePack => format!("{title} is in. Turn it on in Options > Resource Packs."),
         Done::ShaderPack => format!("{title} is in. Choose it on the Shader Packs page."),
@@ -1698,6 +1728,7 @@ impl Game<'_> {
         }
         card.installed = starling_catalog::installed_projects(&Self::game_dir());
         card.built = built_in_mods().into_iter().map(|(id, _)| id).collect();
+        card.disabled_built = self.settings.mods.disabled.iter().cloned().collect();
         // A picture that could not be had last time is asked for again.
         card.shared
             .lock()
@@ -1731,6 +1762,8 @@ impl Game<'_> {
     /// top having the build. Until then the player goes on looking for mods.
     #[cfg(target_os = "ios")]
     fn catalog_closed(&mut self) {
+        // Batch installs and removals while browsing into a single resource swap.
+        self.switch_mods(true);
         if std::mem::take(&mut self.catalog.native_added) {
             self.open_options_at(self.title.is_some(), horizon_client::options_ui::Page::Mods);
         }
@@ -1782,6 +1815,7 @@ impl Game<'_> {
     /// Which rows say Installed: those whose file is in the game folder right now, and what the
     /// Installed view lists.
     fn refresh_installed(&mut self) {
+        self.catalog.disabled_built = self.settings.mods.disabled.iter().cloned().collect();
         let home = Self::game_dir();
         self.catalog.installed = starling_catalog::installed_projects(&home);
         if self.catalog.view_installed {
@@ -1794,6 +1828,12 @@ impl Game<'_> {
     /// it installed it, else the file itself. A native mod also turns off, so one compiled into
     /// the app stops too and leaves with its next build.
     fn remove_local(&mut self, item: Local) {
+        // Synthetic rows have no file. Removing them deactivates the implementation.
+        #[cfg(target_os = "ios")]
+        if item.file.is_empty() && item.entry.is_none() && item.mod_id.is_some() {
+            if item.enabled { self.toggle_local_mod(&item); }
+            return;
+        }
         let busy = self
             .catalog
             .shared
@@ -1851,11 +1891,26 @@ impl Game<'_> {
         };
         #[cfg(target_os="ios")]
         if !item.native {
+            if item.file.is_empty() && let Some(mask) = id.strip_prefix("diamond:").and_then(|m| m.parse::<u8>().ok()) {
+                let home = Self::game_dir();
+                if let Err(err) = crate::ha_launcher::portable::mouse_change(&home,Some((mask,!item.enabled))) {
+                    self.catalog.notice = Some((err,true));
+                    return;
+                }
+                let saved = horizon_client::extras::Extras::load(&home);
+                let e = &mut self.settings.extras;
+                e.diamond_mouse = saved.diamond_mouse;
+                e.mouse_tweaks = saved.mouse_tweaks;
+                e.mouse_tweaks_wheel = saved.mouse_tweaks_wheel;
+                self.refresh_installed();
+                return;
+            }
             let Some(mask) = crate::ha_launcher::portable::fallback(id) else {return};
             if let Err(e) = crate::ha_launcher::portable::set_tool(&Self::game_dir(),mask,!item.enabled) {
                 self.catalog.notice = Some((e,true));
                 return;
             }
+            self.settings.extras.installed_tools |= mask;
             if item.enabled { self.settings.extras.local_tools &= !mask; }
             else { self.settings.extras.local_tools |= mask; }
             self.mobile.controls.local_sprint = self.settings.extras.local_tools & horizon_client::extras::local::TOGGLE_SPRINT != 0;
@@ -1992,8 +2047,7 @@ impl Game<'_> {
     }
 
     /// The catalog is open (over whatever was there).
-    #[cfg(target_os = "ios")]
-    pub(super) fn catalog_open(&self) -> bool {
+    pub(in crate::game) fn catalog_open(&self) -> bool {
         self.catalog.shown
     }
 
@@ -2266,7 +2320,12 @@ impl Game<'_> {
                         self.ui.options.update_pack_infos(infos);
                     }
                     // The Mods page lists what was found when the game started.
-                    Done::ContentMod => self.refresh_mods_page(None),
+                    Done::ContentMod => {
+                        self.refresh_mods_page(None);
+                        // Downloads can finish after the player closed the catalog.
+                        #[cfg(target_os = "ios")]
+                        if !self.catalog.shown { self.switch_mods(true); }
+                    }
                 }
                 self.refresh_installed();
                 (done_notice(done, &title), false)
@@ -2306,11 +2365,17 @@ impl Game<'_> {
             drop(state);
             let id = project.id.as_str();
             if card.built.contains(id) {
-                card.notice = Some((format!("{title} · Options > Mods"),false));
+                self.settings.mods.disabled.remove(id);
+                self.settings.mods.enabled.insert(id.to_owned());
+                self.settings.mods.save(&home);
+                card.notice = Some((format!("{title} · Đã bật · Installed → Off"),false));
+                self.sync_native_switches();
+                self.refresh_installed();
             } else if let Some(mask) = crate::ha_launcher::portable::fallback(id) {
                 let description = crate::ha_launcher::portable::description(id,true).unwrap_or(id);
                 card.notice = Some(match crate::ha_launcher::portable::set_tool(&home,mask,true) {
                     Ok(()) => {
+                        self.settings.extras.installed_tools |= mask;
                         self.settings.extras.local_tools |= mask;
                         self.mobile.controls.local_sprint = self.settings.extras.local_tools & horizon_client::extras::local::TOGGLE_SPRINT != 0;
                         (format!("{title} · Đã bật một phần: {description}. Tắt trong Installed."),false)

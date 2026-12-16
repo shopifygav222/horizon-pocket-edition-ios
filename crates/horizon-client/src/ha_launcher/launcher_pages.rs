@@ -33,7 +33,7 @@ static CURSOR_RESULT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8:
 static MOTION_IMPORT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 #[cfg(target_os="ios")]
-use crate::ha_launcher::portable::{LOCAL_TOOLS,import_motion};
+use crate::ha_launcher::portable::import_motion;
 
 #[cfg(target_os="ios")]
 fn portable_mod(home: &std::path::Path, source: &std::path::Path) -> u8 {
@@ -459,13 +459,7 @@ pub(super) enum Action {
     #[cfg(target_os = "ios")]
     MetalHud,
     #[cfg(target_os = "ios")]
-    HandMotion,
-    #[cfg(target_os = "ios")]
     ImportMotion(Option<bool>),
-    #[cfg(target_os = "ios")]
-    DiamondMouse(u8),
-    #[cfg(target_os="ios")]
-    LocalTool(u32),
     #[cfg(target_os = "ios")]
     ProbeJvm,
     #[cfg(target_os = "ios")]
@@ -5852,41 +5846,10 @@ impl Launcher {
                     };
                     rows.push((if vi { "Hoạt ảnh người chơi" } else { "Player animations" }, motion_status,
                         SettingControl::SectionHeader("SPA", Icon::Gear)));
-                    rows.push((if vi { "Cài mod không build IPA" } else { "Install without IPA build" },
-                        "HMOD / HNMOD / DMOD · Data / Built-in / SPA / Punchy ≤ 32 MiB",
-                        SettingControl::Button(if vi { "Chọn tệp" } else { "Choose file" }, Action::ImportMotion(None), false)));
-                    rows.push((if vi { "Tiện ích cục bộ" } else { "Local tools" },
-                        if vi { "Chức năng tương đương, không chạy mã mod gốc" } else { "Built-in alternatives, not original mod code" },
-                        SettingControl::SectionHeader("iOS", Icon::Gear)));
-                    for &(mask, label, english) in LOCAL_TOOLS {
-                        rows.push((if vi { label } else { english }, "Starling · iOS",
-                            SettingControl::Toggle(opts.extras.local_tools & mask != 0, Action::LocalTool(mask))));
-                    }
-                    if let Some(bits) = opts.extras.diamond_mouse {
-                        rows.push(("Mouse Tweaks", "Diamond · iOS", SettingControl::Toggle(
-                            opts.extras.mouse_tweaks, Action::DiamondMouse(0))));
-                        for (mask, label, english) in [
-                            (1, "Kéo chuột phải để chia đồ", "Right-drag to distribute"),
-                            (2, "Cuộn để chuyển đồ", "Wheel transfers"),
-                            (4, "Kéo chuột trái khi cầm đồ", "Left-drag with item"),
-                            (8, "Shift + kéo khi tay trống", "Shift-drag with empty hand"),
-                            (16, "Tìm từ ô cuối về đầu", "Search last slot first"),
-                            (32, "Đảo chiều theo vị trí túi đồ", "Position-aware scrolling"),
-                            (64, "Một món mỗi lần cuộn", "One item per scroll event"),
-                            (128, "Nhật ký gỡ lỗi", "Debug logging"),
-                        ] {
-                            rows.push((if vi { label } else { english }, "Mouse Tweaks",
-                                SettingControl::Toggle(if mask == 2 { opts.extras.mouse_tweaks_wheel } else { bits & mask != 0 }, Action::DiamondMouse(mask))));
-                        }
-                    }
                     rows.push(("Smooth Player Animations", "Fabric 26.3 · 2.1.0 · JAR ≤ 16 MB",
                         SettingControl::Button(if vi { "Nhập JAR" } else { "Import JAR" }, Action::ImportMotion(Some(true)), false)));
                     rows.push(("Punchy", "punchy-code.hnmod ≤ 8 MB",
                         SettingControl::Button(if vi { "Nhập HNMOD" } else { "Import HNMOD" }, Action::ImportMotion(Some(false)), false)));
-                    rows.push((if vi { "Chuyển động tay nâng cao" } else { "Expressive hands" },
-                        if vi { "Thêm độ nghiêng khi vung tay và đổi vật phẩm. Ưu tiên tư thế của mod." }
-                        else { "Swing and item swap arcs. Native mod poses take priority." },
-                        SettingControl::Toggle(c.hand_motion, Action::HandMotion)));
                     rows.push((if vi { "Độ lắc camera khi đi" } else { "Walking camera motion" },
                         if vi { "Cần bật Lắc góc nhìn. Không đổi hướng ngắm hoặc rung do mod." }
                         else { "Requires View Bobbing. Leaves aiming and mod camera effects unchanged." },
@@ -7334,20 +7297,6 @@ impl Launcher {
                 if code == -6 { self.catalog.status = "JVM: cần ít nhất 1 GiB RAM khả dụng".into(); }
             }
             #[cfg(target_os = "ios")]
-            Some(Action::LocalTool(mask)) => {
-                self.modify_game_settings(|s| s.extras.local_tools ^= mask);
-                self.catalog.refresh(&self.home);
-            }
-            #[cfg(target_os="ios")]
-            Some(Action::DiamondMouse(mask)) => {
-                self.modify_game_settings(|settings| {
-                    let e = &mut settings.extras;
-                    if mask == 0 { e.mouse_tweaks ^= true; }
-                    else if mask == 2 { e.mouse_tweaks_wheel ^= true; }
-                    else if let Some(bits) = &mut e.diamond_mouse { *bits ^= mask; }
-                });
-            }
-            #[cfg(target_os = "ios")]
             Some(Action::ImportMotion(spa)) => {
                 if MOTION_IMPORT.swap(1, Ordering::AcqRel) != 1 {
                     let home = self.catalog.config.profile_home(&self.home);
@@ -7373,11 +7322,6 @@ impl Launcher {
                         MOTION_IMPORT.store(status, Ordering::Release);
                     })) { MOTION_IMPORT.store(4, Ordering::Release); }
                 }
-            }
-            #[cfg(target_os = "ios")]
-            Some(Action::HandMotion) => {
-                self.catalog.config.hand_motion ^= true;
-                self.catalog.config.save(&self.home)?;
             }
             Some(Action::ToggleGameAnimations) => {
                 let next = !self.catalog.config.disable_game_animations;

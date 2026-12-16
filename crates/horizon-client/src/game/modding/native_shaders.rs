@@ -166,6 +166,9 @@ impl Game<'_> {
         // The resources were loaded without a native pack, so without the resource packs'
         // LabPBR maps its material stage reads: load them once, now that one runs.
         if result.as_ref().is_ok_and(|(m, _, _)| m.material.is_some())
+            // Physics invalidates the shader stamp on sway changes. Never request
+            // maps that the iOS Patrix loader will immediately switch off again.
+            && !super::shader_packs::compact_materials(&self.settings)
             && !horizon_client::sprites::labpbr_maps()
         {
             horizon_client::sprites::set_labpbr_maps(true);

@@ -74,7 +74,8 @@ impl Game<'_> {
     #[cfg(target_os="ios")]
     fn local_acoustics<'a>(&self, mut sound: LevelSound<'a>) -> LevelSound<'a> {
         if self.settings.extras.local_tools & horizon_client::extras::local::SOUND_PHYSICS == 0
-            || (self.on("sound_physics") && self.mods.native.built().iter().any(|m| m.id == "sound_physics")) { return sound; }
+            || (self.on("sound_physics") && (self.mods.native.built().iter().any(|m| m.id == "sound_physics")
+                || self.settings.mods.installed.iter().any(|row| row.id == "sound_physics" && row.native.is_some() && row.problem.is_none()))) { return sound; }
         if let Some((eye,_)) = self.aim() {
             let delta = glam::DVec3::from_array(sound.at) - glam::DVec3::from_array(eye);
             let distance = delta.length();
@@ -154,7 +155,8 @@ impl Game<'_> {
     fn local_step_mix(&mut self, name: &str, volume: f32, pitch: f32) -> (f32, f32) {
         #[cfg(target_os="ios")]
         if name.ends_with(".step") && self.settings.extras.local_tools & horizon_client::extras::local::FOOTSTEPS != 0
-            && !(self.on("footsteps") && self.mods.native.built().iter().any(|m| m.id == "footsteps")) {
+            && !(self.on("footsteps") && (self.mods.native.built().iter().any(|m| m.id == "footsteps")
+                || self.settings.mods.installed.iter().any(|row| row.id == "footsteps" && row.native.is_some() && row.problem.is_none()))) {
             self.extras.right_step = !self.extras.right_step;
             let beat = if self.extras.right_step {1.0} else {-1.0};
             (volume * (1.0 + beat * 0.05),pitch * (1.0 - beat * 0.035))

@@ -562,7 +562,9 @@ impl Game<'_> {
                 self.settings.mods.wasm_memory_cap_mib = saved.mods.wasm_memory_cap_mib;
                 self.settings.extras = saved.extras;
                 self.mobile.controls.local_sprint = self.settings.extras.local_tools & ios_tools::TOGGLE_SPRINT != 0;
-                self.sync_native_switches();
+                // Play can resume an existing game. Discover new content and invalidate
+                // deleted/replaced live files before comparing the saved selection.
+                self.start_mods();
                 let previous_reload = self.mods.live;
                 self.switch_mods(true);
                 let content_reload = previous_reload != self.mods.live;
@@ -620,7 +622,7 @@ impl Game<'_> {
             .frame_at
             .replace(now)
             .map_or(0., |at| now.duration_since(at).as_secs_f32().min(0.2));
-        let in_menu = self.pad_in_menu();
+        let in_menu = self.pad_in_menu() || (cfg!(target_os = "ios") && self.catalog_open());
         // The F3+F4 switcher opens while F3 is held and picks the mode when F3 is let go: going
         // into it lets go of nothing, else the cancelled F3 closed it the next frame (#461).
         if self
@@ -1031,7 +1033,7 @@ impl Game<'_> {
             self.android_touch_haptic(10);
             return;
         }
-        let in_menu = self.pad_in_menu();
+        let in_menu = self.pad_in_menu() || (cfg!(target_os = "ios") && self.catalog_open());
         self.mobile.controls.in_menu =
             in_menu && !(self.screen == Screen::Options && self.options_waiting_for_key());
         let in_inventory = matches!(self.screen, Screen::Inventory | Screen::Creative);
@@ -1819,7 +1821,7 @@ impl Game<'_> {
     /// State-driven Virtual Mouse visibility synchronization across MCPE and GoyControl.
     pub(super) fn android_sync_pointer(&mut self) {
         self.mobile.ui.pointer_off = !self.mobile.controls.settings.virtual_mouse_enabled;
-        let in_menu = self.pad_in_menu();
+        let in_menu = self.pad_in_menu() || (cfg!(target_os = "ios") && self.catalog_open());
         if self.mobile.ui.virtual_mouse && let Some(b) = self.gui_batch() {
             self.mobile
                 .ui
@@ -2873,7 +2875,7 @@ impl Game<'_> {
             if steps == 0.0 {
                 return;
             }
-            if self.screen == Screen::Options {
+            if self.screen == Screen::Options && !self.catalog_open() {
                 let size = (b.width, b.height);
                 self.ui
                     .options

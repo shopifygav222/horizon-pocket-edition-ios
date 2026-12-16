@@ -41,6 +41,13 @@ static NSInteger preference(NSString *key) { return [NSUserDefaults.standardUser
 typedef int (*HPCursorImport)(const char *, const char *);
 static HPCursorImport cursorImport;
 void hp_set_cursor_import(HPCursorImport callback) { cursorImport=callback; }
+// A detached template layer is not an animation store. Retain the decoded
+// timeline until the visible layer is attached, including after app resume.
+@interface HPCursorTemplate : UIImageView
+@property(nonatomic,strong) CAKeyframeAnimation *timeline;
+@end
+@implementation HPCursorTemplate
+@end
 static BOOL loadImage(UIImageView *view, NSString *file) {
     [view.layer removeAllAnimations];
     view.image = nil;
@@ -59,7 +66,8 @@ static BOOL loadImage(UIImageView *view, NSString *file) {
         if (!image) break;
         [frames addObject:(__bridge id)image]; CGImageRelease(image);
         [times addObject:@(total)];
-        total += MAX(.02,[props[@"{GIF}"][@"DelayTime"] doubleValue]);
+        NSDictionary *timing=props[@"{GIF}"];
+        total += MAX(.02,[(timing[@"UnclampedDelayTime"] ?: timing[@"DelayTime"]) doubleValue]);
     }
     CFRelease(src);
     if (!n || frames.count != n) return NO;
@@ -69,7 +77,10 @@ static BOOL loadImage(UIImageView *view, NSString *file) {
         CAKeyframeAnimation *a=[CAKeyframeAnimation animationWithKeyPath:@"contents"];
         a.values=frames; a.keyTimes=times; a.calculationMode=kCAAnimationDiscrete;
         a.duration=total; a.repeatCount=HUGE_VALF;
-        [view.layer addAnimation:a forKey:@"cursor"];
+        if ([view isKindOfClass:HPCursorTemplate.class]) {
+            ((HPCursorTemplate *)view).timeline=a;
+            NSLog(@"[Cursor] frames=%zu duration=%.3f",n,total);
+        } else [view.layer addAnimation:a forKey:@"cursor"];
     }
     return YES;
 }
@@ -137,12 +148,13 @@ static CGPoint rolePoint(NSInteger role) {
     return CGPointMake(n%101,n/101);
 }
 static CGPoint shownPoint;
-static NSCache<NSNumber *,UIImageView *> *templates;
+static NSCache<NSNumber *,HPCursorTemplate *> *templates;
+static CAAnimation *activeTimeline;
 static void setRole(void) {
     if (!templates) { templates=[NSCache new]; templates.countLimit=4; }
-    UIImageView *source=[templates objectForKey:@(desiredRole)];
+    HPCursorTemplate *source=[templates objectForKey:@(desiredRole)];
     if (!source) {
-        source=[UIImageView new];
+        source=[HPCursorTemplate new];
         if (!home || !loadImage(source,rolePath(desiredRole))) {
             source.image=[UIImage systemImageNamed:symbol(desiredRole)] ?: [UIImage systemImageNamed:@"cursorarrow"];
         }
@@ -150,8 +162,7 @@ static void setRole(void) {
     }
     [pointer.layer removeAnimationForKey:@"cursor"];
     pointer.image=source.image;
-    CAAnimation *animation=[source.layer animationForKey:@"cursor"];
-    if (animation) [pointer.layer addAnimation:animation forKey:@"cursor"];
+    activeTimeline=source.timeline;
     shownRole=desiredRole;
     shownPoint=rolePoint(shownRole);
 }
@@ -174,6 +185,8 @@ int hp_cursor(float x,float y,float size,float hx,float hy) {
     if (shownRole) { hx=shownPoint.x/100.; hy=shownPoint.y/100.; }
     if (!pointer.image || !isfinite(x) || !isfinite(y) || !isfinite(size)) return 0;
     if (pointer.superview!=w) { installTrackpad(w); [w addSubview:pointer]; }
+    if (activeTimeline && ![pointer.layer animationForKey:@"cursor"])
+        [pointer.layer addAnimation:activeTimeline forKey:@"cursor"];
     if (previewing && dragToken) {
         if (!changed) return 1;
         // Keep the live click location fixed while swapping differently sized sprites.
@@ -241,7 +254,7 @@ static void tone(int kind) {
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event { self.state=UIGestureRecognizerStateFailed; }
 - (void)reset { self.serial++; [super reset]; }
 @end
-static void invalidate(void) { shownRole=-1; [pointer.layer removeAllAnimations]; [templates removeAllObjects]; hp_track(0,1); [pointer removeFromSuperview]; pointer=nil; }
+static void invalidate(void) { activeTimeline=nil; shownRole=-1; [pointer.layer removeAllAnimations]; [templates removeAllObjects]; hp_track(0,1); [pointer removeFromSuperview]; pointer=nil; }
 static void editRole(UIViewController *parent,NSInteger role);
 @interface HPGallery : UIViewController <UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSArray<NSString *> *files;

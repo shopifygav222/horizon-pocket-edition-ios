@@ -433,7 +433,26 @@ impl Game<'_> {
             self.ui.options.pack_screen = None;
         }
     }
+    #[track_caller]
     pub(super) fn reload_packs(&mut self) {
+        #[cfg(target_os = "ios")]
+        {
+            let from = std::panic::Location::caller();
+            let free = horizon_client::system_stats::available_now().map(|b| b >> 20);
+            log::info!("[Packs] request from={from} freeMiB={free:?} busy={} pending={}", self.pack_reload.is_some(), self.pending_pack_reload);
+            // Avoid keeping both Patrix atlases resident on memory-constrained devices.
+            // Save the selection for cold start; do not treat it as a corrupt pack.
+            if self.pack_reload.is_none() && self.rest_loader.is_none() && self.mods.live.is_none()
+                && self.settings.resource_packs.iter().any(|id| id.to_ascii_lowercase().contains("patrix"))
+                && free.is_some_and(|m| m < 768)
+            {
+                self.settings.save(&Self::options_path());
+                self.pending_pack_reload = false;
+                self.ui.options.mods_note = Some("Patrix: low memory. Restart the app to apply packs.".into());
+                log::warn!("[Packs] deferred Patrix to cold start: freeMiB={free:?}");
+                return;
+            }
+        }
         // Pack reload updates tail-owned mob metadata. Keep menus responsive
         // until those resources exist, then apply the latest selection once.
         // A reload already under its overlay finishes first (vanilla's
@@ -1043,7 +1062,7 @@ impl PackReload {
         kind: ReloadKind,
         stage: impl FnOnce(&super::Progress) -> StageResult + Send + 'static,
     ) -> std::io::Result<Self> {
-        Self::spawn_holding(kind, OVERLAY_HOLD, stage)
+        Self::spawn_holding(kind, if cfg!(target_os = "ios") { Duration::ZERO } else { OVERLAY_HOLD }, stage)
     }
     /// `spawn` with the overlay's hold spelled out, so a test need not wait it.
     fn spawn_holding(

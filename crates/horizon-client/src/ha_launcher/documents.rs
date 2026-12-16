@@ -411,7 +411,8 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         input.take(2_097_153).read_to_end(&mut bytes)?;
         if bytes.len() > 2_097_152 { return Err("Control map exceeds 2 MiB".into()); }
         let root: serde_json::Value = serde_json::from_slice(&bytes)?;
-        let mut map: Settings = if root.get("mControlDataList").is_some() || root.get("layers").is_some() {
+        let mut map: Settings = if root.get("mControlDataList").is_some() || root.get("layers").is_some()
+            || root.get("mDrawerDataList").is_some() || root.get("mJoystickDataList").is_some() {
             Settings::launcher_layout(&bytes).ok_or("Unsupported launcher buttons")?
         } else if root["layouts"].is_array() || root["custom_buttons"].is_array() {
             serde_json::from_value(root)?
@@ -440,7 +441,10 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
                 let _ = std::fs::remove_file(dest);
                 return Err(e.into());
             }
-            notice(format!("{} · {}", style.label(), map.preset_name),false);
+            let handles = map.custom_buttons.iter().filter(|b| b.layouts[0].drawer == 1).count();
+            let children = map.custom_buttons.iter().filter(|b| b.layouts[0].drawer == 2).count();
+            log::info!("[Controls] imported buttons={} handles={handles} drawer_keys={children}",map.custom_buttons.len());
+            notice(format!("{} · {} · {} nút · {handles} ngăn kéo", style.label(), map.preset_name, map.custom_buttons.len()),false);
             return Ok(());
         }
         return Err("No free preset name".into());
@@ -562,7 +566,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
             if CANCEL.load(Ordering::Relaxed) { return Err("Import cancelled".into()); }
             if super::portable::diamond(&staged, &request.home)? {
                 let _ = std::fs::remove_file(&staged);
-                notice("Mouse Tweaks · Đã bật bộ điều khiển iOS. Mở lại trò chơi.", true);
+                imported("Mouse Tweaks · Đã cài và bật · Play",request.kind);
                 return Ok(());
             }
             super::portable::prepare(&staged)?;

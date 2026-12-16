@@ -318,9 +318,7 @@ impl Game<'_> {
     pub(super) fn draw_debug_overlay_under(&self, batch: &mut HudBatch, size: [u32; 2]) {
         let screen_open = self.title.is_some() || self.screen != Screen::Playing;
         let reduced = self.reduced_debug_info();
-        let show = (cfg!(target_os = "ios") && self.debug)
-            || self.debug_entries.any_enabled(self.debug, reduced);
-        if !show
+        if !self.debug_entries.any_enabled(self.debug, reduced)
             || (self.ui.hide_gui && !screen_open)
         {
             // Nothing reads the server's lines now: it stops computing them each tick.
@@ -330,7 +328,7 @@ impl Game<'_> {
             return;
         }
         let now = Instant::now();
-        let margins = self.overlay_margins(batch, self.hud_safe_insets(batch));
+        let margins = self.hud_safe_insets(batch);
         let area = super::hud_room::HudArea::begin(batch, margins);
         let safe_size = std::array::from_fn(|i| {
             size[i].saturating_sub(((margins[i] + margins[i + 2]) * batch.scale) as u32)
@@ -356,7 +354,7 @@ impl Game<'_> {
         let mut d = debug_overlay::Displayer::default();
         self.debug_entry_lines(&mut d, size.map(|v| v as i32));
         // The chart keys and the charts only while the overlay is open.
-        let footer = if self.debug && !self.compact_f3() {
+        let footer = if self.debug {
             self.debug_chart_lines().to_vec()
         } else {
             Vec::new()
@@ -434,18 +432,6 @@ impl Game<'_> {
         let refresh = self.debug_refresh_rate().map_or("0".into(), |mhz| {
             debug_overlay::refresh_rate_label(f64::from(mhz) / 1000.0)
         });
-        #[cfg(target_os = "ios")]
-        let present = {
-            let (sync, requested) = self.settings.horizon.presentation(self.settings.vsync);
-            let reason = if sync {
-                "VSync on"
-            } else if self.renderer.as_ref().is_some_and(|r| !r.supports_non_fifo()) {
-                "no immediate/mailbox"
-            } else {
-                "VSync off"
-            };
-            format!("{present} [req: {}, {reason}]", requested.name())
-        };
         // Horizon: with frame generation running, the frames reaching the screen too.
         let generated = self
             .renderer

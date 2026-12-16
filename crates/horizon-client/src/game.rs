@@ -1990,6 +1990,8 @@ struct Game<'a> {
     /// The last world frame reached the swap chain. A window the compositor
     /// stops showing gets no frames, and the event loop must not spin on it.
     frame_drawn: bool,
+    #[cfg(target_os = "ios")]
+    ios_next_frame: Option<Instant>,
     /// The world list's icon in progress (`GameRenderer.tryTakeScreenshotIfNeeded`):
     /// `None` without a local world, or once the save has its icon.png.
     world_icon: Option<WorldIcon>,
@@ -10624,6 +10626,10 @@ impl Game<'_> {
                     self.mapped_key_event(key, event.state == ElementState::Pressed, event.repeat)?;
                 }
                 WindowEvent::RedrawRequested => {
+                    #[cfg(target_os = "ios")]
+                    if self.ios_next_frame.is_some_and(|deadline| Instant::now() < deadline) {
+                        return Ok(());
+                    }
                     horizon_client::spans::time("recover_device", || self.recover_device())?;
                     self.observe_fullscreen();
                     self.sync_ime();
@@ -10676,10 +10682,12 @@ impl Game<'_> {
                     self.tick_world_icon();
                     let ticked = Instant::now();
                     #[cfg(target_os = "ios")]
+                    let unlock_scene = !self.settings.vsync && self.gameplay_view();
+                    #[cfg(target_os = "ios")]
                     if let Some(renderer) = &mut self.renderer {
                         // Do not allocate a full-size intermediate target while the
                         // old and staged texture arrays coexist.
-                        renderer.unlock_render = !self.settings.vsync && self.pack_reload.is_none();
+                        renderer.unlock_render = unlock_scene;
                     }
                     let rendered = self.render_and_flip(elapsed)?;
                     self.native_frame_end()?;
@@ -11589,6 +11597,8 @@ impl<'a> Game<'a> {
             pending_save: None,
             server_tick_deadline: None,
             frame_drawn: true,
+            #[cfg(target_os = "ios")]
+            ios_next_frame: None,
             world_icon: None,
             forced_hit: None,
             tick_hit: Default::default(),

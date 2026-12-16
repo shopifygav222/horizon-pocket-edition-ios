@@ -8,12 +8,12 @@ const LIMIT: u64 = 2 * 1024 * 1024;
 pub fn start(home: &std::path::Path) {
     let dir = home.join("logs/FA");
     if !dir.is_dir() || dir.join(".disabled").exists() || TRACE.get().is_some() { return; }
-    let (tx, rx) = sync_channel::<String>(128);
+    let (tx, rx) = sync_channel::<String>(32);
     let result = std::thread::Builder::new().name("FA trace".into()).spawn(move || {
         let path = dir.join("animation.log");
         let mut size = 0;
         let mut file = None;
-        for line in rx {
+        for mut line in rx {
             if size + line.len() as u64 + 1 > LIMIT { file = None; }
             if file.is_none() {
                 if path.exists() && std::fs::rename(&path, dir.join("previous.log")).is_err() { break; }
@@ -21,8 +21,11 @@ pub fn start(home: &std::path::Path) {
                 file = Some(f);
                 size = 0;
             }
-            if let Some(f) = &mut file && writeln!(f, "{line}").is_err() { break; }
-            size += line.len() as u64 + 1;
+            if let Some(f) = &mut file {
+                line.push('\n');
+                if f.write_all(line.as_bytes()).is_err() { break; }
+            }
+            size += line.len() as u64;
         }
     });
     if result.is_ok() && TRACE.set((Instant::now(), tx)).is_ok() {
@@ -31,6 +34,10 @@ pub fn start(home: &std::path::Path) {
 }
 
 pub(super) fn frame_gap(raw: f32) {
+    thread_local! { static GAP: Cell<Option<Instant>> = const { Cell::new(None) }; }
+    let now = Instant::now();
+    if GAP.get().is_some_and(|last| now.duration_since(last).as_secs() < 1) { return; }
+    GAP.set(Some(now));
     emit(format!("WARN=frame_gap raw_ms={:.2}",raw*1000.));
 }
 
@@ -103,7 +110,7 @@ pub fn hand_pose(off: bool, swing: f32, equip: f32, pose: [f32; 7], native: bool
     let mut last = HANDS.get();
     let slot = usize::from(off);
     let now = Instant::now();
-    if last[slot].is_some_and(|t| now.duration_since(t).as_millis() < if swing > 0. {16} else {100}) { return; }
+    if last[slot].is_some_and(|t| now.duration_since(t).as_millis() < if swing > 0. {50} else {250}) { return; }
     last[slot] = Some(now);
     HANDS.set(last);
     let side = if off { "off" } else { "main" };

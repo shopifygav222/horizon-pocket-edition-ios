@@ -290,6 +290,8 @@ impl Game<'_> {
     pub(crate) fn tick_jetsam_guard(&mut self) {
         use horizon_client_render::{jetsam, system_stats};
         if !self.settings.horizon.jetsam_guard {
+            #[cfg(target_os = "ios")]
+            self.streaming.constrain_mesh_queue(false);
             self.jetsam.level = 0;
             return;
         }
@@ -300,6 +302,14 @@ impl Game<'_> {
         // a queue of its own: a warning sheds at least a notch, a critical sheds at once,
         // whatever the ten seconds say. Elsewhere it is always 0 and changes nothing.
         let pressure = horizon_gamecontroller::memory_pressure();
+        // Start reducing producer pressure before sacrificing viewing distance.
+        // Hysteresis avoids repeatedly dropping the recycling pool at the threshold.
+        #[cfg(target_os = "ios")]
+        if pressure > 0 || headroom < 256 << 20 {
+            self.streaming.constrain_mesh_queue(true);
+        } else if headroom >= 384 << 20 {
+            self.streaming.constrain_mesh_queue(false);
+        }
         let want = jetsam::level_for(headroom, jetsam::floors(self.settings.horizon.ram_budget))
             .max(if pressure >= 2 { 3 } else { pressure });
         if want == 0 {
@@ -353,6 +363,11 @@ impl Game<'_> {
         );
         if !self.settings.horizon.jetsam_guard {
             return;
+        }
+        #[cfg(target_os = "ios")]
+        {
+            self.streaming.constrain_mesh_queue(true);
+            if let Some(r) = &mut self.renderer { r.release_idle_frame_target(); }
         }
         // UIKit can deliver a burst for one pressure event. Avoid repeating
         // renderer changes before the first release is reflected in headroom.

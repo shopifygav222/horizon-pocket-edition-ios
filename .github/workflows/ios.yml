@@ -295,6 +295,7 @@ jobs:
     runs-on: ${{ inputs.runner || (startsWith(inputs.artifact, 'mod-build-') && (vars.MOD_BUILD_RUNNER || 'macos-15-intel')) || 'macos-26' }}
     timeout-minutes: 240
     env:
+      STARLING_SUPPORT_URL: ${{ vars.STARLING_SUPPORT_URL }}
       IOS_TARGET: aarch64-apple-ios
     defaults:
       run:

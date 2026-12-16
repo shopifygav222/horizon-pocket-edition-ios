@@ -89,6 +89,8 @@ pub struct Extras {
     pub diamond_mouse: Option<u8>,
     /// Local equivalents selected from the mobile launcher, off by default.
     pub local_tools: u32,
+    /// Disabled adapters stay installed. Absence migrates profiles created before build 312.
+    pub installed_tools: u32,
     /// With them, the wheel over a slot moves its items one at a time.
     pub mouse_tweaks_wheel: bool,
     /// Sort buttons on the inventory and chest-like containers.
@@ -176,6 +178,7 @@ impl Default for Extras {
             mouse_tweaks: true,
             diamond_mouse: None,
             local_tools: 0,
+            installed_tools: 0,
             mouse_tweaks_wheel: true,
             sort: true,
             sort_key: "key.keyboard.unknown".into(),
@@ -272,6 +275,7 @@ impl Extras {
                         flag(e.skip_modded_splashes_if_vanilla_modified)
                 }
                 "hideBlockParticles" => e.hide_block_particles = flag(e.hide_block_particles),
+                "iosInstalledTools" => e.installed_tools = value.parse().unwrap_or_default(),
                 "iosLocalTools" => e.local_tools = value.parse().unwrap_or_default(),
                 "diamondMouse" => e.diamond_mouse = value.parse().ok(),
                 "mouseTweaks" => e.mouse_tweaks = flag(e.mouse_tweaks),
@@ -366,6 +370,7 @@ impl Extras {
             bool_text(self.three_d_skin_layers),
         );
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
+        if self.installed_tools != 0 { text.push_str(&format!("iosInstalledTools:{}\n", self.installed_tools)); }
         if self.local_tools != 0 { text.push_str(&format!("iosLocalTools:{}\n", self.local_tools)); }
         if let Some(bits) = self.diamond_mouse { text.push_str(&format!("diamondMouse:{bits}\n")); }
         self.pvp.serialize(&mut text);
@@ -868,7 +873,7 @@ pub mod local {
     pub const DEATH_COORDS: u32 = 1 << 17;
     pub const BIOMECOMPASS: u32 = 1 << 18;
     pub const LIGHT_OVERLAY: u32 = 1 << 19;
-    pub const SMARTF3: u32 = 1 << 20;
+    // Bit 20 retired (compact F3). Never reuse saved profile bits.
 }
 
 #[cfg(test)]

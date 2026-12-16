@@ -173,7 +173,7 @@ pub(super) fn active_pack<'a>(picked: &'a str, mods: &ModList) -> &'a str {
 
 // On small iPhones, enabling a shader over Patrix otherwise rebuilds the
 // entire atlas alongside the live renderer solely for optional LabPBR maps.
-fn compact_materials(settings: &horizon_client::settings::Settings) -> bool {
+pub(super) fn compact_materials(settings: &horizon_client::settings::Settings) -> bool {
     cfg!(target_os = "ios")
         && horizon_client::system_stats::device_ram().is_some_and(|bytes| bytes <= 4_u64 << 30)
         && settings.resource_packs.iter().any(|id| id.as_bytes().windows(6).any(|w| w.eq_ignore_ascii_case(b"patrix")))
