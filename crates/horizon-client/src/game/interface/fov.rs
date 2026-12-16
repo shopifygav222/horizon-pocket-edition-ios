@@ -220,10 +220,12 @@ impl Game<'_> {
         let hurt = &p.health.hurt;
         let walk_bob = self.avatar.interpolated_bob(partial);
         #[cfg(target_os = "ios")]
-        let walk_bob = if horizon_client::android_control_theme::motion::game_animations_disabled() {
+        let walk_bob = if horizon_client::android_control_theme::motion::game_animations_disabled()
+        {
             0.
         } else {
-            let damping = crate::ha_launcher::CAMERA_DAMPING.load(std::sync::atomic::Ordering::Relaxed);
+            let damping =
+                crate::ha_launcher::CAMERA_DAMPING.load(std::sync::atomic::Ordering::Relaxed);
             walk_bob * [1., 0.65, 0.35, 0.][usize::from(damping.min(3))]
         };
         let state = BobState {

@@ -1370,7 +1370,9 @@ impl Streaming {
     /// Trim only recycled geometry, never live sections or pending world edits.
     #[cfg(target_os = "ios")]
     pub fn constrain_mesh_queue(&mut self, constrained: bool) {
-        if self.memory_constrained == constrained { return; }
+        if self.memory_constrained == constrained {
+            return;
+        }
         self.memory_constrained = constrained;
         if constrained {
             let pool = std::mem::take(&mut *self.shared.meshes.lock().unwrap());
@@ -2318,7 +2320,11 @@ impl Streaming {
         // them until the system swapped.
         let capacity = self.workers * 32;
         #[cfg(target_os = "ios")]
-        let capacity = if self.memory_constrained { self.workers * 8 } else { capacity };
+        let capacity = if self.memory_constrained {
+            self.workers * 8
+        } else {
+            capacity
+        };
         let room = capacity.saturating_sub(self.meshing.len() + self.upload_backlog);
         nearest_first(&mut candidates, room);
         for (_, x, z, sections) in candidates.drain(..) {

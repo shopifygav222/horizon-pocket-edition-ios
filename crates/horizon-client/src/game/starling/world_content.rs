@@ -86,7 +86,11 @@ fn ids(value: &serde_json::Value) -> BTreeSet<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|v| v.as_str().filter(|id| !id.trim().is_empty()).map(str::to_owned))
+        .filter_map(|v| {
+            v.as_str()
+                .filter(|id| !id.trim().is_empty())
+                .map(str::to_owned)
+        })
         .collect()
 }
 
@@ -544,7 +548,14 @@ mod tests {
             Entry::Missing(create.clone())
         );
         assert_eq!(
-            decide("w", create.clone(), &set(&["create", "extra"]), None, Some(&next), || {}),
+            decide(
+                "w",
+                create.clone(),
+                &set(&["create", "extra"]),
+                None,
+                Some(&next),
+                || {}
+            ),
             Entry::Open
         );
         // Another world after that start is a restart of its own.

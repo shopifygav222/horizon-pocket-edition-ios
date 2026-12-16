@@ -837,11 +837,14 @@ impl Package {
     #[cfg(target_os = "ios")]
     pub fn check_direct_content(path: &std::path::Path, expected: &str) -> Result<(), String> {
         let package = Self::read(path)?;
-        if package.manifest.id != expected || package.is_native() || package.manifest.wasm.is_some() {
+        if package.manifest.id != expected || package.is_native() || package.manifest.wasm.is_some()
+        {
             return Err(format!("{expected}: không có gói nội dung iOS tương thích"));
         }
         if !package.manifest.capabilities.is_empty() {
-            return Err(format!("{expected}: cần xem quyền trước khi bật. Nhập qua Tệp."));
+            return Err(format!(
+                "{expected}: cần xem quyền trước khi bật. Nhập qua Tệp."
+            ));
         }
         crate::Content::read(path, &package.manifest)?;
         Ok(())
@@ -1463,10 +1466,13 @@ pub fn find(dir: &Path) -> Vec<PathBuf> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.join(MANIFEST).is_file() || p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("hmod") || (dir.ends_with(crate::mod_list::DIR)
-                    && (ext.eq_ignore_ascii_case("hnmod") || ext.eq_ignore_ascii_case("dmod")))
-            })
+            p.join(MANIFEST).is_file()
+                || p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("hmod")
+                        || (dir.ends_with(crate::mod_list::DIR)
+                            && (ext.eq_ignore_ascii_case("hnmod")
+                                || ext.eq_ignore_ascii_case("dmod")))
+                })
         })
         .collect();
     found.sort();

@@ -71,16 +71,30 @@ fn listened() -> bool {
 
 impl Game<'_> {
     // One bounded ray per nearby playback event, never per frame or audio sample.
-    #[cfg(target_os="ios")]
+    #[cfg(target_os = "ios")]
     fn local_acoustics<'a>(&self, mut sound: LevelSound<'a>) -> LevelSound<'a> {
         if self.settings.extras.local_tools & horizon_client::extras::local::SOUND_PHYSICS == 0
-            || (self.on("sound_physics") && (self.mods.native.built().iter().any(|m| m.id == "sound_physics")
-                || self.settings.mods.installed.iter().any(|row| row.id == "sound_physics" && row.native.is_some() && row.problem.is_none()))) { return sound; }
-        if let Some((eye,_)) = self.aim() {
+            || (self.on("sound_physics")
+                && (self
+                    .mods
+                    .native
+                    .built()
+                    .iter()
+                    .any(|m| m.id == "sound_physics")
+                    || self.settings.mods.installed.iter().any(|row| {
+                        row.id == "sound_physics" && row.native.is_some() && row.problem.is_none()
+                    })))
+        {
+            return sound;
+        }
+        if let Some((eye, _)) = self.aim() {
             let delta = glam::DVec3::from_array(sound.at) - glam::DVec3::from_array(eye);
             let distance = delta.length();
             if (2.0..=24.0).contains(&distance)
-                && self.clip_ray(eye,(delta/distance).to_array(),distance-0.8).is_some() {
+                && self
+                    .clip_ray(eye, (delta / distance).to_array(), distance - 0.8)
+                    .is_some()
+            {
                 sound.volume *= 0.58;
             }
         }
@@ -106,7 +120,7 @@ impl Game<'_> {
             }
             None => None,
         };
-        #[cfg(target_os="ios")]
+        #[cfg(target_os = "ios")]
         let sound = self.local_acoustics(sound);
         let at = sound.at;
         let Some(heard) = self.ask_level_sound(self.dim.id(), sound) else {
@@ -136,7 +150,7 @@ impl Game<'_> {
     /// asks AtEntity but still creates a positional, not entity-bound, instance.
     pub(super) fn play_client_local_sound(&mut self, sound: LevelSound<'_>) {
         let seed = self.audio.next_sound_seed();
-        #[cfg(target_os="ios")]
+        #[cfg(target_os = "ios")]
         let sound = self.local_acoustics(sound);
         let at = sound.at;
         if let Some(heard) = self.ask_level_sound(self.dim.id(), sound) {
@@ -153,16 +167,26 @@ impl Game<'_> {
 
     // Keep platform attributes out of the Footsteps mixin target.
     fn local_step_mix(&mut self, name: &str, volume: f32, pitch: f32) -> (f32, f32) {
-        #[cfg(target_os="ios")]
-        if name.ends_with(".step") && self.settings.extras.local_tools & horizon_client::extras::local::FOOTSTEPS != 0
-            && !(self.on("footsteps") && (self.mods.native.built().iter().any(|m| m.id == "footsteps")
-                || self.settings.mods.installed.iter().any(|row| row.id == "footsteps" && row.native.is_some() && row.problem.is_none()))) {
+        #[cfg(target_os = "ios")]
+        if name.ends_with(".step")
+            && self.settings.extras.local_tools & horizon_client::extras::local::FOOTSTEPS != 0
+            && !(self.on("footsteps")
+                && (self.mods.native.built().iter().any(|m| m.id == "footsteps")
+                    || self.settings.mods.installed.iter().any(|row| {
+                        row.id == "footsteps" && row.native.is_some() && row.problem.is_none()
+                    })))
+        {
             self.extras.right_step = !self.extras.right_step;
-            let beat = if self.extras.right_step {1.0} else {-1.0};
-            (volume * (1.0 + beat * 0.05),pitch * (1.0 - beat * 0.035))
-        } else { (volume, pitch) }
+            let beat = if self.extras.right_step { 1.0 } else { -1.0 };
+            (volume * (1.0 + beat * 0.05), pitch * (1.0 - beat * 0.035))
+        } else {
+            (volume, pitch)
+        }
         #[cfg(not(target_os = "ios"))]
-        { let _ = name; (volume, pitch) }
+        {
+            let _ = name;
+            (volume, pitch)
+        }
     }
 
     /// `LocalPlayer.playSound`, including inherited step, fall and consume sounds.

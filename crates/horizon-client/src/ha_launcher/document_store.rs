@@ -583,7 +583,8 @@ pub fn is_protected_root_folder(rel_path: &str) -> bool {
                 | "horizon-mods"
                 | "resourcepacks"
                 | "shaderpacks"
-                | "control" | "controls"
+                | "control"
+                | "controls"
                 | "screenshots"
                 | "performance"
         )
@@ -668,15 +669,24 @@ pub fn resolve_fm_path(home: &Path, profile_root: &Path, rel: &str) -> Result<Pa
 
 /// Validate the entire selection before opening Files. Never silently export a subset.
 #[cfg(any(target_os = "ios", test))]
-pub fn export_selection(home: &Path, profile: &Path, selected: &std::collections::BTreeSet<String>) -> Result<Vec<PathBuf>,String> {
-    if !(1..=128).contains(&selected.len()) { return Err("Select 1–128 files".into()); }
-    selected.iter().map(|rel| {
-        let path = resolve_fm_path(home,profile,rel)?;
-        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
-            return Err(format!("Select files only: {rel}"));
-        }
-        Ok(path)
-    }).collect()
+pub fn export_selection(
+    home: &Path,
+    profile: &Path,
+    selected: &std::collections::BTreeSet<String>,
+) -> Result<Vec<PathBuf>, String> {
+    if !(1..=128).contains(&selected.len()) {
+        return Err("Select 1–128 files".into());
+    }
+    selected
+        .iter()
+        .map(|rel| {
+            let path = resolve_fm_path(home, profile, rel)?;
+            if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+                return Err(format!("Select files only: {rel}"));
+            }
+            Ok(path)
+        })
+        .collect()
 }
 
 pub fn ensure_fm_dirs(home: &Path, profile_root: &Path) {
@@ -1245,14 +1255,14 @@ line2
 
 #[test]
 fn selection_rejects_traversal_and_directories() {
-    let home = std::env::temp_dir().join(format!("starling-selection-{}",std::process::id()));
+    let home = std::env::temp_dir().join(format!("starling-selection-{}", std::process::id()));
     fs::create_dir_all(&home).unwrap();
-    fs::write(home.join("a.txt"),"a").unwrap();
-    fs::write(home.join("b.txt"),"b").unwrap();
-    let mut selected = std::collections::BTreeSet::from(["a.txt".into(),"b.txt".into()]);
-    assert_eq!(export_selection(&home,&home,&selected).unwrap().len(),2);
+    fs::write(home.join("a.txt"), "a").unwrap();
+    fs::write(home.join("b.txt"), "b").unwrap();
+    let mut selected = std::collections::BTreeSet::from(["a.txt".into(), "b.txt".into()]);
+    assert_eq!(export_selection(&home, &home, &selected).unwrap().len(), 2);
     selected.insert("../a.txt".into());
-    assert!(export_selection(&home,&home,&selected).is_err());
-    assert!(export_selection(&home,&home,&[String::new()].into()).is_err());
+    assert!(export_selection(&home, &home, &selected).is_err());
+    assert!(export_selection(&home, &home, &[String::new()].into()).is_err());
     fs::remove_dir_all(home).unwrap();
 }

@@ -180,8 +180,11 @@ pub enum PerfMode {
     Performance,
 }
 impl PerfMode {
-    pub const ALL: [PerfMode; 3] =
-        [PerfMode::BatterySaver, PerfMode::Balanced, PerfMode::Performance];
+    pub const ALL: [PerfMode; 3] = [
+        PerfMode::BatterySaver,
+        PerfMode::Balanced,
+        PerfMode::Performance,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::BatterySaver => "battery_saver",
@@ -197,7 +200,10 @@ impl PerfMode {
         }
     }
     fn parse(s: &str) -> Self {
-        Self::ALL.into_iter().find(|m| m.name() == s).unwrap_or_default()
+        Self::ALL
+            .into_iter()
+            .find(|m| m.name() == s)
+            .unwrap_or_default()
     }
 }
 
@@ -213,8 +219,12 @@ pub enum RamBudget {
     High,
 }
 impl RamBudget {
-    pub const ALL: [RamBudget; 4] =
-        [RamBudget::Auto, RamBudget::Low, RamBudget::Standard, RamBudget::High];
+    pub const ALL: [RamBudget; 4] = [
+        RamBudget::Auto,
+        RamBudget::Low,
+        RamBudget::Standard,
+        RamBudget::High,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -232,7 +242,10 @@ impl RamBudget {
         }
     }
     fn parse(s: &str) -> Self {
-        Self::ALL.into_iter().find(|b| b.name() == s).unwrap_or_default()
+        Self::ALL
+            .into_iter()
+            .find(|b| b.name() == s)
+            .unwrap_or_default()
     }
     /// What Auto means on this device: Low at 4 GB or less, Standard at 6 or less, High
     /// above; Standard where the RAM is not known.
@@ -940,10 +953,13 @@ impl Graphics {
         }
         if cfg!(target_os = "ios") || self.unlock_fps {
             // FIFO is the saved default. Do not override a specific non-blocking choice.
-            (false, match self.present_mode {
-                PresentMode::Fifo => PresentMode::Auto,
-                mode => mode,
-            })
+            (
+                false,
+                match self.present_mode {
+                    PresentMode::Fifo => PresentMode::Auto,
+                    mode => mode,
+                },
+            )
         } else {
             (vsync, self.present_mode)
         }
@@ -1525,14 +1541,18 @@ impl Graphics {
                 "statsStyle" => {
                     for (style, row) in g.stats_style.iter_mut().zip(value.split(';')) {
                         for (field, entry) in style.iter_mut().zip(row.split(',')) {
-                            if let Ok(n) = entry.parse::<u8>() { *field = n; }
+                            if let Ok(n) = entry.parse::<u8>() {
+                                *field = n;
+                            }
                         }
                         style[0] %= 9;
                         style[1] = style[1].clamp(60, 200);
                         style[2] = style[2].min(100);
                         style[3] %= 8;
                         style[4] %= 8;
-                        if style[5] > 100 || style[6] > 100 { style[5..].fill(255); }
+                        if style[5] > 100 || style[6] > 100 {
+                            style[5..].fill(255);
+                        }
                     }
                 }
                 "statsMask" => g.stats_mask = value.parse::<u8>().unwrap_or(g.stats_mask) & 63,
@@ -2135,7 +2155,7 @@ mod tests {
             overlay: Overlay::Graph,
             stats_mask: 21,
             stats_edit: 0,
-            stats_style: [[5,125,40,2,6,32,81];7],
+            stats_style: [[5, 125, 40, 2, 6, 32, 81]; 7],
             resolution_scale: 75,
             dynamic_resolution: false,
             target_fps: 60,

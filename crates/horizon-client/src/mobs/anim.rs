@@ -242,7 +242,14 @@ impl Poses {
     }
     #[cfg(target_os = "ios")]
     pub(super) fn save_before_motion(&mut self) {
-        for name in ["body","head","left_arm","right_arm","left_leg","right_leg"] {
+        for name in [
+            "body",
+            "head",
+            "left_arm",
+            "right_arm",
+            "left_leg",
+            "right_leg",
+        ] {
             if let Some(pose) = self.pose_of(name) {
                 self.map.insert(!key(name), pose);
             }
@@ -250,8 +257,17 @@ impl Poses {
     }
     #[cfg(target_os = "ios")]
     pub(super) fn restore_for_cem(&mut self) {
-        if self.map.remove(&key("starling:limb_angles")).is_none() { return; }
-        for name in ["body","head","left_arm","right_arm","left_leg","right_leg"] {
+        if self.map.remove(&key("starling:limb_angles")).is_none() {
+            return;
+        }
+        for name in [
+            "body",
+            "head",
+            "left_arm",
+            "right_arm",
+            "left_leg",
+            "right_leg",
+        ] {
             if let Some(pose) = self.map.remove(&!key(name)) {
                 self.map.insert(key(name), pose);
             }
@@ -259,14 +275,14 @@ impl Poses {
         self.changed();
     }
     #[cfg(target_os = "ios")]
-    pub(super) fn set_joints(&mut self, angles: [f32;5]) {
-        let mut values = [0.;9];
+    pub(super) fn set_joints(&mut self, angles: [f32; 5]) {
+        let mut values = [0.; 9];
         values[..5].copy_from_slice(&angles);
         self.map.insert(key("starling:limb_angles"), values);
         self.changed();
     }
     #[cfg(target_os = "ios")]
-    pub(super) fn joint(&self, part: &str) -> Option<(f32,f32)> {
+    pub(super) fn joint(&self, part: &str) -> Option<(f32, f32)> {
         let i = match part {
             "right_leg" | "right_pants" => 0,
             "left_leg" | "left_pants" => 1,
@@ -276,7 +292,7 @@ impl Poses {
             _ => return None,
         };
         let angle = self.pose_of("starling:limb_angles")?[i];
-        (angle.abs() > 0.001).then_some((if matches!(i,2|3) { 4. } else { 6. },angle))
+        (angle.abs() > 0.001).then_some((if matches!(i, 2 | 3) { 4. } else { 6. }, angle))
     }
     pub fn xrot(&mut self, n: &str, v: f32) {
         self.get(n)[3] = v;

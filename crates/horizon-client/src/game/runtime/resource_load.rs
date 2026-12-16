@@ -606,7 +606,9 @@ pub(super) fn load_resources(
         if headless {
             UiResources::server(source)
         } else {
-            let defaults = horizon_assets::resource_source::ResourceSource::directory(vanilla_root.to_path_buf());
+            let defaults = horizon_assets::resource_source::ResourceSource::directory(
+                vanilla_root.to_path_buf(),
+            );
             UiResources::load_over(source, &defaults).map(|ui| {
                 ui.with_splashes(
                     source,

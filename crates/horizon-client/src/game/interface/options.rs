@@ -52,11 +52,21 @@ impl Game<'_> {
     // Use one policy for CPU pacing, direct redraws and Metal scratch frames.
     pub(super) fn gameplay_view(&self) -> bool {
         #[cfg(target_os = "ios")]
-        { self.focused && self.player.is_some() && self.screen == super::Screen::Playing
-            && !self.pad_in_menu() && !self.dialog_open() && !self.catalog_open()
-            && !self.overlay_holds_view() && self.pack_reload.is_none() && self.rest_loader.is_none() }
+        {
+            self.focused
+                && self.player.is_some()
+                && self.screen == super::Screen::Playing
+                && !self.pad_in_menu()
+                && !self.dialog_open()
+                && !self.catalog_open()
+                && !self.overlay_holds_view()
+                && self.pack_reload.is_none()
+                && self.rest_loader.is_none()
+        }
         #[cfg(not(target_os = "ios"))]
-        { self.title.is_none() && self.screen == super::Screen::Playing }
+        {
+            self.title.is_none() && self.screen == super::Screen::Playing
+        }
     }
 
     /// One of the game's folders (packs, shader packs, mods) in the file manager. On a phone the
@@ -462,7 +472,10 @@ impl Game<'_> {
         self.ui.options = ui;
         // Drag updates may change settings but cannot be a new button press.
         #[cfg(target_os = "ios")]
-        let events = events.into_iter().filter(|event| !matches!(event, Event::ButtonClick)).collect();
+        let events = events
+            .into_iter()
+            .filter(|event| !matches!(event, Event::ButtonClick))
+            .collect();
         self.handle_option_events(events)
     }
     pub(super) fn options_key(&mut self, key: KeyCode, text: Option<&str>) -> Result<()> {
@@ -596,7 +609,10 @@ impl Game<'_> {
             }
             if let Some(warnings) = v.get("warnings") {
                 for (key, message) in [
-                    ("missing_endpoint", "Warning: AI provider endpoint is not set."),
+                    (
+                        "missing_endpoint",
+                        "Warning: AI provider endpoint is not set.",
+                    ),
                     ("missing_model", "Warning: AI provider model is not set."),
                     ("missing_key", "Warning: API key is not saved to Keychain."),
                 ] {
@@ -787,7 +803,8 @@ impl Game<'_> {
                         self.ui.options.ai.test_result = "Clipboard is empty.".to_owned();
                     } else {
                         self.ui.options.ai.api_key.set_value(&value);
-                        self.ui.options.ai.test_result = "Pasted API key from clipboard.".to_owned();
+                        self.ui.options.ai.test_result =
+                            "Pasted API key from clipboard.".to_owned();
                     }
                 }
                 Event::AiRevealApiKey => {
@@ -1304,8 +1321,14 @@ impl Game<'_> {
         let unlock = IOS_FRAME_POLICY || self.settings.horizon.unlock_fps;
         let limit = if IOS_FRAME_POLICY {
             let cap = (self.settings.max_fps as i32).clamp(1, 260);
-            let active = if self.focused && !context.iconified { cap } else { cap.min(30) };
-            self.settings.horizon.battery_limit(active, self.title.is_none(), self.focused)
+            let active = if self.focused && !context.iconified {
+                cap
+            } else {
+                cap.min(30)
+            };
+            self.settings
+                .horizon
+                .battery_limit(active, self.title.is_none(), self.focused)
         } else if unlock {
             260
         } else {
@@ -1454,21 +1477,32 @@ impl Game<'_> {
         #[cfg(target_os = "ios")]
         let limit = {
             let cap = if self.settings.vsync {
-                let hz = self.window.as_ref().and_then(|w| w.current_monitor())
+                let hz = self
+                    .window
+                    .as_ref()
+                    .and_then(|w| w.current_monitor())
                     .and_then(|m| m.refresh_rate_millihertz())
-                    .filter(|&mhz| mhz > 0).unwrap_or(60_000);
+                    .filter(|&mhz| mhz > 0)
+                    .unwrap_or(60_000);
                 limit.min(((hz + 500) / 1000).clamp(1, 259) as i32)
-            } else { limit };
+            } else {
+                limit
+            };
             // Keep display hints but also enforce non-divisor caps (e.g. 50 on 60 Hz).
             // Only log transitions, not every frame. Distinguish policy from
             // Metal drawable backpressure on fixed-refresh displays.
             static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let state = cap as u64 | (u64::from(self.settings.vsync) << 32)
+            let state = cap as u64
+                | (u64::from(self.settings.vsync) << 32)
                 | (u64::from(self.settings.horizon.battery) << 33)
                 | (u64::from(self.settings.max_fps) << 40);
             if LAST.swap(state, std::sync::atomic::Ordering::Relaxed) != state {
-                log::info!("iOS FPS: requested={} effective={cap} (260=unlimited) vsync={} battery={}",
-                    self.settings.max_fps, self.settings.vsync, self.settings.horizon.battery);
+                log::info!(
+                    "iOS FPS: requested={} effective={cap} (260=unlimited) vsync={} battery={}",
+                    self.settings.max_fps,
+                    self.settings.vsync,
+                    self.settings.horizon.battery
+                );
             }
             self.display_paced(cap);
             if self.focused && self.window.is_some() && !self.options.offscreen {
@@ -1744,7 +1778,10 @@ mod menu_frame_cap_tests {
     /// iOS unlocks only the gameplay view.
     #[test]
     fn unlock_fps_keeps_the_limit_in_menus() {
-        assert_eq!(menu_frame_cap(300, true, true), if super::IOS_FRAME_POLICY { 60 } else { 300 });
+        assert_eq!(
+            menu_frame_cap(300, true, true),
+            if super::IOS_FRAME_POLICY { 60 } else { 300 }
+        );
         assert_eq!(menu_frame_cap(30, true, true), 30);
         assert_eq!(menu_frame_cap(300, false, true), 300);
     }

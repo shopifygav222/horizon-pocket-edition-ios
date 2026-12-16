@@ -370,9 +370,15 @@ impl Extras {
             bool_text(self.three_d_skin_layers),
         );
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
-        if self.installed_tools != 0 { text.push_str(&format!("iosInstalledTools:{}\n", self.installed_tools)); }
-        if self.local_tools != 0 { text.push_str(&format!("iosLocalTools:{}\n", self.local_tools)); }
-        if let Some(bits) = self.diamond_mouse { text.push_str(&format!("diamondMouse:{bits}\n")); }
+        if self.installed_tools != 0 {
+            text.push_str(&format!("iosInstalledTools:{}\n", self.installed_tools));
+        }
+        if self.local_tools != 0 {
+            text.push_str(&format!("iosLocalTools:{}\n", self.local_tools));
+        }
+        if let Some(bits) = self.diamond_mouse {
+            text.push_str(&format!("diamondMouse:{bits}\n"));
+        }
         self.pvp.serialize(&mut text);
         text
     }
@@ -900,7 +906,10 @@ mod tests {
     #[test]
     fn local_tools_preserve_old_and_new_bits() {
         for bits in [0, 31, 2047, 1025, 131071, u32::MAX] {
-            let e = Extras { local_tools: bits, ..Extras::default() };
+            let e = Extras {
+                local_tools: bits,
+                ..Extras::default()
+            };
             assert_eq!(Extras::parse(&e.serialize()).local_tools, bits);
         }
         assert_eq!(Extras::parse("iosLocalTools:-1\n").local_tools, 0);
@@ -909,8 +918,11 @@ mod tests {
     #[test]
     fn diamond_mouse_persists_without_changing_legacy_defaults() {
         assert_eq!(Extras::parse("").diamond_mouse, None);
-        for bits in [0,31,255] {
-            let e = Extras { diamond_mouse: Some(bits), ..Extras::default() };
+        for bits in [0, 31, 255] {
+            let e = Extras {
+                diamond_mouse: Some(bits),
+                ..Extras::default()
+            };
             assert_eq!(Extras::parse(&e.serialize()).diamond_mouse, Some(bits));
         }
     }

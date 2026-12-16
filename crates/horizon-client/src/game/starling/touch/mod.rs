@@ -70,7 +70,11 @@ pub(super) struct ControlFace {
 /// chat's line, `was_context` and `was_wanted` the state before it.
 #[cfg(any(target_os = "ios", test))]
 fn ios_field_tap(context: &str, hit: Option<bool>, chat_line: bool) -> bool {
-    if context == "chat" { chat_line } else { hit == Some(true) }
+    if context == "chat" {
+        chat_line
+    } else {
+        hit == Some(true)
+    }
 }
 
 #[cfg(any(not(target_os = "ios"), test))]
@@ -844,11 +848,17 @@ impl Game<'_> {
         match event {
             WindowEvent::CursorMoved { position, .. } if self.catalog_open() => {
                 let batch = self.interface_batch(self.touch_size());
-                self.cursor = self.interface_point([position.x as f32, position.y as f32], batch.scale);
-                if !self.touch.catalog_drag { return false; }
+                self.cursor =
+                    self.interface_point([position.x as f32, position.y as f32], batch.scale);
+                if !self.touch.catalog_drag {
+                    return false;
+                }
                 self.catalog_touch(&winit::event::Touch {
                     device_id: winit::event::DeviceId::dummy(),
-                    phase: TouchPhase::Moved, location: *position, force: None, id: POINTER_FINGER,
+                    phase: TouchPhase::Moved,
+                    location: *position,
+                    force: None,
+                    id: POINTER_FINGER,
                 });
                 // Continue normal cursor tracking even while the list owns the drag.
                 false
@@ -856,8 +866,11 @@ impl Game<'_> {
             WindowEvent::Focused(false) if self.touch.catalog_drag => {
                 self.touch.catalog_drag = false;
                 self.catalog_touch(&winit::event::Touch {
-                    device_id: winit::event::DeviceId::dummy(), phase: TouchPhase::Cancelled,
-                    location: winit::dpi::PhysicalPosition::new(0.,0.), force: None, id: POINTER_FINGER,
+                    device_id: winit::event::DeviceId::dummy(),
+                    phase: TouchPhase::Cancelled,
+                    location: winit::dpi::PhysicalPosition::new(0., 0.),
+                    force: None,
+                    id: POINTER_FINGER,
                 });
                 false
             }
@@ -926,14 +939,21 @@ impl Game<'_> {
         // its native builds are the Mods page's). Horizon PE: not the virtual mouse's fingers,
         // which move its pointer: its taps come to them as clicks (`title_cards_pointer`).
         #[cfg(target_os = "ios")]
-        if self.catalog_open() && !self.mobile.ui.virtual_mouse && self.mobile_controls_enabled()
-            && self.mobile.controls.in_menu && !self.ui.hide_gui
+        if self.catalog_open()
+            && !self.mobile.ui.virtual_mouse
+            && self.mobile_controls_enabled()
+            && self.mobile.controls.in_menu
+            && !self.ui.hide_gui
         {
-            let [w,h] = self.touch_size();
-            let n = [t.location.x as f32 / w.max(1) as f32, t.location.y as f32 / h.max(1) as f32];
-            if self.mobile.controls.owns_pointer(t.id) || (t.phase == TouchPhase::Started
-                && self.mobile.controls.control_at_point(n)) {
-                self.mobile_touch(t,event_loop,id);
+            let [w, h] = self.touch_size();
+            let n = [
+                t.location.x as f32 / w.max(1) as f32,
+                t.location.y as f32 / h.max(1) as f32,
+            ];
+            if self.mobile.controls.owns_pointer(t.id)
+                || (t.phase == TouchPhase::Started && self.mobile.controls.control_at_point(n))
+            {
+                self.mobile_touch(t, event_loop, id);
                 return true;
             }
         }
@@ -1237,10 +1257,11 @@ impl Game<'_> {
         let context = self.text_context();
         if context != self.touch.context {
             self.touch.context = context;
-            self.touch.wanted = !cfg!(target_os = "ios") && matches!(
-                context,
-                Some("chat" | "sign" | "book" | "command" | "mod" | "catalog")
-            );
+            self.touch.wanted = !cfg!(target_os = "ios")
+                && matches!(
+                    context,
+                    Some("chat" | "sign" | "book" | "command" | "mod" | "catalog")
+                );
             // The finger that opened it lifts on the new screen: that is not a tap beside its field.
             if self.touch.wanted {
                 self.touch.tap_from = None;
@@ -1260,8 +1281,9 @@ impl Game<'_> {
         // iOS: the window's own keyboard, for the control system's fields too (its preset names,
         // a custom button's text), which type through key events there.
         #[cfg(target_os = "ios")]
-        let keyboard = keyboard || (self.focused && (self.mobile_keyboard_active()
-            || (self.catalog_typing() && self.touch.wanted)));
+        let keyboard = keyboard
+            || (self.focused
+                && (self.mobile_keyboard_active() || (self.catalog_typing() && self.touch.wanted)));
         // On Android the keyboard's editor shows it (text_mirror.rs).
         #[cfg(target_os = "android")]
         if self.window.is_some() {
@@ -1448,7 +1470,10 @@ impl Game<'_> {
         };
         let context = self.text_context()?;
         #[cfg(target_os = "ios")]
-        if matches!(context, "mod" | "catalog" | "recipe" | "native-field" | "world" | "dialog") {
+        if matches!(
+            context,
+            "mod" | "catalog" | "recipe" | "native-field" | "world" | "dialog"
+        ) {
             return Some(self.touch.focused_field.is_some_and(inside));
         }
         match context {
@@ -1474,7 +1499,12 @@ impl Game<'_> {
         let w = batch.width;
         match context {
             #[cfg(target_os = "ios")]
-            "chat" => Some([0., batch.height - 16. - self.keyboard_height() as f32 / batch.scale, w, 16.]),
+            "chat" => Some([
+                0.,
+                batch.height - 16. - self.keyboard_height() as f32 / batch.scale,
+                w,
+                16.,
+            ]),
             // SignEditScreen and HangingSignEditScreen's board, around (w / 2, 90..125).
             "sign" => Some([w / 2.0 - 50.0, 60.0, 100.0, 110.0]),
             // BookEditScreen's page text, inside the 192x192 book at (w / 2 - 96, 2).

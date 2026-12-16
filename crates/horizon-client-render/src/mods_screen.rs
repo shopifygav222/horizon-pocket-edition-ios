@@ -275,14 +275,20 @@ pub struct ModsScreen {
 
 impl ModsScreen {
     pub(crate) fn update_toggle(&mut self, mods: &ModList, i: usize) {
-        let Some(row) = self.entries.iter_mut().find(|row| row.index == Some(i)) else { return };
-        let Some(installed) = mods.installed.get(i) else { return };
+        let Some(row) = self.entries.iter_mut().find(|row| row.index == Some(i)) else {
+            return;
+        };
+        let Some(installed) = mods.installed.get(i) else {
+            return;
+        };
         row.on = mods.is_on(i);
         row.status = if let Some(problem) = &installed.problem {
             Some(Text::literal(problem.clone()).with_color(RED))
         } else if !row.on {
             Some(tr("horizon.mods.screen.off").with_color(d::GRAY))
-        } else { None };
+        } else {
+            None
+        };
     }
 
     /// `ModListScreen.init`: Minecraft, Horizon, then the installed mods.
@@ -1074,7 +1080,18 @@ impl ModsScreen {
         if let Some([x, y, w, h]) = g.build {
             let hover = d::inside(mouse, x, y, w, h);
             crate::widgets::widget_cursor(hover, true);
-            d::button(&mut out, m, &tr("horizon.mods.screen.build"), x, y, w, h, true, hover, now_ms);
+            d::button(
+                &mut out,
+                m,
+                &tr("horizon.mods.screen.build"),
+                x,
+                y,
+                w,
+                h,
+                true,
+                hover,
+                now_ms,
+            );
         }
         // The footer.
         let labels = [tr("horizon.mods.open_folder"), tr("gui.back")];

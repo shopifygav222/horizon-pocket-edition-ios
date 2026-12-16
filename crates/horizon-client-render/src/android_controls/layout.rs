@@ -757,7 +757,9 @@ fn default_feedback_enabled() -> bool {
 fn default_floating_pos() -> [f32; 2] {
     [0.44, 0.05]
 }
-fn default_scroll_gain() -> f32 { 3.0 }
+fn default_scroll_gain() -> f32 {
+    3.0
+}
 
 fn default_pointer_scale() -> f32 {
     1.0
@@ -1290,8 +1292,11 @@ impl Settings {
 
     fn decode_control_map(bytes: &[u8]) -> Option<Self> {
         let root: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-        if root.get("mControlDataList").is_some() || root.get("layers").is_some()
-            || root.get("mDrawerDataList").is_some() || root.get("mJoystickDataList").is_some() {
+        if root.get("mControlDataList").is_some()
+            || root.get("layers").is_some()
+            || root.get("mDrawerDataList").is_some()
+            || root.get("mJoystickDataList").is_some()
+        {
             return Self::launcher_layout(bytes);
         }
         serde_json::from_slice(bytes).ok()
@@ -1302,16 +1307,41 @@ impl Settings {
         let root: serde_json::Value = serde_json::from_slice(bytes).ok()?;
         let zalith = root.get("layers").is_some();
         let mut buttons: Vec<_> = if zalith {
-            root["layers"].as_array()?.iter()
+            root["layers"]
+                .as_array()?
+                .iter()
                 .filter(|l| l["hide"] != true)
-                .flat_map(|l| l["normalButtons"].as_array().into_iter().flatten()
-                    .map(move |b| (b, l["visibilityType"] == "in_menu", 0u8, 0u8))).collect()
-        } else { root["mControlDataList"].as_array().into_iter().flatten().map(|b| (b, false, 0, 0)).collect() };
+                .flat_map(|l| {
+                    l["normalButtons"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(move |b| (b, l["visibilityType"] == "in_menu", 0u8, 0u8))
+                })
+                .collect()
+        } else {
+            root["mControlDataList"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|b| (b, false, 0, 0))
+                .collect()
+        };
         let collapse_grid = !zalith && buttons.len() > 64;
         if !zalith {
-            for (i, group) in root["mDrawerDataList"].as_array().into_iter().flatten().take(16).enumerate() {
-                let Some(handle) = group.get("properties") else { continue; };
-                let Some(keys) = group["buttonProperties"].as_array() else { continue; };
+            for (i, group) in root["mDrawerDataList"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(16)
+                .enumerate()
+            {
+                let Some(handle) = group.get("properties") else {
+                    continue;
+                };
+                let Some(keys) = group["buttonProperties"].as_array() else {
+                    continue;
+                };
                 buttons.push((handle, false, 1, i as u8));
                 buttons.extend(keys.iter().take(160).map(|key| (key, false, 2, i as u8)));
             }
@@ -1320,10 +1350,15 @@ impl Settings {
         out.custom_buttons.clear();
         fn code(n: i64) -> Option<String> {
             Some(match n {
-                65..=90 | 48..=57 => format!("key.keyboard.{}", (n as u8 as char).to_ascii_lowercase()),
-                32 => "key.keyboard.space".into(), 256 => "key.keyboard.escape".into(),
-                257 => "key.keyboard.enter".into(), 258 => "key.keyboard.tab".into(),
-                340 => "key.keyboard.left.shift".into(), 341 => "key.keyboard.left.control".into(),
+                65..=90 | 48..=57 => {
+                    format!("key.keyboard.{}", (n as u8 as char).to_ascii_lowercase())
+                }
+                32 => "key.keyboard.space".into(),
+                256 => "key.keyboard.escape".into(),
+                257 => "key.keyboard.enter".into(),
+                258 => "key.keyboard.tab".into(),
+                340 => "key.keyboard.left.shift".into(),
+                341 => "key.keyboard.left.control".into(),
                 344 => "key.keyboard.right.shift".into(),
                 39 => "key.keyboard.apostrophe".into(),
                 44 => "key.keyboard.comma".into(),
@@ -1346,49 +1381,74 @@ impl Settings {
                 342 => "key.keyboard.left.alt".into(),
                 345 => "key.keyboard.right.control".into(),
                 346 => "key.keyboard.right.alt".into(),
-                290..=301 => format!("key.keyboard.f{}",n-289),
-                -1 => "mouse.keyboard".into(), -3 => "key.mouse.left".into(),
-                -4 => "key.mouse.right".into(), -5 => "mouse.virtual.toggle".into(),
-                -6 => "key.mouse.middle".into(), -7 => "mouse.scroll.down".into(),
-                -8 => "mouse.scroll.up".into(), _ => return None,
+                290..=301 => format!("key.keyboard.f{}", n - 289),
+                -1 => "mouse.keyboard".into(),
+                -3 => "key.mouse.left".into(),
+                -4 => "key.mouse.right".into(),
+                -5 => "mouse.virtual.toggle".into(),
+                -6 => "key.mouse.middle".into(),
+                -7 => "mouse.scroll.down".into(),
+                -8 => "mouse.scroll.up".into(),
+                _ => return None,
             })
         }
         fn event(v: &serde_json::Value) -> Option<String> {
             let k = v["key"].as_str()?;
             match k {
-                "GLFW_MOUSE_BUTTON_LEFT" => code(-3), "GLFW_MOUSE_BUTTON_RIGHT" => code(-4),
+                "GLFW_MOUSE_BUTTON_LEFT" => code(-3),
+                "GLFW_MOUSE_BUTTON_RIGHT" => code(-4),
                 "launcher.event.switch_ime" => code(-1),
                 k if k.starts_with("launcher.event.scroll_up") => code(-8),
                 k if k.starts_with("launcher.event.scroll_down") => code(-7),
-                _ => Some(format!("key.keyboard.{}", k.strip_prefix("GLFW_KEY_")?.to_ascii_lowercase().replace('_',"."))),
+                _ => Some(format!(
+                    "key.keyboard.{}",
+                    k.strip_prefix("GLFW_KEY_")?
+                        .to_ascii_lowercase()
+                        .replace('_', ".")
+                )),
             }
         }
         // Only accept signed sums of known layout terms; never execute launcher scripts.
-        fn axis(v: &serde_json::Value, dim: &str, extent: f32, dims: [f32; 2], scale: f32) -> Option<f32> {
+        fn axis(
+            v: &serde_json::Value,
+            dim: &str,
+            extent: f32,
+            dims: [f32; 2],
+            scale: f32,
+        ) -> Option<f32> {
             let text = v.as_str()?.replace(' ', "").replace('-', "+-");
             let mut sum = 0.;
             for term in text.split('+').filter(|t| !t.is_empty()) {
-                let sign = if term.starts_with('-') {-1.} else {1.};
+                let sign = if term.starts_with('-') { -1. } else { 1. };
                 let t = term.trim_start_matches('-');
-                let value = if t == dim {extent}
-                    else if t == "${margin}" {2.}
-                    else if t == "${width}" {dims[0]}
-                    else if t == "${height}" {dims[1]}
-                    else if let Ok(n) = t.parse::<f32>() {n}
-                    else if let Some(d) = t.strip_prefix(&format!("{dim}/")) {extent / d.parse::<f32>().ok()?}
-                    else if let Some(d) = t.strip_prefix("${width}/") {dims[0] / d.parse::<f32>().ok()?}
-                    else if let Some(d) = t.strip_prefix("${height}/") {dims[1] / d.parse::<f32>().ok()?}
-                    else if let Some(px) = t.strip_prefix("(px(") {
-                        let (n,d) = px.strip_suffix("*${preferred_scale})")?.split_once(")/")?;
-                        n.parse::<f32>().ok()? * scale / d.parse::<f32>().ok()?
-                    } else {
-                        let factor = t.strip_prefix(&format!("{dim}*"))
-                            .or_else(|| t.strip_suffix(&format!("*{dim}")))?;
-                        factor.parse::<f32>().ok()? * extent
-                    };
+                let value = if t == dim {
+                    extent
+                } else if t == "${margin}" {
+                    2.
+                } else if t == "${width}" {
+                    dims[0]
+                } else if t == "${height}" {
+                    dims[1]
+                } else if let Ok(n) = t.parse::<f32>() {
+                    n
+                } else if let Some(d) = t.strip_prefix(&format!("{dim}/")) {
+                    extent / d.parse::<f32>().ok()?
+                } else if let Some(d) = t.strip_prefix("${width}/") {
+                    dims[0] / d.parse::<f32>().ok()?
+                } else if let Some(d) = t.strip_prefix("${height}/") {
+                    dims[1] / d.parse::<f32>().ok()?
+                } else if let Some(px) = t.strip_prefix("(px(") {
+                    let (n, d) = px.strip_suffix("*${preferred_scale})")?.split_once(")/")?;
+                    n.parse::<f32>().ok()? * scale / d.parse::<f32>().ok()?
+                } else {
+                    let factor = t
+                        .strip_prefix(&format!("{dim}*"))
+                        .or_else(|| t.strip_suffix(&format!("*{dim}")))?;
+                    factor.parse::<f32>().ok()? * extent
+                };
                 sum += sign * value;
             }
-            sum.is_finite().then_some(sum/extent)
+            sum.is_finite().then_some(sum / extent)
         }
         let w = root["screenWidth"].as_f64().unwrap_or(896.).max(1.) as f32;
         let h = root["screenHeight"].as_f64().unwrap_or(414.).max(1.) as f32;
@@ -1396,34 +1456,75 @@ impl Settings {
         let mut seen = std::collections::HashSet::new();
         let mut drawer = false;
         for &(b, menu_layer, role, group) in buttons.iter().take(1024) {
-            let name = b["name"].as_str().or_else(||b["text"]["default"].as_str()).unwrap_or("");
+            let name = b["name"]
+                .as_str()
+                .or_else(|| b["text"]["default"].as_str())
+                .unwrap_or("");
             let mut tokens: Vec<String> = if zalith {
-                b["clickEvents"].as_array().into_iter().flatten().filter_map(event).collect()
+                b["clickEvents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(event)
+                    .collect()
             } else {
-                b["keycodes"].as_array().into_iter().flatten().chain(b.get("keycode"))
-                    .filter_map(|n| code(n.as_i64()?)).collect()
+                b["keycodes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(b.get("keycode"))
+                    .filter_map(|n| code(n.as_i64()?))
+                    .collect()
             };
-            let handle = role == 1 || zalith && b["clickEvents"].as_array().is_some_and(|events|
-                events.iter().any(|e| e["key"] == "launcher.event.switch_menu"));
+            let handle = role == 1
+                || zalith
+                    && b["clickEvents"].as_array().is_some_and(|events| {
+                        events
+                            .iter()
+                            .any(|e| e["key"] == "launcher.event.switch_menu")
+                    });
             if handle {
-                if zalith && drawer { continue; }
+                if zalith && drawer {
+                    continue;
+                }
                 tokens = vec!["key.keyboard.unknown".into()];
             }
             tokens.retain(|k| super::CustomButton::valid_token(k));
-            if tokens.is_empty() {continue;}
-            let height = b["height"].as_f64().or_else(|| b["buttonSize"]["heightDp"].as_f64()).unwrap_or(44.) as f32;
-            let width = b["width"].as_f64().or_else(|| b["buttonSize"]["widthDp"].as_f64()).unwrap_or(height as f64) as f32;
-            if !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0. { continue; }
+            if tokens.is_empty() {
+                continue;
+            }
+            let height = b["height"]
+                .as_f64()
+                .or_else(|| b["buttonSize"]["heightDp"].as_f64())
+                .unwrap_or(44.) as f32;
+            let width = b["width"]
+                .as_f64()
+                .or_else(|| b["buttonSize"]["widthDp"].as_f64())
+                .unwrap_or(height as f64) as f32;
+            if !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0. {
+                continue;
+            }
             let coord = |key: &str, dynamic: &str, dim: &str, extent: f32| {
-                if zalith { return b["position"][key].as_f64().map(|v|v as f32/10000.); }
-                axis(&b[dynamic],dim,extent,[width,height],scale).or_else(||b[key].as_f64().map(|n|n as f32/extent))
+                if zalith {
+                    return b["position"][key].as_f64().map(|v| v as f32 / 10000.);
+                }
+                axis(&b[dynamic], dim, extent, [width, height], scale)
+                    .or_else(|| b[key].as_f64().map(|n| n as f32 / extent))
             };
-            let Some(x) = coord("x","dynamicX","${screen_width}",w) else {continue};
-            let Some(y) = coord("y","dynamicY","${screen_height}",h) else {continue};
+            let Some(x) = coord("x", "dynamicX", "${screen_width}", w) else {
+                continue;
+            };
+            let Some(y) = coord("y", "dynamicY", "${screen_height}", h) else {
+                continue;
+            };
             // Collapse drag grids so hundreds of tiny PRI/SEC tiles cannot crowd out movement keys.
-            if collapse_grid && role == 0 && !seen.insert((name,tokens.clone())) {continue;}
-            let mut button = super::CustomButton::new(tokens.remove(0),out.custom_buttons.len());
-            for (i,k) in tokens.into_iter().take(2).enumerate() { button.set_event_slot(i+1,k); }
+            if collapse_grid && role == 0 && !seen.insert((name, tokens.clone())) {
+                continue;
+            }
+            let mut button = super::CustomButton::new(tokens.remove(0), out.custom_buttons.len());
+            for (i, k) in tokens.into_iter().take(2).enumerate() {
+                button.set_event_slot(i + 1, k);
+            }
             button.custom_label = name.chars().take(16).collect();
             // Placement uses a centre and two multiples of a height-relative base.
             // Convert the source top-left using the same dimensions as the hit box.
@@ -1443,13 +1544,15 @@ impl Settings {
                 p.center = [x + sx / 2., y + sy / 2.];
             }
             p.set_basic(true);
-            p.opacity = b["opacity"].as_f64().unwrap_or(0.95).clamp(0.,1.) as f32;
+            p.opacity = b["opacity"].as_f64().unwrap_or(0.95).clamp(0., 1.) as f32;
             if handle {
                 drawer = true;
                 p.drawer = 1;
                 p.visible_in_game = true;
                 p.visible_in_menu = true;
-                if zalith || name.trim().is_empty() { button.custom_label = "Fn".into(); }
+                if zalith || name.trim().is_empty() {
+                    button.custom_label = "Fn".into();
+                }
             }
             if role != 0 {
                 p.drawer = role;
@@ -1459,50 +1562,75 @@ impl Settings {
             }
             p.toggleable = b["isToggle"] == true || b["isToggleable"] == true;
             p.swipeable = b["isSwipeable"] == true || b["isSwipple"] == true;
-            button.layouts = [p;3];
+            button.layouts = [p; 3];
             out.custom_buttons.push(button);
-            if out.custom_buttons.len()==192 {break;}
+            if out.custom_buttons.len() == 192 {
+                break;
+            }
         }
         let mut has_stick = false;
         if let Some(j) = root["mJoystickDataList"].as_array().and_then(|v| v.first()) {
             let width = j["width"].as_f64().unwrap_or(120.) as f32;
             let height = j["height"].as_f64().unwrap_or(120.) as f32;
             let pos = |key: &str, dynamic: &str, dim: &str, extent: f32| {
-                axis(&j[dynamic], dim, extent, [width,height], scale)
+                axis(&j[dynamic], dim, extent, [width, height], scale)
                     .or_else(|| j[key].as_f64().map(|v| v as f32 / extent))
             };
-            if let (Some(x), Some(y)) = (pos("x","dynamicX","${screen_width}",w),pos("y","dynamicY","${screen_height}",h))
-                && width.is_finite() && height.is_finite() && width > 0. && height > 0.
+            if let (Some(x), Some(y)) = (
+                pos("x", "dynamicX", "${screen_width}", w),
+                pos("y", "dynamicY", "${screen_height}", h),
+            ) && width.is_finite()
+                && height.is_finite()
+                && width > 0.
+                && height > 0.
             {
-                let mut stick = Placement::new(x+width/(2.*w), y+height/(2.*h), height.min(width)/h);
+                let mut stick = Placement::new(
+                    x + width / (2. * w),
+                    y + height / (2. * h),
+                    height.min(width) / h,
+                );
                 stick.set_basic(true);
-                stick.opacity = j["opacity"].as_f64().unwrap_or(0.75).clamp(0.,1.) as f32;
+                stick.opacity = j["opacity"].as_f64().unwrap_or(0.75).clamp(0., 1.) as f32;
                 stick.visible_in_game = j["displayInGame"] != false;
                 stick.visible_in_menu = j["displayInMenu"] == true;
-                for layout in &mut out.layouts { layout[Control::Move as usize] = stick; }
+                for layout in &mut out.layouts {
+                    layout[Control::Move as usize] = stick;
+                }
                 out.dynamic_joystick = false;
                 out.joystick_style.move_area = JoystickMoveArea::AbsoluteFixed;
                 out.joystick_style.base_color = j["bgColor"].as_i64().unwrap_or(0x50000000) as u32;
-                out.joystick_style.base_stroke_color = j["strokeColor"].as_i64().unwrap_or(-1) as u32;
+                out.joystick_style.base_stroke_color =
+                    j["strokeColor"].as_i64().unwrap_or(-1) as u32;
                 out.joystick_style.stick_color = 0xffeeeeee;
                 out.joystick_style.stick_stroke_color = 0xffffffff;
-                out.joystick_style.base_roundness = j["cornerRadius"].as_f64().unwrap_or(50.) as f32;
+                out.joystick_style.base_roundness =
+                    j["cornerRadius"].as_f64().unwrap_or(50.) as f32;
                 has_stick = true;
             }
         }
-        if out.custom_buttons.is_empty() && !has_stick {return None;}
-        out.preset_description = format!("{}: {}/{} nút",if zalith {"Zalith"} else {"Pojav"},out.custom_buttons.len(),buttons.len());
+        if out.custom_buttons.is_empty() && !has_stick {
+            return None;
+        }
+        out.preset_description = format!(
+            "{}: {}/{} nút",
+            if zalith { "Zalith" } else { "Pojav" },
+            out.custom_buttons.len(),
+            buttons.len()
+        );
         // Zalith switch_menu has no native target here. Provide a local Fn drawer.
         if zalith && drawer && out.custom_buttons.len() <= 52 {
             for i in 0..12 {
-                let mut key = super::CustomButton::new(format!("key.keyboard.f{}",i+1),out.custom_buttons.len());
-                key.custom_label = format!("F{}",i+1);
-                let mut p = Placement::new(0.5 + (i as f32 - 5.5)*0.047,0.064,0.086);
+                let mut key = super::CustomButton::new(
+                    format!("key.keyboard.f{}", i + 1),
+                    out.custom_buttons.len(),
+                );
+                key.custom_label = format!("F{}", i + 1);
+                let mut p = Placement::new(0.5 + (i as f32 - 5.5) * 0.047, 0.064, 0.086);
                 p.set_basic(true);
                 p.drawer = 2;
                 p.visible_in_menu = true;
                 p.opacity = 0.95;
-                key.layouts = [p;3];
+                key.layouts = [p; 3];
                 out.custom_buttons.push(key);
             }
         }
@@ -1609,13 +1737,16 @@ impl Settings {
                 // or dots. Selection opens the canonical id, not the display filename.
                 let target = Self::system_dir(game_home, style).join(format!("{clean}.json"));
                 if file_name != format!("{clean}.json") {
-                    if target.exists() && !file_name.eq_ignore_ascii_case(&format!("{clean}.json")) {
+                    if target.exists() && !file_name.eq_ignore_ascii_case(&format!("{clean}.json"))
+                    {
                         continue;
                     }
                     parsed.preset_id = clean.clone();
                     parsed.active_profile = clean.clone();
                     parsed.sanitize();
-                    if !target.exists() && parsed.save_to(&target).is_err() { continue; }
+                    if !target.exists() && parsed.save_to(&target).is_err() {
+                        continue;
+                    }
                 }
                 let name =
                     if parsed.preset_name.trim().is_empty() || parsed.preset_name == "Default" {
@@ -1657,7 +1788,8 @@ impl Settings {
         }
         let candidate = Self::system_dir(game_home, style).join(format!("{clean}.json"));
         if candidate.is_file() {
-            let mut loaded = std::fs::read(&candidate).ok()
+            let mut loaded = std::fs::read(&candidate)
+                .ok()
                 .and_then(|bytes| Self::launcher_layout(&bytes))
                 .unwrap_or_else(|| Self::load_from(&candidate));
             loaded.control_style = style;
@@ -2322,13 +2454,25 @@ impl Settings {
     }
 
     pub fn all_menus_visible(&self) -> bool {
-        self.layouts.iter().flatten().all(|p| p.visible_in_menu && p.menu_override)
-            && self.custom_buttons.iter().flat_map(|b| &b.layouts).all(|p| p.visible_in_menu)
+        self.layouts
+            .iter()
+            .flatten()
+            .all(|p| p.visible_in_menu && p.menu_override)
+            && self
+                .custom_buttons
+                .iter()
+                .flat_map(|b| &b.layouts)
+                .all(|p| p.visible_in_menu)
     }
 
     pub fn toggle_all_menus(&mut self) {
         let show = !self.all_menus_visible();
-        for p in self.layouts.iter_mut().flatten().chain(self.custom_buttons.iter_mut().flat_map(|b| &mut b.layouts)) {
+        for p in self
+            .layouts
+            .iter_mut()
+            .flatten()
+            .chain(self.custom_buttons.iter_mut().flat_map(|b| &mut b.layouts))
+        {
             p.visible_in_menu = show;
             p.menu_override = true;
         }
@@ -2840,8 +2984,7 @@ mod tests {
             "MCPE preset stored in control/mcpe/"
         );
         assert!(
-            !tmp.join("control/goycontrol/my-mcpe-layout.json")
-                .is_file(),
+            !tmp.join("control/goycontrol/my-mcpe-layout.json").is_file(),
             "MCPE preset never leaks into control/goycontrol/"
         );
 
@@ -2908,10 +3051,7 @@ mod tests {
         settings
             .delete_preset(&tmp, ControlStyle::Mcpe, &first.id)
             .unwrap();
-        assert!(
-            !tmp.join(format!("control/mcpe/{}.json", first.id))
-                .exists()
-        );
+        assert!(!tmp.join(format!("control/mcpe/{}.json", first.id)).exists());
         assert_eq!(settings.preset_id, second.id);
 
         // The active one goes too: Default takes its place, here and remembered.
@@ -3138,15 +3278,16 @@ fn witch_ime_and_drawer_with_same_label_survive_round_trip() {
                 {"name":"F12","keycodes":[301,0,0,0],"x":400,"y":100}]}]
     });
     let imported = Settings::launcher_layout(map.to_string().as_bytes()).unwrap();
-    let mut saved: Settings = serde_json::from_slice(&serde_json::to_vec(&imported).unwrap()).unwrap();
+    let mut saved: Settings =
+        serde_json::from_slice(&serde_json::to_vec(&imported).unwrap()).unwrap();
     saved.sanitize();
     let keys = saved.custom_buttons;
-    assert_eq!(keys.len(),4);
-    assert_eq!(keys[0].key,"mouse.keyboard");
-    assert_eq!(keys[1].custom_label,"Keyboard");
-    assert_eq!(keys[2].key,"key.keyboard.right.control");
-    assert_eq!(keys[3].key,"key.keyboard.f12");
-    for (key,role) in keys.iter().zip([0,1,2,2]) {
+    assert_eq!(keys.len(), 4);
+    assert_eq!(keys[0].key, "mouse.keyboard");
+    assert_eq!(keys[1].custom_label, "Keyboard");
+    assert_eq!(keys[2].key, "key.keyboard.right.control");
+    assert_eq!(keys[3].key, "key.keyboard.f12");
+    for (key, role) in keys.iter().zip([0, 1, 2, 2]) {
         assert!(key.layouts.iter().all(|p| p.drawer == role));
     }
 }
@@ -3154,16 +3295,20 @@ fn witch_ime_and_drawer_with_same_label_survive_round_trip() {
 #[test]
 fn amethyst_import_preserves_keyboard_bar_and_fixed_stick() {
     use serde_json::json;
-    let keys: Vec<_> = (65..=90).chain(290..=301).chain(48..=57).chain(65..=90)
-        .map(|code| json!({"keycodes":[code],"x":20,"y":30})).collect();
+    let keys: Vec<_> = (65..=90)
+        .chain(290..=301)
+        .chain(48..=57)
+        .chain(65..=90)
+        .map(|code| json!({"keycodes":[code],"x":20,"y":30}))
+        .collect();
     let map = json!({"mControlDataList":[],"mDrawerDataList":[
         {"properties":{"name":"Keyboard","x":10,"y":50},"buttonProperties":keys},
         {"properties":{"name":"Bar","x":20,"y":80},"buttonProperties":[{"keycodes":[49],"x":30,"y":50}]}
     ],"mJoystickDataList":[{"x":30,"y":120,"height":100,"width":100}]});
     let settings = Settings::launcher_layout(map.to_string().as_bytes()).unwrap();
-    assert_eq!(settings.custom_buttons.len(),77);
-    assert_eq!(settings.custom_buttons[38].key,"key.keyboard.f12");
-    assert_eq!(settings.custom_buttons[76].layouts[0].drawer_group,1);
+    assert_eq!(settings.custom_buttons.len(), 77);
+    assert_eq!(settings.custom_buttons[38].key, "key.keyboard.f12");
+    assert_eq!(settings.custom_buttons[76].layouts[0].drawer_group, 1);
     assert!(settings.placement(Control::Move).basic);
     assert!(!settings.dynamic_joystick);
 }
@@ -3172,8 +3317,8 @@ fn amethyst_import_preserves_keyboard_bar_and_fixed_stick() {
 fn external_control_map_filters_unknown_keys() {
     let bytes = br#"{"mControlDataList":[{"name":"Jump","keycodes":[32],"dynamicX":"${screen_width} * 0.7","dynamicY":"0.5 * ${screen_height}"},{"keycodes":[-999],"x":1,"y":2}]}"#;
     let layout = Settings::launcher_layout(bytes).unwrap();
-    assert_eq!(layout.custom_buttons.len(),1);
-    assert_eq!(layout.custom_buttons[0].key,"key.keyboard.space");
+    assert_eq!(layout.custom_buttons.len(), 1);
+    assert_eq!(layout.custom_buttons[0].key, "key.keyboard.space");
     assert!(Settings::launcher_layout(b"{}").is_none());
 }
 
@@ -3185,15 +3330,22 @@ fn direct_controls_select_and_persist() {
     let dir = Settings::system_dir(&home, style);
     std::fs::write(dir.join("zl.json"), br#"{"layers":[{"normalButtons":[{"position":{"x":2000,"y":3000},"clickEvents":[{"key":"GLFW_KEY_W"}]}]}]}"#).unwrap();
     std::fs::write(dir.join("unsupported.json"), b"{}").unwrap();
-    std::fs::write(Settings::system_dir(&home,style).join("Farzx V1.5.json"), br#"{"mControlDataList":[{"x":50,"y":50,"keycodes":[32]}]}"#).unwrap();
-    let presets = Settings::list_presets(&home,style);
-    assert_eq!(presets.len(),3);
+    std::fs::write(
+        Settings::system_dir(&home, style).join("Farzx V1.5.json"),
+        br#"{"mControlDataList":[{"x":50,"y":50,"keycodes":[32]}]}"#,
+    )
+    .unwrap();
+    let presets = Settings::list_presets(&home, style);
+    assert_eq!(presets.len(), 3);
     let mut settings = Settings::default_goycontrol();
-    for (id,key) in [("farzx-v1-5","key.keyboard.space"),("zl","key.keyboard.w")] {
-        settings.select_preset(&home,style,id);
+    for (id, key) in [
+        ("farzx-v1-5", "key.keyboard.space"),
+        ("zl", "key.keyboard.w"),
+    ] {
+        settings.select_preset(&home, style, id);
         let saved = Settings::load_from(&home.join("horizon-touch.json"));
-        assert_eq!(saved.preset_id,id);
-        assert_eq!(saved.custom_buttons[0].key,key);
+        assert_eq!(saved.preset_id, id);
+        assert_eq!(saved.custom_buttons[0].key, key);
     }
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -3203,8 +3355,11 @@ fn imported_rectangle_keeps_its_anchor() {
     let json = br#"{"screenWidth":800,"screenHeight":400,"mControlDataList":[{"keycodes":[32],"width":100,"height":40,"dynamicX":"${screen_width}/2-${width}/2","dynamicY":"${screen_height}-${height}-10"}]}"#;
     let map = Settings::launcher_layout(json).unwrap();
     let rect = map.custom_buttons[0].layouts[0].rect(2.);
-    for (actual, expected) in rect.into_iter().zip([350./800.,350./400.,100./800.,40./400.]) {
-        assert!((actual-expected).abs() < 0.0001);
+    for (actual, expected) in
+        rect.into_iter()
+            .zip([350. / 800., 350. / 400., 100. / 800., 40. / 400.])
+    {
+        assert!((actual - expected).abs() < 0.0001);
     }
 }
 
@@ -3213,8 +3368,8 @@ fn zalith_keeps_duplicate_keys_and_menu_anchors() {
     let raw = br#"{"layers":[{"normalButtons":[{"position":{"x":10000,"y":10000},"buttonSize":{"widthDp":50,"heightDp":30},"clickEvents":[{"key":"GLFW_KEY_E"}]},{"position":{"x":0,"y":0},"clickEvents":[{"key":"GLFW_KEY_E"}]}]},{"visibilityType":"in_menu","normalButtons":[{"position":{"x":5000,"y":5000},"clickEvents":[{"key":"GLFW_KEY_W"}]}]}]}"#;
     let map = Settings::launcher_layout(raw).unwrap();
     assert_eq!(map.custom_buttons.len(), 3);
-    let [x,y,w,h] = map.custom_buttons[0].layouts[0].rect(896./414.);
-    assert!((x+w-1.).abs()<0.0001 && (y+h-1.).abs()<0.0001);
+    let [x, y, w, h] = map.custom_buttons[0].layouts[0].rect(896. / 414.);
+    assert!((x + w - 1.).abs() < 0.0001 && (y + h - 1.).abs() < 0.0001);
     let menu = map.custom_buttons[2].layouts[0];
     assert!(menu.visible_in_menu && !menu.visible_in_game);
 }

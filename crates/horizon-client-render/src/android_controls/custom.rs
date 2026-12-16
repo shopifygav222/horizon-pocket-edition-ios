@@ -283,10 +283,15 @@ impl TouchControls {
         }
         let mut p = self.fit_placement(p);
         // Drawing and touch picking must use the same moving rectangle.
-        if p.drawer == 2 && self.editor.is_none()
+        if p.drawer == 2
+            && self.editor.is_none()
             && let Some(start) = self.key_drawer_since
         {
-            animate_key(&mut p, self.settings.key_drawer_motion, start.elapsed().as_secs_f32());
+            animate_key(
+                &mut p,
+                self.settings.key_drawer_motion,
+                start.elapsed().as_secs_f32(),
+            );
         }
         p
     }
@@ -301,7 +306,9 @@ impl TouchControls {
         if self.editor.is_some() {
             return true;
         }
-        if p.drawer == 2 && self.key_drawer_open != Some(p.drawer_group) { return false; }
+        if p.drawer == 2 && self.key_drawer_open != Some(p.drawer_group) {
+            return false;
+        }
         if self.settings.custom_buttons[index].key == "mouse.virtual.toggle"
             && (!self.settings.virtual_mouse_enabled
                 || in_menu && self.settings.control_style == super::ControlStyle::Mcpe)
@@ -413,7 +420,8 @@ impl TouchControls {
             if self.custom_placement(index).drawer == 1 {
                 let group = self.custom_placement(index).drawer_group;
                 self.key_drawer_open = (self.key_drawer_open != Some(group)).then_some(group);
-                self.key_drawer_since = (self.key_drawer_open.is_some() && self.settings.key_drawer_motion < 3)
+                self.key_drawer_since = (self.key_drawer_open.is_some()
+                    && self.settings.key_drawer_motion < 3)
                     .then(Instant::now);
                 self.clicked = true;
                 self.fingers.insert(id, (Role::Ignore, point));
@@ -625,20 +633,24 @@ mod tests {
     #[test]
     fn drawer_children_have_no_hit_box_when_closed() {
         let mut t = TouchControls::default();
-        t.viewport(896,414);
-        let mut handle = CustomButton::new("key.keyboard.unknown".into(),0);
-        let mut child = CustomButton::new("key.keyboard.f1".into(),1);
-        for p in &mut handle.layouts { p.drawer = 1; }
-        for p in &mut child.layouts { p.drawer = 2; }
+        t.viewport(896, 414);
+        let mut handle = CustomButton::new("key.keyboard.unknown".into(), 0);
+        let mut child = CustomButton::new("key.keyboard.f1".into(), 1);
+        for p in &mut handle.layouts {
+            p.drawer = 1;
+        }
+        for p in &mut child.layouts {
+            p.drawer = 2;
+        }
         t.settings.key_drawer_motion = 3;
-        t.settings.custom_buttons = vec![handle,child];
+        t.settings.custom_buttons = vec![handle, child];
         let a = t.custom_placement(0).center;
         let b = t.custom_placement(1).center;
-        assert_eq!(t.custom_at(b),None);
-        assert!(t.custom_update(1,a,true,false));
-        assert_eq!(t.custom_at(b),Some(1));
-        assert!(t.custom_update(2,a,true,false));
-        assert_eq!(t.custom_at(b),None);
+        assert_eq!(t.custom_at(b), None);
+        assert!(t.custom_update(1, a, true, false));
+        assert_eq!(t.custom_at(b), Some(1));
+        assert!(t.custom_update(2, a, true, false));
+        assert_eq!(t.custom_at(b), None);
     }
     #[test]
     fn unassigned_button_emits_no_input() {
@@ -696,7 +708,9 @@ mod tests {
 // Always animate from the saved placement, never accumulate offsets between frames.
 fn animate_key(p: &mut Placement, motion: u8, elapsed: f32) {
     let t = (elapsed / 0.18).clamp(0., 1.);
-    if t >= 1. { return; }
+    if t >= 1. {
+        return;
+    }
     let remaining = (1. - t).powi(3);
     match motion {
         0 => {

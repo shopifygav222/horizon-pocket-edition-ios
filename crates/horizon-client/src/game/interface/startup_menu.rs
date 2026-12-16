@@ -693,8 +693,14 @@ impl Loading {
                     Ok(LoaderMsg::Done(result)) => {
                         #[cfg(target_os = "ios")]
                         {
-                            packs::finish_trace(if result.is_ok() { "STARTUP_OK" } else { "STARTUP_ERROR" });
-                            if result.is_ok() { packs::mark_loading(&[]); }
+                            packs::finish_trace(if result.is_ok() {
+                                "STARTUP_OK"
+                            } else {
+                                "STARTUP_ERROR"
+                            });
+                            if result.is_ok() {
+                                packs::mark_loading(&[]);
+                            }
                         }
                         self.loaded = Some(result);
                         self.delivered = true;
@@ -737,7 +743,9 @@ impl Loading {
         if let Some(renderer) = &mut self.renderer {
             renderer.gamma = self.settings.gamma;
             let (vsync, mode) = self.settings.horizon.presentation(self.settings.vsync);
-            renderer.unlock_render = !cfg!(target_os = "ios") && self.settings.horizon.unlock_fps && !self.settings.vsync;
+            renderer.unlock_render = !cfg!(target_os = "ios")
+                && self.settings.horizon.unlock_fps
+                && !self.settings.vsync;
             renderer.set_present_mode(vsync, mode);
         }
 

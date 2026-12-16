@@ -45,20 +45,27 @@ impl Frame {
             return;
         }
         let now = std::time::Instant::now();
-        let dt = self.tick.replace(now).map_or(0., |last| now.duration_since(last).as_secs_f32());
+        let dt = self
+            .tick
+            .replace(now)
+            .map_or(0., |last| now.duration_since(last).as_secs_f32());
         self.amount = if crate::ha_launcher::client::ui_theme::motion::reduced_motion() {
             if self.zoom { 1. } else { 0. }
         } else {
             (self.amount + dt * if self.zoom { 5. } else { -5. }).clamp(0., 1.)
         };
         let rest = 1. - horizon_theme::QUICK.ease(self.amount);
-        let [w,h] = self.size.unwrap_or([width*0.72, height*0.82]);
+        let [w, h] = self.size.unwrap_or([width * 0.72, height * 0.82]);
         let mx = (width - w.clamp(500., width)) / 2.;
         let my = (height - h.clamp(330., height)) / 2.;
         self.offset[0] = self.offset[0].clamp(-mx, mx);
         self.offset[1] = self.offset[1].clamp(-my, my);
-        self.bounds = [(mx + self.offset[0]) * rest, (my + self.offset[1]) * rest,
-            width - 2. * mx * rest, height - 2. * my * rest];
+        self.bounds = [
+            (mx + self.offset[0]) * rest,
+            (my + self.offset[1]) * rest,
+            width - 2. * mx * rest,
+            height - 2. * my * rest,
+        ];
     }
 }
 
@@ -343,7 +350,8 @@ impl Launcher {
             choices,
             deletes,
             device,
-            kind: Some(kind), frame: Frame::default(),
+            kind: Some(kind),
+            frame: Frame::default(),
             scroll: 0.0,
         });
     }
@@ -351,18 +359,37 @@ impl Launcher {
 impl Chooser {
     pub(super) fn runtimes(vi: bool) -> Self {
         use horizon_core::version as live;
-        let active = format!("Rust {} • {}", live::VERSION_ID, if vi { "Đang dùng" } else { "Active" });
+        let active = format!(
+            "Rust {} • {}",
+            live::VERSION_ID,
+            if vi { "Đang dùng" } else { "Active" }
+        );
         Self {
             title: "Starling • Rust Runtime",
-            help: if vi { "Giao thức / Dữ liệu thế giới / Gói tài nguyên / Gói dữ liệu" }
-                  else { "Protocol / World data / Resource pack / Data pack" },
+            help: if vi {
+                "Giao thức / Dữ liệu thế giới / Gói tài nguyên / Gói dữ liệu"
+            } else {
+                "Protocol / World data / Resource pack / Data pack"
+            },
             device: None,
-            choices: vec![
-                (active, format!("{} / {} / {}.{} / {}.{}", live::PROTOCOL_VERSION, live::DATA_VERSION,
-                    live::RESOURCE_PACK_FORMAT.0, live::RESOURCE_PACK_FORMAT.1,
-                    live::DATA_PACK_FORMAT.0, live::DATA_PACK_FORMAT.1), Action::Dismiss, true),
-            ],
-            deletes: Vec::new(), scroll: 0., kind: None, frame: Frame::default(),
+            choices: vec![(
+                active,
+                format!(
+                    "{} / {} / {}.{} / {}.{}",
+                    live::PROTOCOL_VERSION,
+                    live::DATA_VERSION,
+                    live::RESOURCE_PACK_FORMAT.0,
+                    live::RESOURCE_PACK_FORMAT.1,
+                    live::DATA_PACK_FORMAT.0,
+                    live::DATA_PACK_FORMAT.1
+                ),
+                Action::Dismiss,
+                true,
+            )],
+            deletes: Vec::new(),
+            scroll: 0.,
+            kind: None,
+            frame: Frame::default(),
         }
     }
 
@@ -381,7 +408,8 @@ impl Chooser {
                 ("Cancel".into(), String::new(), Action::Dismiss, true),
             ],
             deletes: Vec::new(),
-            kind: None, frame: Frame::default(),
+            kind: None,
+            frame: Frame::default(),
             scroll: 0.0,
         }
     }
@@ -407,7 +435,8 @@ impl Chooser {
                 ),
             ],
             deletes: Vec::new(),
-            kind: None, frame: Frame::default(),
+            kind: None,
+            frame: Frame::default(),
             scroll: 0.0,
         }
     }
@@ -417,34 +446,57 @@ impl Chooser {
         self.frame.tick = Some(std::time::Instant::now());
     }
     pub(super) fn moving(&self) -> bool {
-        self.frame.floating && (self.frame.grab.is_some() ||
-            if self.frame.zoom { self.frame.amount < 1. } else { self.frame.amount > 0. })
+        self.frame.floating
+            && (self.frame.grab.is_some()
+                || if self.frame.zoom {
+                    self.frame.amount < 1.
+                } else {
+                    self.frame.amount > 0.
+                })
     }
-    pub(super) fn release(&mut self) { self.frame.grab = None; }
+    pub(super) fn release(&mut self) {
+        self.frame.grab = None;
+    }
     pub(super) fn title_input(&mut self, id: u64, x: f32, y: f32, start: bool, end: bool) -> bool {
         let f = &mut self.frame;
         let [left, top, width, height] = f.bounds;
-        if start && f.floating && !f.zoom && f.amount == 0. && f.grab.is_none()
-            && (left+width-64. .. left+width-12.).contains(&x)
-            && (top+height-64. .. top+height-12.).contains(&y) {
+        if start
+            && f.floating
+            && !f.zoom
+            && f.amount == 0.
+            && f.grab.is_none()
+            && (left + width - 64. ..left + width - 12.).contains(&x)
+            && (top + height - 64. ..top + height - 12.).contains(&y)
+        {
             f.resizing = true;
-            f.grab = Some((id, x-width, y-height));
+            f.grab = Some((id, x - width, y - height));
         }
-        if start && f.floating && !f.zoom && f.amount == 0. && f.grab.is_none()
-            && (left+16. .. left+width-176.).contains(&x)
-            && (top+14. .. top+68.).contains(&y) {
+        if start
+            && f.floating
+            && !f.zoom
+            && f.amount == 0.
+            && f.grab.is_none()
+            && (left + 16. ..left + width - 176.).contains(&x)
+            && (top + 14. ..top + 68.).contains(&y)
+        {
             f.resizing = false;
-            f.grab = Some((id, x-f.offset[0], y-f.offset[1]));
+            f.grab = Some((id, x - f.offset[0], y - f.offset[1]));
         }
-        let Some((owner, dx, dy)) = f.grab else { return false; };
+        let Some((owner, dx, dy)) = f.grab else {
+            return false;
+        };
         if owner == id {
-            if end { f.grab = None; } else if f.resizing {
+            if end {
+                f.grab = None;
+            } else if f.resizing {
                 let [sw, sh] = f.screen;
-                let w = (x-dx).clamp(500., (sw-left).max(500.));
-                let h = (y-dy).clamp(330., (sh-top).max(330.));
-                f.size = Some([w,h]);
-                f.offset = [left-(sw-w)/2., top-(sh-h)/2.];
-            } else { f.offset = [x-dx, y-dy]; }
+                let w = (x - dx).clamp(500., (sw - left).max(500.));
+                let h = (y - dy).clamp(330., (sh - top).max(330.));
+                f.size = Some([w, h]);
+                f.offset = [left - (sw - w) / 2., top - (sh - h) / 2.];
+            } else {
+                f.offset = [x - dx, y - dy];
+            }
         }
         true
     }
@@ -453,7 +505,7 @@ impl Chooser {
         x + w - if self.frame.floating { 25. } else { 10. }
     }
     pub(super) fn navigation(&self) -> Vec<([f32; 4], Action)> {
-        let [x,y,width,_] = self.frame.bounds;
+        let [x, y, width, _] = self.frame.bounds;
         self.choices
             .iter()
             .enumerate()
@@ -471,15 +523,22 @@ impl Chooser {
             .collect()
     }
     pub(super) fn viewport(&self) -> [f32; 3] {
-        let [_,y,_,height] = self.frame.bounds;
+        let [_, y, _, height] = self.frame.bounds;
         [
             y + 132.0 + self.frame.slide,
             y + height - 94.0,
             (self.choices.len() as f32 * 84.0 - (height - 226.0 - self.frame.slide)).max(0.0),
         ]
     }
-    pub fn draw(&mut self, ui: &mut Ui, targets: &mut Vec<([f32; 4], Action)>, modal_anim: f32, desktop: bool) {
-        self.frame.layout(ui.w, ui.h, desktop && ui.w >= 560. && ui.h >= 330.);
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        targets: &mut Vec<([f32; 4], Action)>,
+        modal_anim: f32,
+        desktop: bool,
+    ) {
+        self.frame
+            .layout(ui.w, ui.h, desktop && ui.w >= 560. && ui.h >= 330.);
         let [left, top_y, w, height] = self.frame.bounds;
         let h = top_y + height;
         let vietnamese = ui.launcher_vi;
@@ -489,30 +548,80 @@ impl Chooser {
         targets.clear();
         if desktop {
             use crate::ha_launcher::client::ui_theme::color::hex;
-            ui.rounded(0., 0., ui.w, ui.h, 0., hex(0x060517, (165. * modal_anim) as u8));
-            ui.rounded(left+16., top_y+14. + slide, w-32., height-30., 15., with_alpha(theme.surface, 0.96));
-            ui.border(left+16., top_y+14. + slide, w-32., height-30., 15., theme.border);
+            ui.rounded(
+                0.,
+                0.,
+                ui.w,
+                ui.h,
+                0.,
+                hex(0x060517, (165. * modal_anim) as u8),
+            );
+            ui.rounded(
+                left + 16.,
+                top_y + 14. + slide,
+                w - 32.,
+                height - 30.,
+                15.,
+                with_alpha(theme.surface, 0.96),
+            );
+            ui.border(
+                left + 16.,
+                top_y + 14. + slide,
+                w - 32.,
+                height - 30.,
+                15.,
+                theme.border,
+            );
             if self.frame.floating {
                 if self.kind.is_some() {
-                    button_rounded(ui, targets, [left+w-169., top_y+25.+slide, 42., 36.],
-                        "_", Action::ParkWindow, false, 8.);
+                    button_rounded(
+                        ui,
+                        targets,
+                        [left + w - 169., top_y + 25. + slide, 42., 36.],
+                        "_",
+                        Action::ParkWindow,
+                        false,
+                        8.,
+                    );
                 }
                 if !self.frame.zoom {
                     for n in 0..3 {
                         let len = 6. + n as f32 * 5.;
-                        ui.rounded(left+w-29.-len, h-30.-n as f32*5., len, 2., 1., theme.text_muted);
+                        ui.rounded(
+                            left + w - 29. - len,
+                            h - 30. - n as f32 * 5.,
+                            len,
+                            2.,
+                            1.,
+                            theme.text_muted,
+                        );
                     }
                 }
-                button_rounded(ui, targets, [left+w-121., top_y+25.+slide, 42., 36.],
-                    if self.frame.zoom { "↙" } else { "+" }, Action::WindowZoom, false, 8.);
+                button_rounded(
+                    ui,
+                    targets,
+                    [left + w - 121., top_y + 25. + slide, 42., 36.],
+                    if self.frame.zoom { "↙" } else { "+" },
+                    Action::WindowZoom,
+                    false,
+                    8.,
+                );
             }
-            button_rounded(ui, targets, [left+w-73., top_y+25.+slide, 42., 36.], "×", Action::Dismiss, false, 8.);
+            button_rounded(
+                ui,
+                targets,
+                [left + w - 73., top_y + 25. + slide, 42., 36.],
+                "×",
+                Action::Dismiss,
+                false,
+                8.,
+            );
         } else {
             ui.draw_theme_background(0.0, 0.0, w, h, &theme);
         }
         let margin = if desktop { 213. } else { 64. };
-        let title = ui.fit_text(Face::SemiBold, 24., self.title, (w-margin).max(60.));
-        let help = ui.fit_text(Face::Regular, 14., self.help, w-64.);
+        let title = ui.fit_text(Face::SemiBold, 24., self.title, (w - margin).max(60.));
+        let help = ui.fit_text(Face::Regular, 14., self.help, w - 64.);
         ui.text(
             Face::SemiBold,
             24.0,
@@ -530,7 +639,13 @@ impl Chooser {
             &help,
         );
         if let Some(device) = &self.device {
-            ui.hint_line(left + 32.0, top_y + 100.0 + slide, w - 64.0, device, theme.accent);
+            ui.hint_line(
+                left + 32.0,
+                top_y + 100.0 + slide,
+                w - 64.0,
+                device,
+                theme.accent,
+            );
         }
         let top = top_y + 132.0 + slide;
         let bottom = h - 94.0;
@@ -585,9 +700,13 @@ impl Chooser {
             if *selected {
                 ui.rounded(left + 53.0, y + 31.0, 12.0, 12.0, 6.0, theme.accent);
             }
-            let reserve = if self.deletes.get(i).is_some_and(Option::is_some) { 240. } else { 132. };
-            let label = ui.fit_text(Face::SemiBold, 17., label, (w-reserve).max(40.));
-            let detail = ui.fit_text(Face::Regular, 13., detail, (w-reserve).max(40.));
+            let reserve = if self.deletes.get(i).is_some_and(Option::is_some) {
+                240.
+            } else {
+                132.
+            };
+            let label = ui.fit_text(Face::SemiBold, 17., label, (w - reserve).max(40.));
+            let detail = ui.fit_text(Face::Regular, 13., detail, (w - reserve).max(40.));
             ui.text(
                 Face::SemiBold,
                 17.0,
@@ -612,7 +731,13 @@ impl Chooser {
                 let r = [left + w - 48.0 - 96.0, y + 17.0, 96.0, 40.0];
                 ui.rounded(r[0], r[1], r[2], r[3], 10.0, with_alpha(theme.danger, 0.16));
                 ui.border(r[0], r[1], r[2], r[3], 10.0, theme.danger);
-                ui.centered_fit(Face::Medium, 14.0, r, theme.danger, if ui.launcher_vi { "Xóa" } else { "Delete" });
+                ui.centered_fit(
+                    Face::Medium,
+                    14.0,
+                    r,
+                    theme.danger,
+                    if ui.launcher_vi { "Xóa" } else { "Delete" },
+                );
                 if let Some(c) = ui.clip_rect(r) {
                     targets.push((c, delete));
                 }
@@ -639,18 +764,18 @@ mod frame_tests {
     fn resize_anchors_top_left_and_ignores_second_finger() {
         let mut c = Chooser::runtimes(false);
         c.frame.layout(1000., 600., true);
-        let [x,y,w,h] = c.frame.bounds;
-        let (px,py) = (x+w-32., y+h-32.);
-        assert!(c.title_input(1,px,py,true,false));
-        assert!(c.title_input(2,0.,0.,false,true));
-        assert!(c.title_input(1,px-100.,py-50.,false,false));
-        assert!(c.title_input(1,px-100.,py-50.,false,true));
+        let [x, y, w, h] = c.frame.bounds;
+        let (px, py) = (x + w - 32., y + h - 32.);
+        assert!(c.title_input(1, px, py, true, false));
+        assert!(c.title_input(2, 0., 0., false, true));
+        assert!(c.title_input(1, px - 100., py - 50., false, false));
+        assert!(c.title_input(1, px - 100., py - 50., false, true));
         c.frame.layout(1000., 600., true);
-        for (got, expected) in c.frame.bounds.into_iter().zip([x,y,w-100.,h-50.]) {
-            assert!((got-expected).abs() < 0.001);
+        for (got, expected) in c.frame.bounds.into_iter().zip([x, y, w - 100., h - 50.]) {
+            assert!((got - expected).abs() < 0.001);
         }
         assert!(!c.moving());
         c.frame.layout(390., 844., false);
-        assert_eq!(c.frame.bounds, [0.,0.,390.,844.]);
+        assert_eq!(c.frame.bounds, [0., 0., 390., 844.]);
     }
 }

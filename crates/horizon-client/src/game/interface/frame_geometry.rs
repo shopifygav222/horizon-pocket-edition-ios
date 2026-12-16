@@ -303,7 +303,8 @@ impl Game<'_> {
             }
             // Visual only: keep the tick clock, held stack and interaction ray unchanged.
             #[cfg(target_os = "ios")]
-            let native_pose = render.translation != [0.; 3] || render.rotation != [0.; 3] || render.scale != 1.;
+            let native_pose =
+                render.translation != [0.; 3] || render.rotation != [0.; 3] || render.scale != 1.;
             #[cfg(target_os = "ios")]
             let tools = self.settings.extras.local_tools;
             #[cfg(target_os = "ios")]
@@ -312,16 +313,27 @@ impl Game<'_> {
             #[cfg(target_os = "ios")]
             if sway
                 && !horizon_client::android_control_theme::motion::game_animations_disabled()
-                && !legacy_block && !spinning && used_hand.is_none()
+                && !legacy_block
+                && !spinning
+                && used_hand.is_none()
                 && !native_pose
-                && item.as_ref().is_none_or(|stack| maps::map_id(stack).is_none())
+                && item
+                    .as_ref()
+                    .is_none_or(|stack| maps::map_id(stack).is_none())
             {
                 let left = self.settings.main_hand_left != (hand == Hand::Off);
                 {
                     let authored = horizon_client::mobs::punchy_motion::swing(
-                        attack, left, item.is_some(), self.mining.is_some() && hand == Hand::Main,
+                        attack,
+                        left,
+                        item.is_some(),
+                        self.mining.is_some() && hand == Hand::Main,
                     );
-                    (render.translation, render.rotation) = hand_arc(if authored.is_some() { 0. } else { attack }, inverse_height, left);
+                    (render.translation, render.rotation) = hand_arc(
+                        if authored.is_some() { 0. } else { attack },
+                        inverse_height,
+                        left,
+                    );
                     if let Some((offset, angles)) = authored {
                         let weight = 1. - inverse_height.clamp(0., 1.);
                         for i in 0..3 {
@@ -345,7 +357,13 @@ impl Game<'_> {
             let [pitch, yaw, roll] = render.rotation;
             let pose = [x, y, z, pitch, yaw, roll, render.scale];
             #[cfg(target_os = "ios")]
-            horizon_client::mobs::cem_anim::trace_hand_pose(hand == Hand::Off, attack, inverse_height, pose, native_pose);
+            horizon_client::mobs::cem_anim::trace_hand_pose(
+                hand == Hand::Off,
+                attack,
+                inverse_height,
+                pose,
+                native_pose,
+            );
             let to_world = if pose == [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
                 to_world
             } else {
@@ -693,7 +711,6 @@ mod crumbling_sprite_tests {
     }
 }
 
-
 // Analytic curves sampled at the renderer's partial tick, independent of frame rate.
 #[cfg(any(target_os = "ios", test))]
 fn hand_arc(swing: f32, equip: f32, left: bool) -> ([f32; 3], [f32; 3]) {
@@ -703,13 +720,28 @@ fn hand_arc(swing: f32, equip: f32, left: bool) -> ([f32; 3], [f32; 3]) {
     let follow = arc * (1. - 2. * t);
     let drop = equip.clamp(0., 1.);
     let swap = drop * drop * (3. - 2. * drop);
-    ([side * (0.035 * swap - 0.022 * arc), 0.018 * follow, -0.028 * arc],
-     [3. * swap - 4. * follow, side * 2. * follow, side * (5. * swap - 3. * arc)])
+    (
+        [
+            side * (0.035 * swap - 0.022 * arc),
+            0.018 * follow,
+            -0.028 * arc,
+        ],
+        [
+            3. * swap - 4. * follow,
+            side * 2. * follow,
+            side * (5. * swap - 3. * arc),
+        ],
+    )
 }
 
 #[test]
 fn hand_arc_returns_to_rest_and_mirrors() {
-    for t in [0., 1.] { assert_eq!(hand_arc(t, 0., false), ([0.; 3], [0.; 3])); }
+    for t in [0., 1.] {
+        assert_eq!(hand_arc(t, 0., false), ([0.; 3], [0.; 3]));
+    }
     let (p, r) = hand_arc(0.35, 0.8, false);
-    assert_eq!(hand_arc(0.35, 0.8, true), ([-p[0], p[1], p[2]], [r[0], -r[1], -r[2]]));
+    assert_eq!(
+        hand_arc(0.35, 0.8, true),
+        ([-p[0], p[1], p[2]], [r[0], -r[1], -r[2]])
+    );
 }

@@ -26,7 +26,8 @@ impl Game<'_> {
     }
 
     pub(super) fn ai_panel_typing(&self) -> bool {
-        self.ai_panel_enabled() && self.ai_panel.open
+        self.ai_panel_enabled()
+            && self.ai_panel.open
             && !self.ai_panel.collapsed
             && (self.ai_panel.focus_goal || self.ai_panel.focus_json)
     }
@@ -88,7 +89,7 @@ impl Game<'_> {
         false
     }
 
-    pub(in crate::game) fn ai_panel_button_rect(batch: &HudBatch) -> (f32, f32, f32, f32) {
+    pub(in crate::game) fn ai_panel_button_rect(_batch: &HudBatch) -> (f32, f32, f32, f32) {
         // Keep clear of the title/menu bar's Back button and FPS overlay at the top-right.
         // The left gutter below the top bar is free on the iOS world list and in-game HUD.
         let w = 42.0;
@@ -165,7 +166,11 @@ impl Game<'_> {
         // Title row
         batch.text(
             &self.gui.atlas,
-            if vi { "Điều khiển AI" } else { "AI Control" },
+            if vi {
+                "Điều khiển AI"
+            } else {
+                "AI Control"
+            },
             px + PAD,
             py + 6.0,
             0xFFFFFFFF,
@@ -222,7 +227,14 @@ impl Game<'_> {
 
         // Goal input label + box
         let gy = py + 40.0;
-        batch.text(&self.gui.atlas, if vi { "Mục tiêu:" } else { "Goal:" }, px + PAD, gy, 0xFFA0A0A0, true);
+        batch.text(
+            &self.gui.atlas,
+            if vi { "Mục tiêu:" } else { "Goal:" },
+            px + PAD,
+            gy,
+            0xFFA0A0A0,
+            true,
+        );
         let gx = px + PAD + 34.0;
         let gw = pw - PAD * 2.0 - 34.0;
         let goal_bg = if self.ai_panel.focus_goal {
@@ -326,7 +338,14 @@ impl Game<'_> {
 
         // Log
         let ly = by2 + 30.0;
-        batch.text(&self.gui.atlas, if vi { "Nhật ký:" } else { "Log:" }, px + PAD, ly, 0xFFA0A0A0, true);
+        batch.text(
+            &self.gui.atlas,
+            if vi { "Nhật ký:" } else { "Log:" },
+            px + PAD,
+            ly,
+            0xFFA0A0A0,
+            true,
+        );
         let log_y = ly + 12.0;
         let max_lines = ((panel_h - (log_y - py) - 6.0) / 10.0).floor().max(1.0) as usize;
         if self.ai_panel.status == "Chat" {
@@ -334,9 +353,28 @@ impl Game<'_> {
             let pages = chars.len().div_ceil(38 * max_lines).max(1);
             let page = self.ai_panel.answer_page % pages;
             self.ai_panel.answer_page = page;
-            batch.text(&self.gui.atlas, &format!("<  {} / {}  >",page+1,pages),px+155.,ly,0xFF88DDFF,true);
-            for (i,line) in chars.chunks(38).skip(page*max_lines).take(max_lines).enumerate() {
-                batch.text(&self.gui.atlas,&line.iter().collect::<String>(),px+PAD,log_y+i as f32*10.,0xFFEEEEEE,true);
+            batch.text(
+                &self.gui.atlas,
+                &format!("<  {} / {}  >", page + 1, pages),
+                px + 155.,
+                ly,
+                0xFF88DDFF,
+                true,
+            );
+            for (i, line) in chars
+                .chunks(38)
+                .skip(page * max_lines)
+                .take(max_lines)
+                .enumerate()
+            {
+                batch.text(
+                    &self.gui.atlas,
+                    &line.iter().collect::<String>(),
+                    px + PAD,
+                    log_y + i as f32 * 10.,
+                    0xFFEEEEEE,
+                    true,
+                );
             }
             return;
         }
@@ -442,9 +480,12 @@ impl Game<'_> {
             return true;
         }
 
-        if self.ai_panel.status == "Chat" && y >= by2+28. {
-            if x < px+pw*0.5 { self.ai_panel.answer_page = self.ai_panel.answer_page.saturating_sub(1); }
-            else { self.ai_panel.answer_page = self.ai_panel.answer_page.saturating_add(1); }
+        if self.ai_panel.status == "Chat" && y >= by2 + 28. {
+            if x < px + pw * 0.5 {
+                self.ai_panel.answer_page = self.ai_panel.answer_page.saturating_sub(1);
+            } else {
+                self.ai_panel.answer_page = self.ai_panel.answer_page.saturating_add(1);
+            }
         }
         // Clicked inside panel but not on a control: consume.
         self.ai_panel.focus_goal = false;

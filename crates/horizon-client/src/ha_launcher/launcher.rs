@@ -168,7 +168,9 @@ impl Launcher {
         // and initialize MCPE Controls as the default active control system on fresh installs.
         let game_home = catalog.config.game_home(&home);
         for sub in ["control/goycontrol", "control/mcpe"] {
-            if let Ok(path) = crate::ha_launcher::document_store::resolve_fm_path(&home, &game_home, sub) {
+            if let Ok(path) =
+                crate::ha_launcher::document_store::resolve_fm_path(&home, &game_home, sub)
+            {
                 let _ = std::fs::create_dir_all(path);
             }
         }
@@ -550,9 +552,8 @@ impl ApplicationHandler for Launcher {
     /// The system is short of memory (iOS's warning): the launcher holds no world, so it only
     /// says what the headroom is. The app already gave the free pages back before this runs.
     fn memory_warning(&mut self, _events: &ActiveEventLoop) {
-        let mib = |b: Option<u64>| {
-            b.map_or_else(|| "?".to_owned(), |b| format!("{} MB", b / (1 << 20)))
-        };
+        let mib =
+            |b: Option<u64>| b.map_or_else(|| "?".to_owned(), |b| format!("{} MB", b / (1 << 20)));
         log::warn!(
             "Horizon: the system is short of memory (heap {}, headroom {})",
             mib(crate::system_stats::heap_now()),
@@ -595,7 +596,13 @@ impl ApplicationHandler for Launcher {
                 if self.mouse_down {
                     let d = self.ui_density();
                     if let Some(c) = &mut self.chooser {
-                        c.title_input(u64::MAX, position.x as f32/d, position.y as f32/d, false, false);
+                        c.title_input(
+                            u64::MAX,
+                            position.x as f32 / d,
+                            position.y as f32 / d,
+                            false,
+                            false,
+                        );
                     }
                 }
                 Ok(())
@@ -607,7 +614,9 @@ impl ApplicationHandler for Launcher {
                 });
                 crate::ha_launcher::client::android_runtime::clear_gamepads();
                 self.controller_repeat = None;
-                if let Some(c) = &mut self.chooser { c.release(); }
+                if let Some(c) = &mut self.chooser {
+                    c.release();
+                }
                 self.mouse_down = false;
                 self.drag = None;
                 self.scroll_velocity = 0.0;
@@ -619,9 +628,11 @@ impl ApplicationHandler for Launcher {
                 ..
             } => {
                 let d = self.ui_density();
-                let (x,y) = self.cursor;
+                let (x, y) = self.cursor;
                 let pressed = state == ElementState::Pressed;
-                if self.chooser.as_mut().is_some_and(|c| c.title_input(u64::MAX, x as f32/d, y as f32/d, pressed, !pressed)) {
+                if self.chooser.as_mut().is_some_and(|c| {
+                    c.title_input(u64::MAX, x as f32 / d, y as f32 / d, pressed, !pressed)
+                }) {
                     self.mouse_down = pressed;
                     Ok(())
                 } else if pressed {
@@ -773,7 +784,9 @@ impl ApplicationHandler for Launcher {
             if notice.changed {
                 self.catalog.refresh(&self.home);
                 self.catalog.show_installed(notice.kind);
-                if self.catalog.installed_sub_tab == crate::ha_launcher::catalog::InstalledSubTab::FileManager {
+                if self.catalog.installed_sub_tab
+                    == crate::ha_launcher::catalog::InstalledSubTab::FileManager
+                {
                     self.catalog.refresh_fm(&self.home);
                 }
             }

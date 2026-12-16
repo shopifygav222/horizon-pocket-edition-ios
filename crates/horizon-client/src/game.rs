@@ -4426,7 +4426,7 @@ impl Game<'_> {
             return Ok(());
         }
         if self.mining.as_ref().is_none_or(|m| m.pos != hit.pos) {
-            #[cfg(target_os="ios")]
+            #[cfg(target_os = "ios")]
             self.local_auto_tool(hit.pos);
             self.attack_block(hit.pos)?;
             self.mining = Some(Mining {
@@ -8444,7 +8444,10 @@ impl Game<'_> {
                 let line = {
                     let free = horizon_client::system_stats::available_now()
                         .map_or_else(|| "--".to_owned(), |b| (b >> 20).to_string());
-                    format!("{line} · {:.0}% · {free} MiB free", reload.progress.fraction()*100.)
+                    format!(
+                        "{line} · {:.0}% · {free} MiB free",
+                        reload.progress.fraction() * 100.
+                    )
                 };
                 horizon_client::level_loading::draw_loading_overlay(
                     &mut hud,
@@ -9210,10 +9213,16 @@ impl Game<'_> {
         drop(prepare);
         let debug_passes = self.debug_lists_gpu_passes();
         let measure = self.measuring_frames();
-        let gpu_required = measure || self.settings.horizon.dynamic_resolution
-            || self.debug_entries.enabled("gpu_utilization", self.debug, self.reduced_debug_info())
-            || (self.settings.horizon.gpu_culling == horizon_client::graphics::GpuCullingMode::Auto
-                && horizon_client::graphics::gpu_culling_offer().reason().is_none());
+        let gpu_required = measure
+            || self.settings.horizon.dynamic_resolution
+            || self
+                .debug_entries
+                .enabled("gpu_utilization", self.debug, self.reduced_debug_info())
+            || (self.settings.horizon.gpu_culling
+                == horizon_client::graphics::GpuCullingMode::Auto
+                && horizon_client::graphics::gpu_culling_offer()
+                    .reason()
+                    .is_none());
         let mut prepared_draws = std::mem::take(&mut *self.prepared_model_draws.borrow_mut());
         let result = match self.renderer.as_mut() {
             Some(renderer) => {
@@ -10627,7 +10636,10 @@ impl Game<'_> {
                 }
                 WindowEvent::RedrawRequested => {
                     #[cfg(target_os = "ios")]
-                    if self.ios_next_frame.is_some_and(|deadline| Instant::now() < deadline) {
+                    if self
+                        .ios_next_frame
+                        .is_some_and(|deadline| Instant::now() < deadline)
+                    {
                         return Ok(());
                     }
                     horizon_client::spans::time("recover_device", || self.recover_device())?;
@@ -10703,15 +10715,19 @@ impl Game<'_> {
                     // Starling: the frame for the performance test's averages (perf_lab.rs).
                     let mut lab_sample = None;
                     let measure = self.measuring_frames();
-                    let count_fps = measure || self.settings.extras.pvp.hud.fps
-                        || self.debug_entries.enabled("fps", self.debug, self.reduced_debug_info());
+                    let count_fps = measure
+                        || self.settings.extras.pvp.hud.fps
+                        || self
+                            .debug_entries
+                            .enabled("fps", self.debug, self.reduced_debug_info());
                     if let Some(r) = self.renderer.as_mut() {
                         let cpu = now.elapsed().saturating_sub(r.last_wait);
                         horizon_threads::work::tick_end(cpu.as_nanos() as u64);
                         if rendered {
                             let ms = |d: Duration| d.as_secs_f32() * 1000.0;
                             if measure {
-                                lab_sample = Some((ms(elapsed), ms(cpu), r.gpu_times.last().copied()));
+                                lab_sample =
+                                    Some((ms(elapsed), ms(cpu), r.gpu_times.last().copied()));
                                 perf_times = Some((ms(cpu), r.gpu_times.last().copied()));
                                 self.frame_graph.record(
                                     ms(elapsed),
@@ -10746,7 +10762,9 @@ impl Game<'_> {
                                     .record_block_entities(r.static_block_entity_frame_stats());
                             }
                         }
-                        if measure { self.frame_stats.record_gpu(&r.gpu_times); }
+                        if measure {
+                            self.frame_stats.record_gpu(&r.gpu_times);
+                        }
                         if rendered && crate::performance::active() {
                             let ms = |d: Duration| d.as_secs_f32() * 1000.0;
                             crate::performance::slow_frame(ms(cpu), &frame_spans);
@@ -10768,7 +10786,8 @@ impl Game<'_> {
                             }
                         }
                         #[cfg(target_os = "ios")]
-                        if crate::ha_launcher::METAL_HUD.load(std::sync::atomic::Ordering::Relaxed) {
+                        if crate::ha_launcher::METAL_HUD.load(std::sync::atomic::Ordering::Relaxed)
+                        {
                             self.stats_overlay.metal_gpu_samples(&r.gpu_times);
                         }
                         r.gpu_times.clear();
@@ -10856,7 +10875,9 @@ impl Game<'_> {
                         log::warn!("Horizon: couldn't save the world icon: {error}");
                     }
                     if rendered {
-                        if measure { self.frame_stats.record(elapsed.as_secs_f32() * 1000.0); }
+                        if measure {
+                            self.frame_stats.record(elapsed.as_secs_f32() * 1000.0);
+                        }
                         if let Some((cpu, gpu)) = perf_times {
                             self.record_perf_frame(
                                 elapsed.as_secs_f32() * 1000.0,
@@ -10911,7 +10932,9 @@ impl Game<'_> {
                         self.frames += 1;
                         horizon_client::crash::debug_crash_tick();
                         if count_fps {
-                            if self.fps_frames == 0 { self.fps_at = now; }
+                            if self.fps_frames == 0 {
+                                self.fps_at = now;
+                            }
                             self.fps_frames += 1;
                             let sample_end = Instant::now();
                             let sample = sample_end.duration_since(self.fps_at);
@@ -11832,7 +11855,10 @@ pub(crate) fn run_with(
     #[cfg(target_os = "ios")]
     horizon_client::mobs::punchy_motion::load(&Game::game_dir());
     #[cfg(target_os = "ios")]
-    if packs::recover_loading(&mut early_settings.resource_packs, &mut early_settings.horizon.shader_pack) {
+    if packs::recover_loading(
+        &mut early_settings.resource_packs,
+        &mut early_settings.horizon.shader_pack,
+    ) {
         early_settings.save(&options_txt);
     }
     // A phone's first start: settings for what it can take, saved before anything reads them.

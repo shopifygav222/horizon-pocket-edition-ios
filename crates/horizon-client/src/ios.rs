@@ -271,8 +271,8 @@ pub fn install() {
 /// A single Files share from Luros. Validate the complete envelope before publishing
 /// anything; each mod still goes through the standard inbox and package checks.
 fn import_live_bundle(path: &Path) -> std::io::Result<()> {
-    use std::io::{Error, Read, Write};
     use std::fs::{self, File};
+    use std::io::{Error, Read, Write};
     static LOCK: Mutex<()> = Mutex::new(());
     let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let file = File::open(path)?;
@@ -290,10 +290,15 @@ fn import_live_bundle(path: &Path) -> std::io::Result<()> {
         let entry = zip.by_index(i).map_err(Error::other)?;
         let name = entry.name().to_owned();
         let ui = name == "StarlingUI.json";
-        if !entry.is_file() || entry.compression() != zip::CompressionMethod::Stored
-            || name.len() > 180 || !name.starts_with(|c: char| c.is_ascii_alphanumeric())
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._- ".contains(&b))
-            || (!ui && !name.ends_with(".hmod")) || (ui && entry.size() > 4096)
+        if !entry.is_file()
+            || entry.compression() != zip::CompressionMethod::Stored
+            || name.len() > 180
+            || !name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._- ".contains(&b))
+            || (!ui && !name.ends_with(".hmod"))
+            || (ui && entry.size() > 4096)
             || entry.size() > remaining
         {
             return Err(Error::other("Invalid Live entry"));
@@ -301,14 +306,19 @@ fn import_live_bundle(path: &Path) -> std::io::Result<()> {
         let size = entry.size();
         let mut bytes = Vec::new();
         entry.take(size + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 != size || (!ui && !bytes.starts_with(b"PK\x03\x04"))
-            || entries.insert(name.to_ascii_lowercase(), (name, bytes)).is_some()
+        if bytes.len() as u64 != size
+            || (!ui && !bytes.starts_with(b"PK\x03\x04"))
+            || entries
+                .insert(name.to_ascii_lowercase(), (name, bytes))
+                .is_some()
         {
             return Err(Error::other("Invalid or repeated Live payload"));
         }
         remaining -= size;
     }
-    let (_, theme) = entries.remove("starlingui.json").ok_or_else(|| Error::other("Missing UI"))?;
+    let (_, theme) = entries
+        .remove("starlingui.json")
+        .ok_or_else(|| Error::other("Missing UI"))?;
     let json: serde_json::Value = serde_json::from_slice(&theme).map_err(Error::other)?;
     if json["version"] != 1 || !json["dark"].is_object() || !json["light"].is_object() {
         return Err(Error::other("Unsupported Live UI"));

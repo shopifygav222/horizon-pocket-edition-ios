@@ -261,7 +261,11 @@ impl Game<'_> {
         let (x, y) = ((w - card_w) / 2.0, ((h - card_h) / 2.0).max(8.0));
         ui.rounded(x, y, card_w, card_h, 14.0, color::bg());
         ui.border(x, y, card_w, card_h, 14.0, color::border());
-        let title = if vi { format!("Có gì mới trong {}?", notes.version) } else { format!("What's new in {}", notes.version) };
+        let title = if vi {
+            format!("Có gì mới trong {}?", notes.version)
+        } else {
+            format!("What's new in {}", notes.version)
+        };
         ui.text(
             Face::Semibold,
             TITLE[0],
@@ -327,8 +331,8 @@ impl Game<'_> {
             BUTTON[1],
         ];
         // "New mods", or "Back" from their list, at the card's other corner.
-        let mods_button = (github || notes.mods_list)
-            .then_some([x + PAD, button[1], BUTTON[0], BUTTON[1]]);
+        let mods_button =
+            (github || notes.mods_list).then_some([x + PAD, button[1], BUTTON[0], BUTTON[1]]);
         // More is below what shows: said beside the button until the end is reached, between
         // the two buttons when there are two (where it fits).
         if scroll < most - 1.0 {
@@ -341,7 +345,13 @@ impl Game<'_> {
         if let Some(b) = mods_button {
             ui.rounded(b[0], b[1], b[2], b[3], 12.0, color::hover());
             ui.border(b[0], b[1], b[2], b[3], 12.0, color::border());
-            let label = if github { "GitHub" } else if listing { "Back" } else { "New mods" };
+            let label = if github {
+                "GitHub"
+            } else if listing {
+                "Back"
+            } else {
+                "New mods"
+            };
             ui.text_centered(
                 Face::Semibold,
                 18.0,
@@ -451,7 +461,10 @@ impl Game<'_> {
                     card.mods_finger = None;
                     if on_mods && notes.version == "1.1.8" {
                         drop(card);
-                        let url = format!("https://github.com/{}", horizon_client::ios_releases::REPOSITORY);
+                        let url = format!(
+                            "https://github.com/{}",
+                            horizon_client::ios_releases::REPOSITORY
+                        );
                         if !horizon_gamecontroller::open_url(&url) {
                             log::warn!("Could not open Starling iOS GitHub");
                         }
@@ -497,7 +510,11 @@ impl Game<'_> {
             return;
         };
         let hover = ui::hovered(self.cursor, x, y, w, 20.0);
-        let label = Text::literal(if self.settings.language == "vi_vn" { "Có gì mới?" } else { "What's New" });
+        let label = Text::literal(if self.settings.language == "vi_vn" {
+            "Có gì mới?"
+        } else {
+            "What's New"
+        });
         ui::button(batch, &self.gui.atlas, x, y, w, 20.0, &label, true, hover);
     }
 

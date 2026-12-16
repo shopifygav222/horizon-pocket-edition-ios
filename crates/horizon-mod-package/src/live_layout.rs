@@ -1,6 +1,7 @@
 //! Live UI pilot: one canonical WASM module exporting margin(width: i32) -> i32.
 //! Decode only a straight-line expression, without memory, imports, calls or JIT.
-const PREFIX: &[u8] = b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01\0\x07\x0a\x01\x06margin\0\0\x0a";
+const PREFIX: &[u8] =
+    b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01\0\x07\x0a\x01\x06margin\0\0\x0a";
 
 pub struct Margin(Vec<u8>);
 
@@ -9,8 +10,10 @@ impl Margin {
         let &[section, 1, body, 0, ref code @ ..] = bytes.strip_prefix(PREFIX)? else {
             return None;
         };
-        if code.len() > 64 || usize::from(section) != code.len() + 3
-            || usize::from(body) != code.len() + 1 {
+        if code.len() > 64
+            || usize::from(section) != code.len() + 3
+            || usize::from(body) != code.len() + 1
+        {
             return None;
         }
         let program = Self(code.to_vec());
@@ -30,7 +33,9 @@ impl Margin {
                 }
                 0x41 if n < 8 => {
                     let value = ops.next()?;
-                    if value > 63 { return None; }
+                    if value > 63 {
+                        return None;
+                    }
                     stack[n] = i32::from(value);
                     n += 1;
                 }
@@ -46,7 +51,9 @@ impl Margin {
                 }
                 0x1b if n >= 3 => {
                     n -= 2;
-                    if stack[n + 1] == 0 { stack[n - 1] = stack[n]; }
+                    if stack[n + 1] == 0 {
+                        stack[n - 1] = stack[n];
+                    }
                 }
                 0x0b if n == 1 && ops.len() == 0 => return Some(stack[0]),
                 _ => return None,
@@ -63,7 +70,9 @@ mod tests {
     #[test]
     fn responsive_and_fail_closed() {
         let mut bytes = PREFIX.to_vec();
-        bytes.extend([17, 1, 15, 0, 65, 12, 65, 18, 32, 0, 65, 30, 65, 20, 108, 72, 27, 11]);
+        bytes.extend([
+            17, 1, 15, 0, 65, 12, 65, 18, 32, 0, 65, 30, 65, 20, 108, 72, 27, 11,
+        ]);
         wasmparser::Validator::new().validate_all(&bytes).unwrap();
         let program = Margin::parse(&bytes).unwrap();
         assert_eq!(program.run(599), Some(12));

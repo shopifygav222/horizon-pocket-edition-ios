@@ -1799,16 +1799,19 @@ impl Game<'_> {
         self.settings.mods.info = info;
         #[cfg(target_os = "ios")]
         {
-            let files: BTreeMap<_,_> = paths.iter().zip(&self.settings.mods.installed)
+            let files: BTreeMap<_, _> = paths
+                .iter()
+                .zip(&self.settings.mods.installed)
                 .filter(|(_, row)| live_ids.contains(&row.id))
-                .filter_map(|(path,row)| Some((row.id.clone(), verdict_key(path)?)))
+                .filter_map(|(path, row)| Some((row.id.clone(), verdict_key(path)?)))
                 .collect();
             if let Some(applied) = &self.mods.applied {
                 // A removed file is no longer in content_ids. Reload its old assets out
                 // of the renderer too. Never hot-swap a file that now requires startup.
                 self.mods.refresh_live_files |= self.mods.live_files.iter().any(|(id, old)| {
-                    applied.contains(id) && (!content_ids.contains(id)
-                        || (live_ids.contains(id) && files.get(id) != Some(old)))
+                    applied.contains(id)
+                        && (!content_ids.contains(id)
+                            || (live_ids.contains(id) && files.get(id) != Some(old)))
                 });
             }
             self.mods.live_files = files;
@@ -1823,36 +1826,77 @@ impl Game<'_> {
         self.list_native_builds_row();
         self.sync_native_switches();
         let built = self.mods.native.built();
-        #[cfg(target_os="ios")]
+        #[cfg(target_os = "ios")]
         {
             // Compare the actual host registry with IPA metadata, not download receipts.
             let advertised = crate::game::ios_bundled_mods();
             // Legacy mixins populate NativePage via list_old_native_mods, not SDK built().
-            let legacy = |id: &str| self.settings.mods.installed.iter().any(|row|
-                row.id == id && row.native.is_some() && row.problem.is_none());
+            let legacy = |id: &str| {
+                self.settings
+                    .mods
+                    .installed
+                    .iter()
+                    .any(|row| row.id == id && row.native.is_some() && row.problem.is_none())
+            };
             let mut enabled = 0;
             for m in built {
                 let on = !self.settings.mods.disabled.contains(m.id);
                 enabled += usize::from(on);
-                match advertised.iter().find(|(id,_)|id == m.id) {
-                    Some((_,v)) if v == m.version => {},
-                    other => log::warn!("[Mods] stage=registry id={} host={} metadata={} reason=inventory_mismatch",m.id,m.version,other.map_or("missing",|(_,v)|v.as_str())),
+                match advertised.iter().find(|(id, _)| id == m.id) {
+                    Some((_, v)) if v == m.version => {}
+                    other => log::warn!(
+                        "[Mods] stage=registry id={} host={} metadata={} reason=inventory_mismatch",
+                        m.id,
+                        m.version,
+                        other.map_or("missing", |(_, v)| v.as_str())
+                    ),
                 }
             }
-            for (id,version) in &advertised {
-                if built.iter().any(|m| m.id == id.as_str()) { continue; }
+            for (id, version) in &advertised {
+                if built.iter().any(|m| m.id == id.as_str()) {
+                    continue;
+                }
                 if legacy(id) {
                     enabled += usize::from(self.on(id));
                     log::info!("[Mods] stage=registry id={id} source=mixin metadata={version}");
                 } else {
-                    log::warn!("[Mods] stage=registry id={id} metadata={version} host=missing action=check_package");
+                    log::warn!(
+                        "[Mods] stage=registry id={id} metadata={version} host=missing action=check_package"
+                    );
                 }
             }
-            log::info!("[Mods] stage=start sdk={} enabled={enabled} metadata={} adapters={:#x}",built.len(),advertised.len(),self.settings.extras.local_tools);
-            for id in ["connected_textures","sound_physics","freecam","freelook","footsteps","treefall","horizon_physics","punchy"] {
-                let version = built.iter().find(|m|m.id == id).map_or("absent",|m|m.version);
-                let version = if version == "absent" && legacy(id) { "mixin" } else { version };
-                let state = if version == "absent" {"unavailable"} else if self.settings.mods.disabled.contains(id) {"disabled"} else {"enabled"};
+            log::info!(
+                "[Mods] stage=start sdk={} enabled={enabled} metadata={} adapters={:#x}",
+                built.len(),
+                advertised.len(),
+                self.settings.extras.local_tools
+            );
+            for id in [
+                "connected_textures",
+                "sound_physics",
+                "freecam",
+                "freelook",
+                "footsteps",
+                "treefall",
+                "horizon_physics",
+                "punchy",
+            ] {
+                let version = built
+                    .iter()
+                    .find(|m| m.id == id)
+                    .map_or("absent", |m| m.version);
+                let version = if version == "absent" && legacy(id) {
+                    "mixin"
+                } else {
+                    version
+                };
+                let state = if version == "absent" {
+                    "unavailable"
+                } else if self.settings.mods.disabled.contains(id) {
+                    "disabled"
+                } else {
+                    "enabled"
+                };
                 log::info!("[Mods] id={id} native={version} state={state}");
             }
         }
@@ -1920,9 +1964,10 @@ impl Game<'_> {
         if !apply {
             return;
         }
-        let changed = std::mem::take(&mut self.mods.refresh_live_files) || applied
-            .symmetric_difference(&next)
-            .any(|id| content.contains(id));
+        let changed = std::mem::take(&mut self.mods.refresh_live_files)
+            || applied
+                .symmetric_difference(&next)
+                .any(|id| content.contains(id));
         if !changed {
             self.mods.applied = Some(next);
             return;

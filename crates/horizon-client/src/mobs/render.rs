@@ -1405,7 +1405,9 @@ fn draw_normals(
     out: &mut Vec<Vertex>,
 ) {
     // Keep platform attributes outside the native HEAD injection point.
-    draw_normals_impl(part, base, normals, poses, uv, scroll, color, light, overlay, out)
+    draw_normals_impl(
+        part, base, normals, poses, uv, scroll, color, light, overlay, out,
+    )
 }
 
 fn draw_normals_impl(
@@ -1665,25 +1667,47 @@ pub fn render_skinned(
 }
 /// Carry equipment by the extra torso motion introduced by CEM. The layer
 /// already applies vanilla crouch and flight, so do not apply them twice.
-pub fn back_attachment_base(m: &Mob, alpha: f32, camera: glam::DVec3, data: &MobData) -> glam::Mat4 {
+pub fn back_attachment_base(
+    m: &Mob,
+    alpha: f32,
+    camera: glam::DVec3,
+    data: &MobData,
+) -> glam::Mat4 {
     use glam::Mat4;
     let base = base_transform(m, alpha, camera);
     let (key, _) = body(m);
-    let cem = data.cem.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(layer) = cem.layer_for(cem_key(&key), m) else { return base; };
-    let Some(animation) = &layer.animation else { return base; };
+    let cem = data
+        .cem
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(layer) = cem.layer_for(cem_key(&key), m) else {
+        return base;
+    };
+    let Some(animation) = &layer.animation else {
+        return base;
+    };
     let state = anim::state(m, alpha);
     let mut poses = Poses::new(&layer.model);
     anim::setup(m, &state, &mut poses, &data.animations);
     #[cfg(target_os = "ios")]
     poses.restore_for_cem();
     let torso = |poses: &Poses| part_matrix(&layer.model, Mat4::IDENTITY, poses, "body", 0.);
-    let Some(before) = torso(&poses) else { return base; };
-    if before.determinant().abs() < 1e-6 { return base; }
+    let Some(before) = torso(&poses) else {
+        return base;
+    };
+    if before.determinant().abs() < 1e-6 {
+        return base;
+    }
     animation.run(m, &state, &mut poses);
-    let Some(after) = torso(&poses) else { return base; };
+    let Some(after) = torso(&poses) else {
+        return base;
+    };
     let delta = after * before.inverse();
-    if delta.is_finite() { base * delta } else { base }
+    if delta.is_finite() {
+        base * delta
+    } else {
+        base
+    }
 }
 
 /// `CapeLayer.submit` with `PlayerCapeModel`: the player model's body posed
@@ -2241,7 +2265,9 @@ fn render_visible(
     poses.reset(&model);
     anim::setup(m, &s, &mut poses, &data.animations);
     #[cfg(target_os = "ios")]
-    if custom_body.is_some() { poses.restore_for_cem(); }
+    if custom_body.is_some() {
+        poses.restore_for_cem();
+    }
     if let Some(animation) = body_animation {
         animation.run(m, &s, &mut poses);
     }
@@ -2301,7 +2327,8 @@ fn render_visible(
         None => false,
     };
     #[cfg(target_os = "ios")]
-    let posable = posable && !(m.extra.local_jump_input.is_some() && poses.pose_of("starling:limb_angles").is_some());
+    let posable = posable
+        && !(m.extra.local_jump_input.is_some() && poses.pose_of("starling:limb_angles").is_some());
     if !posable {
         skin = None;
     }

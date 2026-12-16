@@ -670,8 +670,12 @@ impl Game<'_> {
         {
             self.settings.horizon.overlay != horizon_client::graphics::Overlay::Off
                 || crate::ha_launcher::METAL_HUD.load(std::sync::atomic::Ordering::Relaxed)
-                || self.control.is_some() || self.profile_busy() || self.debug || self.perf_calibrating()
-                || self.perf_lab.guided.is_some() || crate::performance::active()
+                || self.control.is_some()
+                || self.profile_busy()
+                || self.debug
+                || self.perf_calibrating()
+                || self.perf_lab.guided.is_some()
+                || crate::performance::active()
         }
         #[cfg(not(target_os = "ios"))]
         true
@@ -686,9 +690,12 @@ impl Game<'_> {
             self.perf_lab.apply(r);
         }
         let now = Instant::now();
-        if cfg!(target_os = "ios") && self.perf_lab.guided.is_none()
-            && !self.perf_calibrating() && self.perf_lab_test_build().is_none()
-            && self.settings.horizon.overlay != horizon_client::graphics::Overlay::Stats {
+        if cfg!(target_os = "ios")
+            && self.perf_lab.guided.is_none()
+            && !self.perf_calibrating()
+            && self.perf_lab_test_build().is_none()
+            && self.settings.horizon.overlay != horizon_client::graphics::Overlay::Stats
+        {
             self.perf_lab.counting_since = None;
             return;
         }

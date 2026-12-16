@@ -2044,8 +2044,10 @@ impl PreparedTextures {
     /// CPU upload payload sizes, not GPU allocation estimates.
     #[cfg(target_os = "ios")]
     pub fn upload_bytes(&self) -> (usize, usize) {
-        (self.sprites.iter().map(|(bytes, _)| bytes.len()).sum(),
-         self.pbr.as_ref().map_or(0, |(n, s, ..)| n.len() + s.len()))
+        (
+            self.sprites.iter().map(|(bytes, _)| bytes.len()).sum(),
+            self.pbr.as_ref().map_or(0, |(n, s, ..)| n.len() + s.len()),
+        )
     }
 
     pub fn new(
@@ -2107,7 +2109,8 @@ impl PreparedTextures {
         let levels = self.sprites[0].1;
         // Drain complete source arrays as we go. A flattened copy of a large
         // CTM atlas alongside the new arrays can exhaust iOS memory on reload.
-        let layer_bytes = self.sprites.iter().map(|(v, _)| v.len()).sum::<usize>() / layers as usize;
+        let layer_bytes =
+            self.sprites.iter().map(|(v, _)| v.len()).sum::<usize>() / layers as usize;
         let mut input = std::mem::take(&mut self.sprites).into_iter();
         let mut source = Vec::new();
         let mut offset = 0;
@@ -2120,7 +2123,7 @@ impl PreparedTextures {
                     offset = 0;
                 }
                 let n = (target - bytes.len()).min(source.len() - offset);
-                bytes.extend_from_slice(&source[offset..offset+n]);
+                bytes.extend_from_slice(&source[offset..offset + n]);
                 offset += n;
             }
             self.sprites.push((bytes, levels));
@@ -3870,7 +3873,9 @@ impl Renderer {
                                     pixels,
                                 );
                                 #[cfg(target_os = "ios")]
-                                if map_layers > 2048 { queue.submit([]); }
+                                if map_layers > 2048 {
+                                    queue.submit([]);
+                                }
                                 texture
                             },
                         )
@@ -3914,7 +3919,11 @@ impl Renderer {
                 #[cfg(target_os = "ios")]
                 if layers > 2048 {
                     queue.submit([]);
-                    log::info!("Metal: submitted sprite array {}/{}", array + 1, sprite_arrays);
+                    log::info!(
+                        "Metal: submitted sprite array {}/{}",
+                        array + 1,
+                        sprite_arrays
+                    );
                 }
                 texture
             })
@@ -5905,8 +5914,13 @@ impl Renderer {
         let program = program.filter(|_| !self.output.frame.linear_light);
         self.core_lines =
             program.and_then(|program| core_lines::CoreLines::new(&self.device, format, program));
-        log::info!("[BlockOutline] shader={} output={}x{} width_px={:.2} format={format:?}",
-            self.core_lines.is_some(), self.config.width, self.config.height, outline_width(self.config.width));
+        log::info!(
+            "[BlockOutline] shader={} output={}x{} width_px={:.2} format={format:?}",
+            self.core_lines.is_some(),
+            self.config.width,
+            self.config.height,
+            outline_width(self.config.width)
+        );
     }
     /// The resource packs' `core/sky` and `core/stars` (`HudAtlas::sky_shader`,
     /// `stars_shader`), or the built-in sky and stars.
@@ -6095,8 +6109,11 @@ impl Renderer {
     /// A FIFO drawable may block until the next refresh. Between display slots,
     /// render the complete scene into one reusable texture, not a duplicate FPS tick.
     fn intermediate_frame(&mut self, eligible: bool) -> Option<wgpu::Texture> {
-        if !cfg!(target_os = "ios") || !self.unlock_render || self.surface.is_none()
-            || self.config.present_mode != wgpu::PresentMode::Fifo || !eligible
+        if !cfg!(target_os = "ios")
+            || !self.unlock_render
+            || self.surface.is_none()
+            || self.config.present_mode != wgpu::PresentMode::Fifo
+            || !eligible
         {
             self.next_present = None;
             self.render_scratch = None;
@@ -6104,22 +6121,32 @@ impl Renderer {
         }
         let now = Instant::now();
         if self.next_present.is_none() {
-            let mhz = self.window.current_monitor().and_then(|m| m.refresh_rate_millihertz())
-                .unwrap_or(60000).clamp(30000, 240000);
-            self.refresh_interval = std::time::Duration::from_nanos(1_000_000_000_000 / u64::from(mhz));
+            let mhz = self
+                .window
+                .current_monitor()
+                .and_then(|m| m.refresh_rate_millihertz())
+                .unwrap_or(60000)
+                .clamp(30000, 240000);
+            self.refresh_interval =
+                std::time::Duration::from_nanos(1_000_000_000_000 / u64::from(mhz));
         }
         let deadline = self.next_present.unwrap_or(now);
         if now >= deadline {
             // Preserve phase on small overruns; never catch up after a pause.
             self.next_present = Some(if now - deadline >= self.refresh_interval {
                 now + self.refresh_interval
-            } else { deadline + self.refresh_interval });
+            } else {
+                deadline + self.refresh_interval
+            });
             return None;
         }
         let config = &self.config;
-        if self.render_scratch.as_ref().is_none_or(|t| t.width() != config.width
-            || t.height() != config.height || t.format() != config.format || t.usage() != config.usage)
-        {
+        if self.render_scratch.as_ref().is_none_or(|t| {
+            t.width() != config.width
+                || t.height() != config.height
+                || t.format() != config.format
+                || t.usage() != config.usage
+        }) {
             self.render_scratch = Some(Self::offscreen_target(&self.device, config));
         }
         self.render_scratch.clone()
@@ -6127,8 +6154,12 @@ impl Renderer {
 
     #[cfg(target_os = "ios")]
     pub fn supports_non_fifo(&self) -> bool {
-        self.present_modes.iter().any(|mode| matches!(mode,
-            wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate))
+        self.present_modes.iter().any(|mode| {
+            matches!(
+                mode,
+                wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate
+            )
+        })
     }
 
     /// VSync on presents with Fifo, capped to the display's refresh rate in a
@@ -8853,13 +8884,27 @@ impl Renderer {
         {
             use std::sync::atomic::{AtomicU32, Ordering};
             static MODE: AtomicU32 = AtomicU32::new(u32::MAX);
-            let flags = [self.unlock_render, self.config.present_mode == wgpu::PresentMode::Fifo,
-                self.frame_gen.on, self.hdr.is_some(), frame.menu_blur.is_some(), eligible,
-                self.output.frame.format == LINEAR_FRAME];
+            let flags = [
+                self.unlock_render,
+                self.config.present_mode == wgpu::PresentMode::Fifo,
+                self.frame_gen.on,
+                self.hdr.is_some(),
+                frame.menu_blur.is_some(),
+                eligible,
+                self.output.frame.format == LINEAR_FRAME,
+            ];
             let state = flags.iter().fold(0u32, |n, &flag| n * 2 + u32::from(flag));
             if MODE.swap(state, Ordering::Relaxed) != state {
-                log::info!("Metal pacing: unlock={} fifo={} frameGen={} hdr={} blur={} intermediateEligible={} linear16={}",
-                    flags[0], flags[1], flags[2], flags[3], flags[4], flags[5], flags[6]);
+                log::info!(
+                    "Metal pacing: unlock={} fifo={} frameGen={} hdr={} blur={} intermediateEligible={} linear16={}",
+                    flags[0],
+                    flags[1],
+                    flags[2],
+                    flags[3],
+                    flags[4],
+                    flags[5],
+                    flags[6]
+                );
             }
         }
         let intermediate = self.intermediate_frame(eligible);
@@ -8918,7 +8963,10 @@ impl Renderer {
             (f, None) => {
                 let image = match f {
                     Some(f) => f.texture.clone(),
-                    None => intermediate.clone().or_else(|| self.offscreen.clone()).ok_or("no offscreen target")?,
+                    None => intermediate
+                        .clone()
+                        .or_else(|| self.offscreen.clone())
+                        .ok_or("no offscreen target")?,
                 };
                 self.readback
                     .target(
@@ -10884,7 +10932,9 @@ impl Renderer {
             format: Some(self.output.frame.format),
             ..Default::default()
         });
-        if self.sample_gpu && let Some(timer) = &mut self.gpu_timer {
+        if self.sample_gpu
+            && let Some(timer) = &mut self.gpu_timer
+        {
             timer.begin(&mut encoder);
         }
         // The frame's statistics (`show_stats`): a CPU frame's at once; a GPU frame's when the
@@ -10953,7 +11003,8 @@ impl Renderer {
                 .as_ref()
                 .and_then(|p| p.1.as_ref())
                 .is_some_and(|p| p.has_clouds());
-        let pack_draws_outline = pack_post && self.core_lines.is_none()
+        let pack_draws_outline = pack_post
+            && self.core_lines.is_none()
             && self
                 .pack_post
                 .as_ref()
@@ -12993,7 +13044,9 @@ impl Renderer {
         if gpu_frame && let Some(gpu) = &mut self.gpu_culling {
             gpu.copy_stats(&mut encoder, serial, cpu);
         }
-        if self.sample_gpu && let Some(timer) = &mut self.gpu_timer {
+        if self.sample_gpu
+            && let Some(timer) = &mut self.gpu_timer
+        {
             timer.end(&self.device, &mut encoder, (&view_target, overlay_format));
         }
         laps.lap("r_passes");
@@ -13023,7 +13076,8 @@ impl Renderer {
         if let Some(image) = surface_frame
             .as_ref()
             .map(|f| &f.texture)
-            .or(intermediate.as_ref()).or(self.offscreen.as_ref())
+            .or(intermediate.as_ref())
+            .or(self.offscreen.as_ref())
         {
             self.readback.present(&self.device, &mut encoder, image);
         }
@@ -13132,7 +13186,9 @@ impl Renderer {
         if let Some(read) = after.or_else(|| self.after_submit()) {
             read();
         }
-        if self.sample_gpu && let Some(timer) = &mut self.gpu_timer {
+        if self.sample_gpu
+            && let Some(timer) = &mut self.gpu_timer
+        {
             timer.submitted(&self.queue);
             timer.collect(&self.device, &mut self.gpu_times);
         }

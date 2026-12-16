@@ -176,7 +176,11 @@ pub(super) fn active_pack<'a>(picked: &'a str, mods: &ModList) -> &'a str {
 pub(super) fn compact_materials(settings: &horizon_client::settings::Settings) -> bool {
     cfg!(target_os = "ios")
         && horizon_client::system_stats::device_ram().is_some_and(|bytes| bytes <= 4_u64 << 30)
-        && settings.resource_packs.iter().any(|id| id.as_bytes().windows(6).any(|w| w.eq_ignore_ascii_case(b"patrix")))
+        && settings.resource_packs.iter().any(|id| {
+            id.as_bytes()
+                .windows(6)
+                .any(|w| w.eq_ignore_ascii_case(b"patrix"))
+        })
 }
 
 /// A selected pack may read resource-pack material maps, whether native or GLSL.
@@ -371,11 +375,12 @@ impl Game<'_> {
         );
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         #[allow(unused_mut)]
-        let mut picked = if selected.is_empty() || active_pack(&file, &self.settings.mods).is_empty() {
-            String::new()
-        } else {
-            path.to_string_lossy().into_owned()
-        };
+        let mut picked =
+            if selected.is_empty() || active_pack(&file, &self.settings.mods).is_empty() {
+                String::new()
+            } else {
+                path.to_string_lossy().into_owned()
+            };
         // A new choice, once the options close (each load takes seconds): what ran for the old
         // one goes, of either kind.
         #[allow(unused_mut)]
@@ -388,11 +393,15 @@ impl Game<'_> {
             && self.screen != super::Screen::Options
         {
             #[cfg(target_os = "ios")]
-            if !picked.is_empty() && dev_pack().is_none()
+            if !picked.is_empty()
+                && dev_pack().is_none()
                 && let Some(room) = horizon_client::system_stats::available_now()
             {
                 let mib = room >> 20;
-                log::info!("iOS shader switch: headroom={mib} MiB, packs={}", self.settings.resource_packs.len());
+                log::info!(
+                    "iOS shader switch: headroom={mib} MiB, packs={}",
+                    self.settings.resource_packs.len()
+                );
                 // Avoid starting a pipeline build with almost no iOS headroom.
                 // Only drop the shader; keep the resource pack selection intact.
                 if mib < 192 {
@@ -466,8 +475,10 @@ impl Game<'_> {
         }
         // Never start a second resource generation or shader compilation
         // while options are open or the new renderer is still being staged.
-        if cfg!(target_os = "ios") && (self.pending_pack_reload || self.pack_reload.is_some()
-            || self.screen == super::Screen::Options && self.native_shaders.picked != picked)
+        if cfg!(target_os = "ios")
+            && (self.pending_pack_reload
+                || self.pack_reload.is_some()
+                || self.screen == super::Screen::Options && self.native_shaders.picked != picked)
         {
             return PackInputs::default();
         }

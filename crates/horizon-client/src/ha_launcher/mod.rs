@@ -15,8 +15,6 @@
 //! skips the launcher until the player turns that off there.
 #![allow(dead_code, clippy::all)]
 
-#[cfg(target_os = "ios")]
-pub mod preload;
 pub(crate) mod catalog;
 pub(crate) mod device_preferences;
 #[cfg(target_os = "android")]
@@ -24,26 +22,28 @@ pub(crate) mod device_runtime;
 #[cfg(target_os = "ios")]
 pub(crate) mod device_runtime_ios;
 #[cfg(target_os = "ios")]
+pub mod preload;
+#[cfg(target_os = "ios")]
 pub(crate) use device_runtime_ios as device_runtime;
 pub(crate) mod display;
 #[cfg(target_os = "android")]
 pub(crate) mod document_bridge;
 pub(crate) mod document_store;
 pub(crate) mod documents;
-#[cfg(target_os = "ios")]
-pub(crate) mod portable;
 #[cfg(target_os = "android")]
 pub(crate) mod gallery;
 #[cfg(target_os = "ios")]
 pub(crate) mod gallery_ios;
 #[cfg(target_os = "ios")]
+pub(crate) mod portable;
+#[cfg(target_os = "ios")]
 pub(crate) use gallery_ios as gallery;
 pub(crate) mod launcher;
-mod vi;
 #[cfg(target_os = "android")]
 pub(crate) mod native_ime;
 #[cfg(target_os = "ios")]
 pub(crate) mod native_ime_ios;
+mod vi;
 #[cfg(target_os = "ios")]
 pub(crate) use native_ime_ios as native_ime;
 #[cfg(target_os = "android")]
@@ -220,11 +220,15 @@ pub(crate) mod client {
     /// listed beside the installed ones; Starling's has none.
     pub mod mod_list {
         pub use horizon_client::mod_list::*;
-        pub fn launcher_rows() -> &'static [(&'static str,&'static str,&'static str)] {
-            #[cfg(target_os="ios")]
-            { crate::ha_launcher::portable::rows() }
-            #[cfg(not(target_os="ios"))]
-            { &ANDROID_BUNDLED }
+        pub fn launcher_rows() -> &'static [(&'static str, &'static str, &'static str)] {
+            #[cfg(target_os = "ios")]
+            {
+                crate::ha_launcher::portable::rows()
+            }
+            #[cfg(not(target_os = "ios"))]
+            {
+                &ANDROID_BUNDLED
+            }
         }
         pub const ANDROID_BUNDLED: [(&str, &str, &str); 0] = [];
     }
@@ -284,7 +288,10 @@ pub(crate) fn configure_input_mode(mode: catalog::InputHost) {
 pub fn runtime_folders(public: PathBuf, private: PathBuf) -> (PathBuf, PathBuf) {
     match horizon_core::version::VERSION_ID {
         "26.3" => (public, private),
-        version => (public.join("runtimes").join(version), private.join("runtimes").join(version)),
+        version => (
+            public.join("runtimes").join(version),
+            private.join("runtimes").join(version),
+        ),
     }
 }
 
@@ -352,7 +359,8 @@ fn choose_start(private: &Path, home: &Path, from_play: bool) -> Start {
     let config = catalog::Config::load(home);
     display::migrate_preferences(&config, home);
     let unfinished_setup = config.onboarding == catalog::OnboardingState::Chosen
-        && (!cfg!(target_os = "ios") || !private.join("resources/horizon-resources.json").is_file());
+        && (!cfg!(target_os = "ios")
+            || !private.join("resources/horizon-resources.json").is_file());
     if from_play || (!open && (play || config.open_directly || unfinished_setup)) {
         let instance = config.profile_home(home);
         let _ = std::fs::create_dir_all(&instance);
@@ -405,7 +413,8 @@ static LAUNCHER_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 /// The title screen's and the pause menu's Launcher button, before the game quits.
 #[cfg(target_os = "ios")]
-pub static SAVE_TO_LAUNCHER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static SAVE_TO_LAUNCHER: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 pub fn back_to_launcher() {
     let _ = std::fs::write(horizon_client::logging::private_home().join(OPEN), b"");
@@ -430,7 +439,10 @@ pub fn launcher_next() -> bool {
 /// comes back to the game.
 pub fn restart_into_game() {
     if !launcher_next() {
-        let _ = std::fs::write(horizon_client::logging::private_home().join(PLAY), b"restart");
+        let _ = std::fs::write(
+            horizon_client::logging::private_home().join(PLAY),
+            b"restart",
+        );
     }
 }
 
@@ -446,11 +458,14 @@ pub(crate) static CAMERA_DAMPING: std::sync::atomic::AtomicU8 = std::sync::atomi
 #[cfg(target_os = "ios")]
 pub(crate) static HUB_FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 #[cfg(target_os = "ios")]
-pub(crate) static METAL_HUD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static METAL_HUD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 #[cfg(target_os = "ios")]
-pub(crate) static HAND_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static HAND_MOTION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 #[cfg(target_os = "ios")]
-pub(crate) static SHOW_AI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static SHOW_AI: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 #[cfg(target_os = "ios")]
 pub(crate) static SMOOTH_STREAMING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
@@ -475,13 +490,19 @@ pub fn game_started(folder: &Path, home: &Path) {
     }
     #[cfg(target_os = "ios")]
     {
-        CAMERA_DAMPING.store(config.camera_damping.min(3), std::sync::atomic::Ordering::Relaxed);
+        CAMERA_DAMPING.store(
+            config.camera_damping.min(3),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let _ = HUB_FOLDER.set(folder.to_owned());
         METAL_HUD.store(config.metal_hud, std::sync::atomic::Ordering::Relaxed);
         HAND_MOTION.store(config.hand_motion, std::sync::atomic::Ordering::Relaxed);
         client::ui_theme::motion::set_game_animations_disabled(config.disable_game_animations);
         SHOW_AI.store(config.show_ai_button, std::sync::atomic::Ordering::Relaxed);
-        SMOOTH_STREAMING.store(config.fast_chunk_upload, std::sync::atomic::Ordering::Relaxed);
+        SMOOTH_STREAMING.store(
+            config.fast_chunk_upload,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         crate::performance::configure_gpu_profile(
             config.device.gpu_profile,
             &horizon_client::logging::private_home(),
@@ -543,12 +564,16 @@ fn import_content_mods(home: &Path) {
     let dir = home.join(browser::java::MODS_DIR);
     let _ = fs::create_dir_all(&inbox);
     let pending = find(&inbox);
-    if pending.is_empty() || fs::create_dir_all(&dir).is_err() { return; }
-    let mut installed: std::collections::BTreeSet<_> = find(&dir).iter()
-        .filter_map(|path| Package::read(path).ok().map(|p| p.manifest.id)).collect();
+    if pending.is_empty() || fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let mut installed: std::collections::BTreeSet<_> = find(&dir)
+        .iter()
+        .filter_map(|path| Package::read(path).ok().map(|p| p.manifest.id))
+        .collect();
     let mut report = String::new();
     for path in pending.into_iter().take(32) {
-        let result = (|| -> Result<String,String> {
+        let result = (|| -> Result<String, String> {
             let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
             if !meta.is_file() || meta.len() > 64 * 1024 * 1024 {
                 return Err("Cần file .hmod tối đa 64 MiB".into());
@@ -559,20 +584,30 @@ fn import_content_mods(home: &Path) {
             }
             let id = &package.manifest.id;
             let dest = dir.join(format!("{id}.hmod"));
-            if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-                || installed.contains(id) || dest.exists() || dir.join(id).exists() {
+            if id.is_empty()
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                || installed.contains(id)
+                || dest.exists()
+                || dir.join(id).exists()
+            {
                 return Err(format!("ID trùng hoặc không hợp lệ: {id}"));
             }
-            Content::read(&path,&package.manifest).map_err(|e| e.to_string())?;
-            fs::rename(&path,&dest).map_err(|e| e.to_string())?;
-            if let Err(err) = browser::java::set_enabled(home,id,true) {
-                let _ = fs::rename(&dest,&path);
+            Content::read(&path, &package.manifest).map_err(|e| e.to_string())?;
+            fs::rename(&path, &dest).map_err(|e| e.to_string())?;
+            if let Err(err) = browser::java::set_enabled(home, id, true) {
+                let _ = fs::rename(&dest, &path);
                 return Err(err);
             }
             installed.insert(id.clone());
             Ok(format!("Đã cài: {id}"))
         })();
-        report.push_str(&format!("{:?}: {}\n",path.file_name(),result.unwrap_or_else(|e| e)));
+        report.push_str(&format!(
+            "{:?}: {}\n",
+            path.file_name(),
+            result.unwrap_or_else(|e| e)
+        ));
     }
-    let _ = fs::write(inbox.join("report.txt"),report);
+    let _ = fs::write(inbox.join("report.txt"), report);
 }

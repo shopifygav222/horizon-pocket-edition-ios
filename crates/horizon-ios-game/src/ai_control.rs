@@ -61,7 +61,6 @@ impl ApiFormat {
             Self::AnthropicMessages => "Anthropic Messages",
         }
     }
-
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -644,7 +643,8 @@ fn arg_i64(args: &Value, keys: &[&str]) -> Option<i64> {
                 return Some(n);
             }
             if let Some(n) = v.as_f64()
-                && n.is_finite() && n.fract() == 0.0
+                && n.is_finite()
+                && n.fract() == 0.0
             {
                 return Some(n as i64);
             }
@@ -1151,21 +1151,29 @@ fn local_action(input: &str) -> Option<Value> {
         ["look" | "nhìn", yaw, pitch] => {
             let yaw = yaw.parse::<f64>().ok()?;
             let pitch = pitch.parse::<f64>().ok()?;
-            if !yaw.is_finite() || !(-90.0..=90.0).contains(&pitch) { return None; }
+            if !yaw.is_finite() || !(-90.0..=90.0).contains(&pitch) {
+                return None;
+            }
             return Some(json!({"command":"look","args":{"yaw":yaw,"pitch":pitch}}));
         }
-        [dir] => (*dir,1.),
-        [dir, sec] | [dir, sec, "s" | "giây"] => (*dir,sec.parse::<f64>().ok()?),
+        [dir] => (*dir, 1.),
+        [dir, sec] | [dir, sec, "s" | "giây"] => (*dir, sec.parse::<f64>().ok()?),
         _ => return None,
     };
-    if !(0.1..=10.).contains(&seconds) { return None; }
+    if !(0.1..=10.).contains(&seconds) {
+        return None;
+    }
     let direction = match dir {
         "tiến" | "forward" | "chạy" | "run" | "nhảy" | "jump" => "forward",
-        "lùi" | "back" => "back", "trái" | "left" => "left", "phải" | "right" => "right",
+        "lùi" | "back" => "back",
+        "trái" | "left" => "left",
+        "phải" | "right" => "right",
         _ => return None,
     };
-    Some(json!({"command":"move","args":{"direction":direction,"seconds":seconds,
-        "sprint":matches!(dir,"chạy"|"run"),"jump":matches!(dir,"nhảy"|"jump")}}))
+    Some(
+        json!({"command":"move","args":{"direction":direction,"seconds":seconds,
+        "sprint":matches!(dir,"chạy"|"run"),"jump":matches!(dir,"nhảy"|"jump")}}),
+    )
 }
 
 #[cfg(target_os = "ios")]
@@ -1425,7 +1433,9 @@ mod ios_runtime {
 
     pub fn log_text() -> String {
         let state = lock_state();
-        if let Some(answer) = &state.answer { return answer.clone(); }
+        if let Some(answer) = &state.answer {
+            return answer.clone();
+        }
         state.log.iter().cloned().collect::<Vec<_>>().join("\n")
     }
 
@@ -1716,15 +1726,25 @@ mod ios_runtime {
             ));
         }
         let (mode, input) = if goal.starts_with('/') {
-            let (mode,input) = goal.split_once(char::is_whitespace).ok_or("/ask, /offline, /hybrid, /cloud + text")?;
-            if !matches!(mode,"/ask"|"/offline"|"/hybrid"|"/cloud") { return Err("Unknown AI mode".into()); }
-            (mode,input.trim())
-        } else { ("/cloud",goal.as_str()) };
-        if matches!(mode,"/offline"|"/hybrid") {
+            let (mode, input) = goal
+                .split_once(char::is_whitespace)
+                .ok_or("/ask, /offline, /hybrid, /cloud + text")?;
+            if !matches!(mode, "/ask" | "/offline" | "/hybrid" | "/cloud") {
+                return Err("Unknown AI mode".into());
+            }
+            (mode, input.trim())
+        } else {
+            ("/cloud", goal.as_str())
+        };
+        if matches!(mode, "/offline" | "/hybrid") {
             if let Some(cmd) = local_action(input) {
                 return start_local(cmd.to_string(), "Offline");
             }
-            if mode == "/offline" { return Err("Offline: tiến 2, lùi, trái, phải, chạy, nhảy, nhìn 90 0, trạng thái".into()); }
+            if mode == "/offline" {
+                return Err(
+                    "Offline: tiến 2, lùi, trái, phải, chạy, nhảy, nhìn 90 0, trạng thái".into(),
+                );
+            }
         }
         let goal = input.to_owned();
         let ask = mode == "/ask";
@@ -1755,7 +1775,9 @@ mod ios_runtime {
             state.last_error = None;
             state.step = 0;
             state.cancel = Some(cancel.clone());
-            if !ask { push_log(&mut state, format!("Goal: {}", goal)); }
+            if !ask {
+                push_log(&mut state, format!("Goal: {}", goal));
+            }
         }
 
         let state_arc = Arc::clone(&manager().state);
@@ -1764,13 +1786,18 @@ mod ios_runtime {
             .spawn(move || {
                 if ask {
                     // No game snapshot, command tools, execution or on-disk chat logs.
-                    settings.system_prompt = "Answer in the user’s language, briefly, in plain text. No game actions.".into();
+                    settings.system_prompt =
+                        "Answer in the user’s language, briefly, in plain text. No game actions."
+                            .into();
                     let messages = [ChatMessage::User { content: goal }];
                     let reply = provider_request(&settings, &messages, &api_key, true);
                     let mut state = lock_state_arc(&state_arc);
                     state.running = false;
                     state.cancel = None;
-                    if cancel.load(Ordering::Relaxed) { state.status = "Stopped.".into(); return; }
+                    if cancel.load(Ordering::Relaxed) {
+                        state.status = "Stopped.".into();
+                        return;
+                    }
                     let text = match reply {
                         Ok(r) => r.text,
                         Err(e) => redact_api_key(&e, &api_key),
@@ -1779,7 +1806,9 @@ mod ios_runtime {
                     state.answer = Some(text.chars().take(4096).collect());
                     return;
                 }
-                if hybrid { settings.max_steps = 1; }
+                if hybrid {
+                    settings.max_steps = 1;
+                }
                 worker_loop(state_arc, settings, api_key, goal, cancel);
             })
             .map_err(|e| format!("failed to start AI worker: {e}"))?;
@@ -2159,7 +2188,14 @@ mod tests {
 
     #[test]
     fn local_commands_are_bounded_and_validated() {
-        for line in ["tiến 2 giây", "trái", "look 90 0", "chạy 1", "state", "dừng"] {
+        for line in [
+            "tiến 2 giây",
+            "trái",
+            "look 90 0",
+            "chạy 1",
+            "state",
+            "dừng",
+        ] {
             assert!(parse_plan_value(&local_action(line).unwrap()).is_ok());
         }
         for line in ["tiến 100", "nhìn 0 91", "forward NaN", "what is left?"] {

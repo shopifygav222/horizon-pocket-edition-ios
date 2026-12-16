@@ -548,7 +548,12 @@ impl Game<'_> {
         let in_lava = p.is_in_lava();
         let ticks_frozen = p.ticks_frozen;
         let jumping = p.jumping;
-        let movement_flags = (p.ground.on_ground, p.on_climbable, p.sprinting, p.flying && !fall_flying);
+        let movement_flags = (
+            p.ground.on_ground,
+            p.on_climbable,
+            p.sprinting,
+            p.flying && !fall_flying,
+        );
         let (yaw, pitch) = (self.yaw, self.pitch);
         let main = self.inventory[self.selected].clone();
         let off = self.offhand.as_ref().map(|s| s.item.clone());
@@ -647,7 +652,12 @@ impl Game<'_> {
         m.extra.avatar_pose = pose;
         // The local player is a render proxy, not a simulated mob. EMF reads
         // these flags every frame to select walk, landing, climb and flight.
-        (m.on_ground, m.climbing, m.extra.sprinting, m.extra.creative_flight) = movement_flags;
+        (
+            m.on_ground,
+            m.climbing,
+            m.extra.sprinting,
+            m.extra.creative_flight,
+        ) = movement_flags;
         // What custom entity model animations read of the fluids (`is_in_water`, crawling).
         m.fluids.in_water = in_water;
         m.fluids.in_lava = in_lava;
@@ -1125,13 +1135,20 @@ impl Game<'_> {
             .extra
             .slot_stack(horizon_items::equipment::CHEST)
             .filter(|s| chest == Some(&*s.item));
-        if chest.is_none() { return; }
+        if chest.is_none() {
+            return;
+        }
         self.wings_geometry(
             chest,
             stack,
             m.cape.as_deref(),
             false,
-            horizon_client::mobs::render::back_attachment_base(m, partial, camera, self.res.mob_data()),
+            horizon_client::mobs::render::back_attachment_base(
+                m,
+                partial,
+                camera,
+                self.res.mob_data(),
+            ),
             m.extra.elytra.angles(partial),
             m.extra.crouching,
             light,

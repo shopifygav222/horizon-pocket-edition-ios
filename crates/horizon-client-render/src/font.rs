@@ -21,24 +21,35 @@ pub const DEFAULT: &str = "minecraft:default";
 // Last resort for packs which omit Vietnamese and the Unicode provider.
 fn vietnamese_base(c: char) -> Option<char> {
     match c {
-        'à' | 'á' | 'ã' | 'ả' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẵ' | 'ẳ' | 'ặ' | 'â' | 'ầ' | 'ấ' | 'ẫ' | 'ẩ' | 'ậ' => Some('a'),
-        'è' | 'é' | 'ẽ' | 'ẻ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ễ' | 'ể' | 'ệ' => Some('e'),
+        'à' | 'á' | 'ã' | 'ả' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẵ' | 'ẳ' | 'ặ' | 'â' | 'ầ' | 'ấ' | 'ẫ'
+        | 'ẩ' | 'ậ' => Some('a'),
+        'è' | 'é' | 'ẽ' | 'ẻ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ễ' | 'ể' | 'ệ' => {
+            Some('e')
+        }
         'ì' | 'í' | 'ĩ' | 'ỉ' | 'ị' => Some('i'),
-        'ò' | 'ó' | 'õ' | 'ỏ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ỗ' | 'ổ' | 'ộ' | 'ơ' | 'ờ' | 'ớ' | 'ỡ' | 'ở' | 'ợ' => Some('o'),
-        'ù' | 'ú' | 'ũ' | 'ủ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ữ' | 'ử' | 'ự' => Some('u'),
+        'ò' | 'ó' | 'õ' | 'ỏ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ỗ' | 'ổ' | 'ộ' | 'ơ' | 'ờ' | 'ớ' | 'ỡ'
+        | 'ở' | 'ợ' => Some('o'),
+        'ù' | 'ú' | 'ũ' | 'ủ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ữ' | 'ử' | 'ự' => {
+            Some('u')
+        }
         'ỳ' | 'ý' | 'ỹ' | 'ỷ' | 'ỵ' => Some('y'),
-        'À' | 'Á' | 'Ã' | 'Ả' | 'Ạ' | 'Ă' | 'Ằ' | 'Ắ' | 'Ẵ' | 'Ẳ' | 'Ặ' | 'Â' | 'Ầ' | 'Ấ' | 'Ẫ' | 'Ẩ' | 'Ậ' => Some('A'),
-        'È' | 'É' | 'Ẽ' | 'Ẻ' | 'Ẹ' | 'Ê' | 'Ề' | 'Ế' | 'Ễ' | 'Ể' | 'Ệ' => Some('E'),
+        'À' | 'Á' | 'Ã' | 'Ả' | 'Ạ' | 'Ă' | 'Ằ' | 'Ắ' | 'Ẵ' | 'Ẳ' | 'Ặ' | 'Â' | 'Ầ' | 'Ấ' | 'Ẫ'
+        | 'Ẩ' | 'Ậ' => Some('A'),
+        'È' | 'É' | 'Ẽ' | 'Ẻ' | 'Ẹ' | 'Ê' | 'Ề' | 'Ế' | 'Ễ' | 'Ể' | 'Ệ' => {
+            Some('E')
+        }
         'Ì' | 'Í' | 'Ĩ' | 'Ỉ' | 'Ị' => Some('I'),
-        'Ò' | 'Ó' | 'Õ' | 'Ỏ' | 'Ọ' | 'Ô' | 'Ồ' | 'Ố' | 'Ỗ' | 'Ổ' | 'Ộ' | 'Ơ' | 'Ờ' | 'Ớ' | 'Ỡ' | 'Ở' | 'Ợ' => Some('O'),
-        'Ù' | 'Ú' | 'Ũ' | 'Ủ' | 'Ụ' | 'Ư' | 'Ừ' | 'Ứ' | 'Ữ' | 'Ử' | 'Ự' => Some('U'),
+        'Ò' | 'Ó' | 'Õ' | 'Ỏ' | 'Ọ' | 'Ô' | 'Ồ' | 'Ố' | 'Ỗ' | 'Ổ' | 'Ộ' | 'Ơ' | 'Ờ' | 'Ớ' | 'Ỡ'
+        | 'Ở' | 'Ợ' => Some('O'),
+        'Ù' | 'Ú' | 'Ũ' | 'Ủ' | 'Ụ' | 'Ư' | 'Ừ' | 'Ứ' | 'Ữ' | 'Ử' | 'Ự' => {
+            Some('U')
+        }
         'Ỳ' | 'Ý' | 'Ỹ' | 'Ỷ' | 'Ỵ' => Some('Y'),
         'đ' => Some('d'),
         'Đ' => Some('D'),
         _ => None,
     }
 }
-
 
 /// A glyph ready to draw: atlas UVs and its box relative to the pen
 /// position (GlyphBitmap left/top/right/bottom), in GUI pixels.
@@ -859,7 +870,9 @@ impl Font {
         }
         let was_full = std::mem::replace(&mut region.full, false);
         let mut found = self.resolve(&mut sets[index].1, region, c, false);
-        if found.is_none() && !region.full && id == DEFAULT
+        if found.is_none()
+            && !region.full
+            && id == DEFAULT
             && let Some(base) = vietnamese_base(c)
         {
             if let Some((_, unicode)) = sets.iter_mut().find(|(k, _)| k == "minecraft:uniform") {

@@ -118,8 +118,10 @@ pub(super) fn agent(url: &str) -> ureq::Agent {
 
 /// Why a file can't be downloaded at all, before any byte is read.
 pub fn refuse(file: &FileRef) -> Option<String> {
-    if !HOSTS.iter().any(|h| file.url.starts_with(h)) && !github_release_asset(&file.url)
-        && !(cfg!(target_os = "ios") && file.sha256.is_some() && ios_older_bundle(&file.url)) {
+    if !HOSTS.iter().any(|h| file.url.starts_with(h))
+        && !github_release_asset(&file.url)
+        && !(cfg!(target_os = "ios") && file.sha256.is_some() && ios_older_bundle(&file.url))
+    {
         return Some(format!(
             "{} isn't on Modrinth's, CurseForge's or Horizon's file servers, or a GitHub release.",
             file.url
@@ -268,21 +270,20 @@ struct FetchFail {
     retryable: bool,
 }
 
-fn try_fetch(
-    file: &FileRef,
-    folder: &Path,
-    progress: &dyn Fn(f32),
-) -> Result<PathBuf, FetchFail> {
-    let response = agent(&file.url).get(&file.url).call().map_err(|e| match e {
-        ureq::Error::Status(code, _) => FetchFail {
-            message: format!("{} answered {code}.", file.url),
-            retryable: code == 429 || code >= 500,
-        },
-        ureq::Error::Transport(t) => FetchFail {
-            message: format!("No connection: {t}"),
-            retryable: true,
-        },
-    })?;
+fn try_fetch(file: &FileRef, folder: &Path, progress: &dyn Fn(f32)) -> Result<PathBuf, FetchFail> {
+    let response = agent(&file.url)
+        .get(&file.url)
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(code, _) => FetchFail {
+                message: format!("{} answered {code}.", file.url),
+                retryable: code == 429 || code >= 500,
+            },
+            ureq::Error::Transport(t) => FetchFail {
+                message: format!("No connection: {t}"),
+                retryable: true,
+            },
+        })?;
     save(file, response.into_reader(), folder, progress).map_err(|message| FetchFail {
         retryable: message.starts_with("Download interrupted") || message.starts_with("Got "),
         message,

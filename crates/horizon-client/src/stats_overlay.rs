@@ -68,10 +68,17 @@ impl StatsView {
                     tint,
                 ));
                 if mask & 2 != 0 {
-                    lines.push((format!("CPU {:.2} ms   worst frame {:.1} ms", f.cpu_ms, f.worst_ms), color::text()));
+                    lines.push((
+                        format!("CPU {:.2} ms   worst frame {:.1} ms", f.cpu_ms, f.worst_ms),
+                        color::text(),
+                    ));
                 }
                 if mask & 4 != 0 {
-                    let gpu = if f.gpu_ms > 0.0 { format!("{:.2} ms", f.gpu_ms) } else { "-".into() };
+                    let gpu = if f.gpu_ms > 0.0 {
+                        format!("{:.2} ms", f.gpu_ms)
+                    } else {
+                        "-".into()
+                    };
                     lines.push((format!("GPU {gpu}"), color::text()));
                 }
             }
@@ -105,8 +112,14 @@ impl StatsView {
                 color::text(),
             ));
             #[cfg(target_os = "ios")]
-            lines.push((format!("RAM {} MiB   app headroom {} MiB",
-                mb(crate::system_stats::device_ram()), mb(crate::system_stats::available_now())), color::text()));
+            lines.push((
+                format!(
+                    "RAM {} MiB   app headroom {} MiB",
+                    mb(crate::system_stats::device_ram()),
+                    mb(crate::system_stats::available_now())
+                ),
+                color::text(),
+            ));
         }
         if mask & 16 != 0 {
             lines.push((
@@ -193,42 +206,68 @@ impl StatsView {
         }
     }
 
-    pub fn styled(ui: &mut Ui, lines: &[(String, u32)], styles: &[[u8;7];7]) {
+    pub fn styled(ui: &mut Ui, lines: &[(String, u32)], styles: &[[u8; 7]; 7]) {
         fn group(line: &str) -> usize {
             match line.split_whitespace().next().unwrap_or("") {
-                "CPU" => 1, "GPU" if !line.starts_with("GPU memory") => 2,
-                "RAM" | "GPU" => 4, "chunks" | "draw" => 5, "temp" | "thermal" => 6,
+                "CPU" => 1,
+                "GPU" if !line.starts_with("GPU memory") => 2,
+                "RAM" | "GPU" => 4,
+                "chunks" | "draw" => 5,
+                "temp" | "thermal" => 6,
                 _ if line.contains(" fps ") || line == "no frames yet" => 0,
                 _ => 3,
             }
         }
         fn paint(index: u8, default: u32) -> u32 {
-            if index == 0 { return default; }
-            color::hex([0,0xffffff,0x101218,0x68ef94,0x64caff,0xffd860,0xff6969,0xc79aff][index as usize],255)
+            if index == 0 {
+                return default;
+            }
+            color::hex(
+                [
+                    0, 0xffffff, 0x101218, 0x68ef94, 0x64caff, 0xffd860, 0xff6969, 0xc79aff,
+                ][index as usize],
+                255,
+            )
         }
-        let bucket = |g: usize| if styles[g][5] <= 100 { 9+g } else { styles[g][0] as usize };
-        let mut totals = [0.0;16];
-        for (line,_) in lines {
+        let bucket = |g: usize| {
+            if styles[g][5] <= 100 {
+                9 + g
+            } else {
+                styles[g][0] as usize
+            }
+        };
+        let mut totals = [0.0; 16];
+        for (line, _) in lines {
             let g = group(line);
             totals[bucket(g)] += styles[g][1] as f32 * 0.13 + 4.;
         }
-        let mut offsets = [0.0;16];
-        for (line,tint) in lines {
+        let mut offsets = [0.0; 16];
+        for (line, tint) in lines {
             let g = group(line);
-            let [pos,scale,alpha,ink,bg,px,py] = styles[g];
+            let [pos, scale, alpha, ink, bg, px, py] = styles[g];
             let i = bucket(g);
-            let (fx,fy) = if i >= 9 { (px as f32/100.,py as f32/100.) }
-                else { ((pos%3) as f32*0.5,(pos/3) as f32*0.5) };
+            let (fx, fy) = if i >= 9 {
+                (px as f32 / 100., py as f32 / 100.)
+            } else {
+                ((pos % 3) as f32 * 0.5, (pos / 3) as f32 * 0.5)
+            };
             let size = scale as f32 * 0.1;
             let h = scale as f32 * 0.13 + 4.;
-            let width = ui.measure(Face::Regular,size,line).max(1.);
-            let size = size * ((ui.w-20.).max(1.) / width).min(1.);
-            let w = ui.measure(Face::Regular,size,line)+10.;
-            let x = 5. + (ui.w-w-10.).max(0.) * fx;
-            let y = 5. + (ui.h-totals[i]-10.).max(0.) * fy + offsets[i];
+            let width = ui.measure(Face::Regular, size, line).max(1.);
+            let size = size * ((ui.w - 20.).max(1.) / width).min(1.);
+            let w = ui.measure(Face::Regular, size, line) + 10.;
+            let x = 5. + (ui.w - w - 10.).max(0.) * fx;
+            let y = 5. + (ui.h - totals[i] - 10.).max(0.) * fy + offsets[i];
             offsets[i] += h;
-            ui.rounded(x,y,w,h,3.,color::with_alpha(paint(bg,color::bg()),alpha as f32/100.));
-            ui.text(Face::Regular,size,x+5.,y+2.,paint(ink,*tint),line);
+            ui.rounded(
+                x,
+                y,
+                w,
+                h,
+                3.,
+                color::with_alpha(paint(bg, color::bg()), alpha as f32 / 100.),
+            );
+            ui.text(Face::Regular, size, x + 5., y + 2., paint(ink, *tint), line);
         }
     }
 
@@ -322,8 +361,15 @@ mod tests {
         );
         assert!(lines.contains(&("thermal moderate   headroom 0.81".into(), FAIR)));
         assert_eq!(view.selected_lines(0).len(), 1);
-        assert!(view.selected_lines(1).iter().any(|(line, _)| line.contains("Adreno")));
-        assert_eq!(view.selected_lines(2)[1].0, "CPU 4.90 ms   worst frame 40.2 ms");
+        assert!(
+            view.selected_lines(1)
+                .iter()
+                .any(|(line, _)| line.contains("Adreno"))
+        );
+        assert_eq!(
+            view.selected_lines(2)[1].0,
+            "CPU 4.90 ms   worst frame 40.2 ms"
+        );
         assert_eq!(view.selected_lines(4)[1].0, "GPU 11.70 ms");
         let json = view.json();
         assert_eq!(json["thermal"]["status"], "moderate");

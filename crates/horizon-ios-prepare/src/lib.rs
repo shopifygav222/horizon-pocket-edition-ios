@@ -381,7 +381,10 @@ pub fn require_version(engine: &Path, expected: &str) -> Result<(), String> {
     let entry = zip.by_name(RECIPE).map_err(|e| e.to_string())?;
     let recipe: serde_json::Value = serde_json::from_reader(entry).map_err(|e| e.to_string())?;
     if recipe["format"].as_u64() != Some(FORMAT) || recipe["version"].as_str() != Some(expected) {
-        return Err(format!("Expected engine tables for {expected}, got {}", recipe["version"]));
+        return Err(format!(
+            "Expected engine tables for {expected}, got {}",
+            recipe["version"]
+        ));
     }
     Ok(())
 }

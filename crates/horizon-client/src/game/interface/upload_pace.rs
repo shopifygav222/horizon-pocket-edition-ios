@@ -57,7 +57,8 @@ impl UploadPace {
             (false, true) => 850,
             (false, false) => 1400,
         };
-        self.budget(backlog, arriving).min(Duration::from_micros(micros))
+        self.budget(backlog, arriving)
+            .min(Duration::from_micros(micros))
     }
 
     /// This frame's upload time, with `backlog` meshes waiting; `arriving`: terrain arriving

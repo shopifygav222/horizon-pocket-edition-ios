@@ -636,11 +636,15 @@ impl TouchControls {
             return false;
         }
         let p = self.placement(c);
-        if self.editor.is_some() { return true; }
+        if self.editor.is_some() {
+            return true;
+        }
         if p.menu_override && (in_menu || self.inventory_mode || self.in_inventory) {
             return p.visible_in_menu;
         }
-        if self.inventory_mode { return true; }
+        if self.inventory_mode {
+            return true;
+        }
         if in_menu {
             if self.in_inventory
                 && self.settings.control_style == ControlStyle::Mcpe
@@ -1570,7 +1574,8 @@ impl TouchControls {
                     }
                 }
                 Some(Control::Sprint)
-                    if self.local_sprint || self.settings.sprint_toggle
+                    if self.local_sprint
+                        || self.settings.sprint_toggle
                         || self.placement(Control::Sprint).toggleable =>
                 {
                     self.sprint_latched = !self.sprint_latched;
@@ -1782,7 +1787,9 @@ impl TouchControls {
     }
     pub fn state(&self) -> PadState {
         let mut state = PadState::default();
-        if (self.local_sprint || self.settings.sprint_toggle || self.placement(Control::Sprint).toggleable)
+        if (self.local_sprint
+            || self.settings.sprint_toggle
+            || self.placement(Control::Sprint).toggleable)
             && self.settings.sprint_button
             && self.sprint_latched
         {

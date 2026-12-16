@@ -435,7 +435,6 @@ pub enum Action {
     /// The grip over LMB and RMB: a drag moves the pair.
     MouseGrip,
     More,
-
 }
 
 const KEYS: [(&str, KeyCode); 28] = [
@@ -566,7 +565,13 @@ fn mouse_grip_touch_rect(w: f32, h: f32, pos: Option<[f32; 2]>) -> [f32; 4] {
 /// Faithful Windows 11-style standard arrow pointer (`aero_arrow`) with sub-pixel
 /// vector geometry, crisp dark outline, pure white body, subtle contact shadow,
 /// and exact tip hotspot at `(cursor.0, cursor.1)` clamped cleanly to the screen bounds.
-pub fn draw_pointer(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32), scale: f32, _hotspot: [u8; 2]) {
+pub fn draw_pointer(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    cursor: (f32, f32),
+    scale: f32,
+    _hotspot: [u8; 2],
+) {
     let scale = if scale.is_finite() {
         scale.clamp(0.5, 2.0)
     } else {
@@ -580,14 +585,25 @@ pub fn draw_pointer(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32), 
     let y = cursor.1.clamp(0.0, (sh - 3.0 * scale).max(0.0));
     #[cfg(target_os = "ios")]
     if crate::hud::custom_cursor::current(|name| {
-        let Some(rect) = atlas.sprites.get(name) else { return false };
+        let Some(rect) = atlas.sprites.get(name) else {
+            return false;
+        };
         let factor = h / rect.w.max(rect.h).max(1) as f32;
         let (w, height) = (rect.w as f32 * factor, rect.h as f32 * factor);
         let [hx, hy] = _hotspot.map(|v| f32::from(v.min(100)) / 100.0);
-        batch.sprite_scaled(atlas, name, cursor.0 - hx * w, cursor.1 - hy * height,
-                            w, height, u32::MAX);
+        batch.sprite_scaled(
+            atlas,
+            name,
+            cursor.0 - hx * w,
+            cursor.1 - hy * height,
+            w,
+            height,
+            u32::MAX,
+        );
         true
-    }) { return; }
+    }) {
+        return;
+    }
     let pt = |dx: f32, dy: f32| -> [f32; 2] {
         [(x + dx * s).clamp(0.0, sw), (y + dy * s).clamp(0.0, sh)]
     };
@@ -683,9 +699,14 @@ pub fn draw_pointer(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32), 
 const QUICK_HEIGHT: f32 = if cfg!(target_os = "ios") { 294. } else { 0. };
 
 #[cfg(target_os = "ios")]
-fn quick_rect(i: usize, x: f32, y: f32, w: f32) -> [f32;4] {
-    let width = (w-8.)/2.;
-    [x+(i%2) as f32*(width+8.), y+134.+(i/2) as f32*42., width,36.]
+fn quick_rect(i: usize, x: f32, y: f32, w: f32) -> [f32; 4] {
+    let width = (w - 8.) / 2.;
+    [
+        x + (i % 2) as f32 * (width + 8.),
+        y + 134. + (i / 2) as f32 * 42.,
+        width,
+        36.,
+    ]
 }
 
 impl TouchUi {
@@ -982,7 +1003,10 @@ impl TouchUi {
     }
     #[cfg(target_os = "ios")]
     pub fn preview_finger(&self) -> u64 {
-        self.relative.as_ref().filter(|_| self.relative_second.is_none()).map_or(0, |t| t.id)
+        self.relative
+            .as_ref()
+            .filter(|_| self.relative_second.is_none())
+            .map_or(0, |t| t.id)
     }
     pub fn owns_relative(&self, id: u64) -> bool {
         self.relative.as_ref().is_some_and(|t| t.id == id)
@@ -1058,7 +1082,8 @@ impl TouchUi {
         if (touch.cursor[0] - cursor[0]).abs() > 1.0 || (touch.cursor[1] - cursor[1]).abs() > 1.0 {
             touch.cursor = cursor;
         }
-        touch.dragged |= (point[0] - touch.origin[0]).hypot(point[1] - touch.origin[1]) > self.pointer_slop;
+        touch.dragged |=
+            (point[0] - touch.origin[0]).hypot(point[1] - touch.origin[1]) > self.pointer_slop;
         let position = [0, 1].map(|i| {
             let max_bound = (size[i] - 1.0).max(0.0);
             (touch.cursor[i] + (point[i] - touch.last[i]) * sens).clamp(0.0, max_bound)
@@ -1202,7 +1227,7 @@ impl TouchUi {
                 for ([x, y, width, height], right) in mouse_button_touch_rects(w, h, pos) {
                     let pad = self.pointer_padding;
                     let bottom = y + height + if right { pad } else { 0. };
-                    if (x-pad..=x+width+pad).contains(&p[0]) && (y..=bottom).contains(&p[1]) {
+                    if (x - pad..=x + width + pad).contains(&p[0]) && (y..=bottom).contains(&p[1]) {
                         return Some(Action::MouseButton(right));
                     }
                 }
@@ -1942,7 +1967,11 @@ pub fn draw_goy_hud(
         let jy = ry + (rh - side) * 0.5;
         let base_fill = color::with_alpha(js.base_color, js.base_opacity * alpha);
         let base_stroke = color::with_alpha(js.base_stroke_color, js.base_opacity * alpha);
-        let br = if p.basic { side * 0.06 } else { (side * (js.base_roundness / 100.0)).clamp(0.0, side * 0.5) };
+        let br = if p.basic {
+            side * 0.06
+        } else {
+            (side * (js.base_roundness / 100.0)).clamp(0.0, side * 0.5)
+        };
         ui.rounded(jx, jy, side, side, br, base_fill);
         if js.base_stroke > 0.1 {
             ui.stroke_rounded(jx, jy, side, side, br, js.base_stroke, base_stroke);
@@ -2017,11 +2046,19 @@ pub fn draw_goy_hud(
             0.0,
             shadow_c,
         );
-        let fg_col = if p.basic { color::with_alpha(0xffffffff, alpha) }
-            else { color::with_alpha(text_c, (alpha.max(0.75) * hud_scale).clamp(0.0, 1.0)) };
+        let fg_col = if p.basic {
+            color::with_alpha(0xffffffff, alpha)
+        } else {
+            color::with_alpha(text_c, (alpha.max(0.75) * hud_scale).clamp(0.0, 1.0))
+        };
         if p.basic && p.icon_id == 0 {
-            ui.centered_fit(crate::android_control_theme::Face::SemiBold, (rh*0.47).clamp(9.,18.),
-                [rx+2.,ry,(rw-4.).max(1.),rh],fg_col,&label);
+            ui.centered_fit(
+                crate::android_control_theme::Face::SemiBold,
+                (rh * 0.47).clamp(9., 18.),
+                [rx + 2., ry, (rw - 4.).max(1.), rh],
+                fg_col,
+                &label,
+            );
         } else {
             draw_button_icon_and_label(&mut ui, [rx, ry, rw, rh], p.icon_id, &label, fg_col);
         }
@@ -2641,7 +2678,12 @@ impl TouchUi {
                 self.preset_page = (self.preset_page + 1) % pages;
                 return Some(InGameMenuAction::Close);
             }
-            for (idx, preset) in presets.iter().skip(self.preset_page * max_rows).take(max_rows).enumerate() {
+            for (idx, preset) in presets
+                .iter()
+                .skip(self.preset_page * max_rows)
+                .take(max_rows)
+                .enumerate()
+            {
                 let ry = list_y + idx as f32 * (row_h + 6.0);
                 let row_r = [mdx + 14.0, ry, mdw - 28.0, row_h];
                 let copy_r = [row_r[0] + row_r[2] - 68.0, ry + 8.0, 60.0, 30.0];
@@ -2951,7 +2993,9 @@ impl TouchUi {
 
                 #[cfg(target_os = "ios")]
                 for i in 0..self.quick_labels.len() {
-                    if inside(quick_rect(i,cx,body_y,cw)) { return Some(InGameMenuAction::HubQuick(i)); }
+                    if inside(quick_rect(i, cx, body_y, cw)) {
+                        return Some(InGameMenuAction::HubQuick(i));
+                    }
                 }
                 let body_y = body_y + QUICK_HEIGHT;
                 let sens_y = body_y + 148.0;
@@ -3764,12 +3808,12 @@ impl TouchUi {
                 }
 
                 #[cfg(target_os = "ios")]
-                for (i,label) in self.quick_labels.iter().enumerate() {
-                    let rect = quick_rect(i,cx,body_y,cw);
-                    let [x,y,w,h] = rect;
-                    ui.rounded(x,y,w,h,10.,card_bg);
-                    ui.border(x,y,w,h,10.,border_c);
-                    ui.centered_fit(Face::SemiBold,10.8,[x+5.,y,w-10.,h],text_c,label);
+                for (i, label) in self.quick_labels.iter().enumerate() {
+                    let rect = quick_rect(i, cx, body_y, cw);
+                    let [x, y, w, h] = rect;
+                    ui.rounded(x, y, w, h, 10., card_bg);
+                    ui.border(x, y, w, h, 10., border_c);
+                    ui.centered_fit(Face::SemiBold, 10.8, [x + 5., y, w - 10., h], text_c, label);
                 }
                 let body_y = body_y + QUICK_HEIGHT;
                 // 3. Sensitivity Slider Card
@@ -4119,15 +4163,33 @@ impl TouchUi {
             }
             3 => {
                 let opacity = settings.layouts[0][0].opacity;
-                let uniform = settings.layouts.iter().flatten()
+                let uniform = settings
+                    .layouts
+                    .iter()
+                    .flatten()
                     .chain(settings.custom_buttons.iter().flat_map(|b| &b.layouts))
                     .all(|p| (p.opacity - opacity).abs() < 0.001);
-                let label = if uniform { format!("HUD · Độ hiện nút: {:.0}%", opacity * 100.) }
-                    else { "HUD · Độ hiện nút: Tùy chỉnh".to_owned() };
-                draw_toggle_row(&mut ui, body_y + HUD_OPACITY_Y, &label,
-                    "Chạm để đặt tất cả: 20 / 40 / 60 / 80 / 100%", None, None);
-                draw_toggle_row(&mut ui, body_y + HUD_MENUS_Y, "Hiện tất cả nút trong UI",
-                    "Tắt để ẩn khi mở kho đồ và menu", Some(settings.all_menus_visible()), None);
+                let label = if uniform {
+                    format!("HUD · Độ hiện nút: {:.0}%", opacity * 100.)
+                } else {
+                    "HUD · Độ hiện nút: Tùy chỉnh".to_owned()
+                };
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + HUD_OPACITY_Y,
+                    &label,
+                    "Chạm để đặt tất cả: 20 / 40 / 60 / 80 / 100%",
+                    None,
+                    None,
+                );
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + HUD_MENUS_Y,
+                    "Hiện tất cả nút trong UI",
+                    "Tắt để ẩn khi mở kho đồ và menu",
+                    Some(settings.all_menus_visible()),
+                    None,
+                );
                 // Horizon PE: the hotbar's size, drawn as the button scale's card is.
                 {
                     let y = body_y + HOTBAR_SIZE_Y;
@@ -4468,7 +4530,9 @@ impl TouchUi {
                 muted_c,
                 if settings.control_style == crate::android_controls::ControlStyle::GoyControl {
                     "Pojav / Zalith JSON: control/goycontrol/"
-                } else { "control/mcpe/" },
+                } else {
+                    "control/mcpe/"
+                },
             );
             let back_r = [mdx + mdw - 78.0, mdy + 10.0, 64.0, 28.0];
             ui.rounded(back_r[0], back_r[1], back_r[2], back_r[3], 9.0, card_bg);
@@ -4494,10 +4558,21 @@ impl TouchUi {
             let page = self.preset_page % pages;
             if pages > 1 {
                 let next = [mdx + mdw - 148.0, mdy + 10.0, 64.0, 28.0];
-                ui.rounded(next[0],next[1],next[2],next[3],9.0,card_bg);
-                ui.centered_fit(Face::SemiBold,10.5,next,text_c,&format!("{}/{} >",page+1,pages));
+                ui.rounded(next[0], next[1], next[2], next[3], 9.0, card_bg);
+                ui.centered_fit(
+                    Face::SemiBold,
+                    10.5,
+                    next,
+                    text_c,
+                    &format!("{}/{} >", page + 1, pages),
+                );
             }
-            for (idx, preset) in presets_slice.iter().skip(page * max_rows).take(max_rows).enumerate() {
+            for (idx, preset) in presets_slice
+                .iter()
+                .skip(page * max_rows)
+                .take(max_rows)
+                .enumerate()
+            {
                 let ry = list_y + idx as f32 * (row_h + 6.0);
                 let row_r = [mdx + 14.0, ry, mdw - 28.0, row_h];
                 let sel = settings.preset_id.eq_ignore_ascii_case(&preset.id);
@@ -5178,7 +5253,11 @@ pub fn draw_hud_editor(
                 js.base_opacity * if vis { 1.0 } else { 0.45 },
             );
             let base_stroke = color::with_alpha(js.base_stroke_color, js.base_opacity);
-            let br = if p.basic { side * 0.06 } else { (side * (js.base_roundness / 100.0)).clamp(0.0, side * 0.5) };
+            let br = if p.basic {
+                side * 0.06
+            } else {
+                (side * (js.base_roundness / 100.0)).clamp(0.0, side * 0.5)
+            };
             ui.rounded(jx, jy, side, side, br, base_fill);
             if js.base_stroke > 0.1 {
                 ui.stroke_rounded(jx, jy, side, side, br, js.base_stroke, base_stroke);
@@ -6165,21 +6244,42 @@ pub fn draw_hud_editor(
             match ed.props_tab {
                 0 => {
                     // Button Tab 0: Studio Style Header + 3 Cards (Transparency, Hint Text, Biểu tượng) + Right Live Preview + Bottom Color Swatch Bar
-                    let is_goy = tc.settings.control_style == ControlStyle::GoyControl || p.use_goy_style;
+                    let is_goy =
+                        tc.settings.control_style == ControlStyle::GoyControl || p.use_goy_style;
                     let st_pill_w = (ww - 40.) / 3.;
                     if ed.selected_custom.is_some() {
-                        let role = match p.drawer { 1 => "Ngăn kéo: Nút mở", 2 => "Ngăn kéo: Nút con", _ => "Ngăn kéo: Tắt" };
-                        let effect = match tc.settings.key_drawer_motion {
-                            0 => "Mở: Trượt", 1 => "Mở: Hiện dần", 2 => "Mở: Bật ra", _ => "Mở: Không hiệu ứng",
+                        let role = match p.drawer {
+                            1 => "Ngăn kéo: Nút mở",
+                            2 => "Ngăn kéo: Nút con",
+                            _ => "Ngăn kéo: Tắt",
                         };
-                        for (i, label) in [role,effect].into_iter().enumerate() {
+                        let effect = match tc.settings.key_drawer_motion {
+                            0 => "Mở: Trượt",
+                            1 => "Mở: Hiện dần",
+                            2 => "Mở: Bật ra",
+                            _ => "Mở: Không hiệu ứng",
+                        };
+                        for (i, label) in [role, effect].into_iter().enumerate() {
                             let x = wx + 12. + i as f32 * (st_pill_w + 8.);
-                            ui.rounded(x, body_y-2., st_pill_w, 24., 12., st_card);
-                            ui.border(x, body_y-2., st_pill_w, 24., 12., st_cyan);
-                            ui.centered_fit(Face::SemiBold, 9.5, [x,body_y-2.,st_pill_w,24.], st_cyan,label);
+                            ui.rounded(x, body_y - 2., st_pill_w, 24., 12., st_card);
+                            ui.border(x, body_y - 2., st_pill_w, 24., 12., st_cyan);
+                            ui.centered_fit(
+                                Face::SemiBold,
+                                9.5,
+                                [x, body_y - 2., st_pill_w, 24.],
+                                st_cyan,
+                                label,
+                            );
                         }
                     } else {
-                        ui.text(Face::SemiBold,9.6,wx+12.,body_y+3.,st_text,"KIỂU NÚT VÀ ĐỘ ĐỤC");
+                        ui.text(
+                            Face::SemiBold,
+                            9.6,
+                            wx + 12.,
+                            body_y + 3.,
+                            st_text,
+                            "KIỂU NÚT VÀ ĐỘ ĐỤC",
+                        );
                     }
                     let st_pill_r = [wx + ww - st_pill_w - 12.0, body_y - 2.0, st_pill_w, 24.0];
                     ui.rounded(
@@ -6198,7 +6298,9 @@ pub fn draw_hud_editor(
                         12.0,
                         st_cyan,
                     );
-                    let st_lbl = if p.basic { "Kiểu: Cơ bản" } else if is_goy {
+                    let st_lbl = if p.basic {
+                        "Kiểu: Cơ bản"
+                    } else if is_goy {
                         "Kiểu: Tĩnh (GoyControl)"
                     } else {
                         "Kiểu: Mặc định (MCPE)"
@@ -6526,7 +6628,13 @@ pub fn draw_hud_editor(
                     ];
                     ui.rounded(act_r[0], act_r[1], act_r[2], act_r[3], 10.0, st_inner);
                     ui.stroke_rounded(act_r[0], act_r[1], act_r[2], act_r[3], 10.0, 1.5, st_cyan);
-                    ui.centered_fit(Face::SemiBold, 8.8, act_r, st_text, "Khôi phục hình dạng và cỡ");
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        8.8,
+                        act_r,
+                        st_text,
+                        "Khôi phục hình dạng và cỡ",
+                    );
                 }
                 _ => {
                     // Button Tab 2: Events, Behavior Toggles & Visibility Checkboxes
@@ -6771,13 +6879,7 @@ pub fn draw_hud_editor(
                             st_border
                         },
                     );
-                    ui.m3_checkbox(
-                        wx + 18.0,
-                        vy + 5.0,
-                        18.0,
-                        p.visible_in_game,
-                        "Trong game",
-                    );
+                    ui.m3_checkbox(wx + 18.0, vy + 5.0, 18.0, p.visible_in_game, "Trong game");
 
                     let vm_x = wx + 12.0 + third + 4.0;
                     ui.rounded(
@@ -8083,18 +8185,31 @@ pub fn touch_hud_editor(
             match ed.props_tab {
                 0 => {
                     let st_pill_w = (ww - 40.) / 3.;
-                    if ed.selected_custom.is_some() && inside([wx+20.+st_pill_w,body_y-2.,st_pill_w,24.]) {
+                    if ed.selected_custom.is_some()
+                        && inside([wx + 20. + st_pill_w, body_y - 2., st_pill_w, 24.])
+                    {
                         push_undo_snapshot(&mut ed, &tc.settings);
                         tc.settings.key_drawer_motion = match tc.settings.key_drawer_motion {
-                            0 => 1, 1 => 2, 2 => 3, _ => 0,
+                            0 => 1,
+                            1 => 2,
+                            2 => 3,
+                            _ => 0,
                         };
                         let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
                     }
-                    if ed.selected_custom.is_some() && inside([wx+12.,body_y-2.,st_pill_w,24.]) {
+                    if ed.selected_custom.is_some()
+                        && inside([wx + 12., body_y - 2., st_pill_w, 24.])
+                    {
                         push_undo_snapshot(&mut ed, &tc.settings);
-                        mutate_placement(tc,&ed,&|pl| pl.drawer = match pl.drawer {0 => 1, 1 => 2, _ => 0});
+                        mutate_placement(tc, &ed, &|pl| {
+                            pl.drawer = match pl.drawer {
+                                0 => 1,
+                                1 => 2,
+                                _ => 0,
+                            }
+                        });
                         let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
@@ -8343,7 +8458,9 @@ pub fn touch_hud_editor(
                                     nb.custom_label = format!("BTN {}", idx + 1);
                                     for m in 0..3 {
                                         nb.layouts[m].use_goy_style = is_goy;
-                                    if is_goy { nb.layouts[m].set_basic(true); }
+                                        if is_goy {
+                                            nb.layouts[m].set_basic(true);
+                                        }
                                     }
                                     tc.settings.custom_buttons.push(nb);
                                     ed.selected_custom = Some(idx);
@@ -8410,7 +8527,10 @@ pub fn touch_hud_editor(
                     }
                     if inside([wx + 12.0 + third + 4.0, vy, third, 28.0]) {
                         push_undo_snapshot(&mut ed, &tc.settings);
-                        mutate_placement(tc, &ed, &|pl| { pl.menu_override = true; pl.visible_in_menu = !pl.visible_in_menu; });
+                        mutate_placement(tc, &ed, &|pl| {
+                            pl.menu_override = true;
+                            pl.visible_in_menu = !pl.visible_in_menu;
+                        });
                         let _ = tc.settings.save();
                         tc.clicked = true;
                         return false;
@@ -8419,7 +8539,8 @@ pub fn touch_hud_editor(
                         push_undo_snapshot(&mut ed, &tc.settings);
                         tc.settings.toggle_all_menus();
                         let _ = tc.settings.save();
-                        ed.status_msg = Some("Đã đổi hiển thị toàn bộ nút trong kho đồ và menu.".into());
+                        ed.status_msg =
+                            Some("Đã đổi hiển thị toàn bộ nút trong kho đồ và menu.".into());
                         tc.clicked = true;
                         return false;
                     }
@@ -8594,7 +8715,9 @@ pub fn touch_hud_editor(
                                 nb.custom_label = format!("BTN {}", idx + 1);
                                 for m in 0..3 {
                                     nb.layouts[m].use_goy_style = is_goy;
-                                    if is_goy { nb.layouts[m].set_basic(true); }
+                                    if is_goy {
+                                        nb.layouts[m].set_basic(true);
+                                    }
                                 }
                                 tc.settings.custom_buttons.push(nb);
                                 ed.selected_custom = Some(idx);

@@ -141,7 +141,11 @@ pub fn set_frame(mut frame: Frame) {
     // resource reload or an iOS suspension to those integrators as one step.
     #[cfg(target_os = "ios")]
     {
-        frame.frame_time = if frame.paused { 0.0 } else { frame.frame_time.min(0.05) };
+        frame.frame_time = if frame.paused {
+            0.0
+        } else {
+            frame.frame_time.min(0.05)
+        };
     }
     *last = Some(now);
     let mut current = lock(&FRAME);
@@ -366,8 +370,14 @@ impl Layout<'_, '_> {
 // original ramp, cooldown, pause and equipment logic, including while running.
 fn player_swing_gate(target: &str, src: &str) -> Option<String> {
     let (gate, hand) = match target {
-        "var.rswinging" => ("var.body_yaw==(sin(sqrt(swing_progress)*pi*2)*0.2)", "is_swinging_right_arm"),
-        "var.lswinging" => ("var.body_yaw==(-sin(sqrt(swing_progress)*pi*2)*0.2)", "is_swinging_left_arm"),
+        "var.rswinging" => (
+            "var.body_yaw==(sin(sqrt(swing_progress)*pi*2)*0.2)",
+            "is_swinging_right_arm",
+        ),
+        "var.lswinging" => (
+            "var.body_yaw==(-sin(sqrt(swing_progress)*pi*2)*0.2)",
+            "is_swinging_left_arm",
+        ),
         _ => return None,
     };
     let compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
@@ -418,20 +428,38 @@ pub(super) fn compile_animation(
             // client has synced state. Do not evaluate arbitrary NBT or regexes.
             let resolved;
             let src = if src.contains("nbt(") {
-                resolved = src.replace("nbt( abilities.flying, 1 )", "is_flying")
+                resolved = src
+                    .replace("nbt( abilities.flying, 1 )", "is_flying")
                     .replace("nbt( abilities.flying, 0 )", "(!is_flying)")
                     .replace("nbt( sleeping_pos, exists:true )", "is_sleeping")
                     .replace("nbt( SleepingX, exists:true )", "is_sleeping")
-                    .replace("nbt(Inventory, raw:iregex:.*Slot:-106b.*shield.*)", "off_shield")
-                    .replace("nbt(Inventory, raw:iregex:.*Slot:-106b.*filled_map.*)", "off_map")
+                    .replace(
+                        "nbt(Inventory, raw:iregex:.*Slot:-106b.*shield.*)",
+                        "off_shield",
+                    )
+                    .replace(
+                        "nbt(Inventory, raw:iregex:.*Slot:-106b.*filled_map.*)",
+                        "off_map",
+                    )
                     .replace("nbt(SelectedItem.id, raw:iregex:.*shield.*)", "main_shield")
-                    .replace("nbt(equipment.offhand, raw:iregex:.*shield.*)", "off_shield")
+                    .replace(
+                        "nbt(equipment.offhand, raw:iregex:.*shield.*)",
+                        "off_shield",
+                    )
                     .replace("nbt(SelectedItem.id, raw:iregex:.*spear.*)", "main_spear")
                     .replace("nbt(equipment.offhand, raw:iregex:.*spear.*)", "off_spear")
-                    .replace("nbt(SelectedItem.id, raw:iregex:.*filled_map.*)", "main_map")
-                    .replace("nbt(equipment.offhand, raw:iregex:.*filled_map.*)", "off_map");
+                    .replace(
+                        "nbt(SelectedItem.id, raw:iregex:.*filled_map.*)",
+                        "main_map",
+                    )
+                    .replace(
+                        "nbt(equipment.offhand, raw:iregex:.*filled_map.*)",
+                        "off_map",
+                    );
                 resolved.as_str()
-            } else { &src[..] };
+            } else {
+                &src[..]
+            };
             let swing = player_swing_gate(target, src);
             let compiled = compile(swing.as_deref().unwrap_or(src), &mut |name: &str| {
                 layout.slot(name, this, part).or_else(|| {
@@ -446,8 +474,16 @@ pub(super) fn compile_animation(
             });
             match compiled {
                 Ok(expr) => steps.push(Step {
-                    jump_state: matches!(&target[..], "varb.jumping" | "varb.falling" | "varb.isjmp" | "var.t_jump" | "var.t_land"),
-                    slot, expr,
+                    jump_state: matches!(
+                        &target[..],
+                        "varb.jumping"
+                            | "varb.falling"
+                            | "varb.isjmp"
+                            | "var.t_jump"
+                            | "var.t_land"
+                    ),
+                    slot,
+                    expr,
                 }),
                 Err(e) => {
                     trace::compile_event(file, "BAD_EXPRESSION", target);
@@ -463,11 +499,34 @@ pub(super) fn compile_animation(
         trace::compile_event(file, "COMPILED", &format!("{}/{count}", steps.len()));
     }
     Some(Animation {
-        trace_vars: layout.vars.iter().filter(|(name,_)| trace::enabled() && matches!(name.as_str(),
-            "varb.jumping" | "varb.falling" | "varb.isjmp" | "var.t_jump" | "var.t_land" | "var.attA" | "var.ls" | "varb.fcc" | "var.body_yaw"
-            | "varb.rswing" | "varb.lswing" | "var.rswinging" | "var.lswinging"
-            | "var.rswingingA" | "var.lswingingA" | "var.rarm_rx" | "var.larm_rx"))
-            .cloned().collect(),
+        trace_vars: layout
+            .vars
+            .iter()
+            .filter(|(name, _)| {
+                trace::enabled()
+                    && matches!(
+                        name.as_str(),
+                        "varb.jumping"
+                            | "varb.falling"
+                            | "varb.isjmp"
+                            | "var.t_jump"
+                            | "var.t_land"
+                            | "var.attA"
+                            | "var.ls"
+                            | "varb.fcc"
+                            | "var.body_yaw"
+                            | "varb.rswing"
+                            | "varb.lswing"
+                            | "var.rswinging"
+                            | "var.lswinging"
+                            | "var.rswingingA"
+                            | "var.lswingingA"
+                            | "var.rarm_rx"
+                            | "var.larm_rx"
+                    )
+            })
+            .cloned()
+            .collect(),
         steps,
         slots: layout.next as usize,
         parts: layout.parts,
@@ -591,7 +650,9 @@ impl Animation {
                 }
             }
             for (index, step) in self.steps.iter().enumerate() {
-                if flying && step.jump_state { continue; }
+                if flying && step.jump_state {
+                    continue;
+                }
                 let v = step.expr.eval(slots);
                 // A part keeps the pose vanilla gave it, a variable its last value.
                 if v.is_finite() {
@@ -684,7 +745,8 @@ fn params(m: &Mob, s: &State, frame: &Frame, rule_index: f32, slots: &mut [f32])
     let glide_pose = m.extra.fall_flying;
     // The arm the current swing moves: the main arm unless the swing named its hand.
     // Keep the arm active through the interpolated last attack frame.
-    let swinging = m.ai.swinging || m.extra.swing_right_arm.is_some()
+    let swinging = m.ai.swinging
+        || m.extra.swing_right_arm.is_some()
         || (m.extra.local_jump_input.is_some() && s.swing > 0.0 && s.swing < 1.0);
     let swing_right = m.extra.swing_right_arm.unwrap_or(!m.main_arm_left());
     // `HumanoidArm`'s items: the main hand is on the main arm.
@@ -711,12 +773,18 @@ fn params(m: &Mob, s: &State, frame: &Frame, rule_index: f32, slots: &mut [f32])
             PosX => m.position.x as f32,
             // FA+Player compares pos_y with var.pre_posy every render frame.
             // A tick-only value looks like a levelling-off between physics ticks.
-            PosY if m.extra.local_jump_input.is_some() && !glide_pose && !m.extra.creative_flight
-                && !m.extra.passenger && !m.on_ground => {
+            PosY if m.extra.local_jump_input.is_some()
+                && !glide_pose
+                && !m.extra.creative_flight
+                && !m.extra.passenger
+                && !m.on_ground =>
+            {
                 let dy = m.position.y - m.previous.y;
                 if dy.abs() <= 2.0 {
-                    (m.previous.y + dy * f64::from(s.partial.clamp(0.,1.))) as f32
-                } else { m.position.y as f32 }
+                    (m.previous.y + dy * f64::from(s.partial.clamp(0., 1.))) as f32
+                } else {
+                    m.position.y as f32
+                }
             }
             PosY => m.position.y as f32,
             PosZ => m.position.z as f32,
@@ -777,17 +845,45 @@ fn params(m: &Mob, s: &State, frame: &Frame, rule_index: f32, slots: &mut [f32])
             Climbing => flag(m.climbing),
             Flying => flag(m.extra.creative_flight),
             Sleeping => flag(m.extra.avatar_pose == crate::pose::Pose::Sleeping),
-            MainShield => flag(m.extra.main_hand_id().is_some_and(|id| id.contains("shield"))),
-            OffShield => flag(m.extra.off_hand_id().is_some_and(|id| id.contains("shield"))),
-            MainSpear => flag(m.extra.main_hand_id().is_some_and(|id| id.contains("spear"))),
+            MainShield => flag(
+                m.extra
+                    .main_hand_id()
+                    .is_some_and(|id| id.contains("shield")),
+            ),
+            OffShield => flag(
+                m.extra
+                    .off_hand_id()
+                    .is_some_and(|id| id.contains("shield")),
+            ),
+            MainSpear => flag(
+                m.extra
+                    .main_hand_id()
+                    .is_some_and(|id| id.contains("spear")),
+            ),
             OffSpear => flag(m.extra.off_hand_id().is_some_and(|id| id.contains("spear"))),
-            MainMap => flag(m.extra.main_hand_id().is_some_and(|id| id.contains("filled_map"))),
-            OffMap => flag(m.extra.off_hand_id().is_some_and(|id| id.contains("filled_map"))),
+            MainMap => flag(
+                m.extra
+                    .main_hand_id()
+                    .is_some_and(|id| id.contains("filled_map")),
+            ),
+            OffMap => flag(
+                m.extra
+                    .off_hand_id()
+                    .is_some_and(|id| id.contains("filled_map")),
+            ),
             // Touch jump is a pulse, not a pose. Keep the legs in takeoff through
             // ascent, but never restart the jump on descent with a held button.
-            Jumping => flag(!glide_pose && !m.extra.creative_flight && !m.on_ground
-                && m.velocity.y > 0.0 && (m.extra.local_jump_input.is_none()
-                    || !(m.climbing || m.fluids.in_water || m.fluids.in_lava || m.extra.passenger))),
+            Jumping => flag(
+                !glide_pose
+                    && !m.extra.creative_flight
+                    && !m.on_ground
+                    && m.velocity.y > 0.0
+                    && (m.extra.local_jump_input.is_none()
+                        || !(m.climbing
+                            || m.fluids.in_water
+                            || m.fluids.in_lava
+                            || m.extra.passenger)),
+            ),
             Paused => flag(frame.paused),
             InGui => flag(IN_GUI.get()),
             FirstPerson => flag(frame.first_person),
@@ -1106,13 +1202,27 @@ mod tests {
     #[test]
     fn creative_flight_clears_pack_jump_state() {
         let model = bone("root", vec![]);
-        let animation = animate(&model, &[("varb.jumping", "pos_y > 0"), ("root.tx", "if(varb.jumping, 1, 0)")]);
+        let animation = animate(
+            &model,
+            &[
+                ("varb.jumping", "pos_y > 0"),
+                ("root.tx", "if(varb.jumping, 1, 0)"),
+            ],
+        );
         let mut m = mob();
         m.position.y = 12.;
-        for (frame_counter, flying, expected) in [(1,false,1.), (2,true,0.), (3,false,1.)] {
+        for (frame_counter, flying, expected) in [(1, false, 1.), (2, true, 0.), (3, false, 1.)] {
             m.extra.creative_flight = flying;
             let mut poses = Poses::new(&model);
-            animation.run_in(&Frame { frame_counter, ..Frame::default() }, &m, &still(), &mut poses);
+            animation.run_in(
+                &Frame {
+                    frame_counter,
+                    ..Frame::default()
+                },
+                &m,
+                &still(),
+                &mut poses,
+            );
             assert_eq!(poses.get("root")[0], expected);
         }
     }
@@ -1125,28 +1235,39 @@ mod tests {
         m.extra.local_jump_input = Some(false);
         m.on_ground = false;
         let mut state = still();
-        for (from,to,partial,height) in [(1.,1.5,0.25,1.125),(1.,1.5,0.75,1.375),(1.5,1.,0.75,1.125)] {
+        for (from, to, partial, height) in [
+            (1., 1.5, 0.25, 1.125),
+            (1., 1.5, 0.75, 1.375),
+            (1.5, 1., 0.75, 1.125),
+        ] {
             m.previous.y = from;
             m.position.y = to;
             state.partial = partial;
             let mut poses = Poses::new(&model);
             animation.run_in(&Frame::default(), &m, &state, &mut poses);
-            assert_eq!(poses.get("root")[0],height);
+            assert_eq!(poses.get("root")[0], height);
         }
     }
 
     #[test]
     fn player_flight_and_landing_are_distinct() {
         let model = bone("root", vec![]);
-        let animation = animate(&model, &[
-            ("root.tx", "nbt( abilities.flying, 1 )"),
-            ("root.ty", "nbt( abilities.flying, 0 )"),
-            ("root.tz", "is_jumping"),
-        ]);
+        let animation = animate(
+            &model,
+            &[
+                ("root.tx", "nbt( abilities.flying, 1 )"),
+                ("root.ty", "nbt( abilities.flying, 0 )"),
+                ("root.tz", "is_jumping"),
+            ],
+        );
         let mut m = mob();
         m.velocity.y = 0.5;
         m.extra.local_jump_input = Some(false);
-        for (flight, grounded, expected) in [(true,false,[1.,0.,0.]), (false,false,[0.,1.,1.]), (false,true,[0.,1.,0.])] {
+        for (flight, grounded, expected) in [
+            (true, false, [1., 0., 0.]),
+            (false, false, [0., 1., 1.]),
+            (false, true, [0., 1., 0.]),
+        ] {
             m.extra.creative_flight = flight;
             m.on_ground = grounded;
             let mut poses = Poses::new(&model);
@@ -1450,7 +1571,13 @@ mod tests {
 fn fa_attack_uses_the_swinging_hand_not_body_rotation() {
     let right = "varb.rswing && var.body_yaw==( sin(sqrt(swing_progress)*pi*2)*0.2 )";
     let left = "varb.lswing && var.body_yaw==(-sin(sqrt(swing_progress)*pi*2)*0.2 )";
-    assert_eq!(player_swing_gate("var.rswinging", right).as_deref(), Some("varb.rswing&&is_swinging_right_arm"));
-    assert_eq!(player_swing_gate("var.lswinging", left).as_deref(), Some("varb.lswing&&is_swinging_left_arm"));
+    assert_eq!(
+        player_swing_gate("var.rswinging", right).as_deref(),
+        Some("varb.rswing&&is_swinging_right_arm")
+    );
+    assert_eq!(
+        player_swing_gate("var.lswinging", left).as_deref(),
+        Some("varb.lswing&&is_swinging_left_arm")
+    );
     assert!(player_swing_gate("var.walk", right).is_none());
 }

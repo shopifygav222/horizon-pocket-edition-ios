@@ -245,11 +245,8 @@ impl App {
     fn start_game(&mut self, event_loop: &ActiveEventLoop) {
         horizon_client::ha_launcher::preload::game_started();
         horizon_gamecontroller::pocket::ui(10, Some(&self.private));
-        let (home, folder, private) = (
-            self.home.clone(),
-            self.folder.clone(),
-            self.private.clone(),
-        );
+        let (home, folder, private) =
+            (self.home.clone(), self.folder.clone(), self.private.clone());
         // The engine's seal, the mods' instrumentation and platform socket, before anything
         // registers: once a process.
         if let Err(error) = install_platform() {
@@ -353,8 +350,8 @@ impl App {
         let exit = winit::platform::ios::take_exit_request();
         let restart = horizon_client::ios::take_restart();
         let play = horizon_client::ios::take_play_request();
-        let to_launcher = matches!(self.phase, Phase::Game)
-            && horizon_client::ha_launcher::launcher_next();
+        let to_launcher =
+            matches!(self.phase, Phase::Game) && horizon_client::ha_launcher::launcher_next();
         if to_launcher {
             // Keep process-global hooks and the renderer alive. Only the title
             // may hand over; an open world first completes its normal save.
@@ -430,7 +427,9 @@ impl App {
                 log::warn!("Horizon: cannot enter {}: {error}", self.home.display());
             }
             if self.home != self.folder {
-                unsafe { std::env::set_var("HORIZON_HOME", &self.home); }
+                unsafe {
+                    std::env::set_var("HORIZON_HOME", &self.home);
+                }
             }
             self.phase = Phase::Game;
             self.start_game(event_loop);

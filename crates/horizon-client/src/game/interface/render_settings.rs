@@ -325,7 +325,13 @@ impl Game<'_> {
         // At the level or below a deeper floor: shed another notch when one is due, at once
         // on a critical pressure.
         let now = std::time::Instant::now();
-        let delay_ms = if headroom < 128 << 20 { 1000 } else if headroom < 256 << 20 { 3000 } else { 10000 };
+        let delay_ms = if headroom < 128 << 20 {
+            1000
+        } else if headroom < 256 << 20 {
+            3000
+        } else {
+            10000
+        };
         let due = !self
             .jetsam
             .last_step
@@ -353,9 +359,8 @@ impl Game<'_> {
     /// shed a notch at once when the guard is on, else only say what the headroom is.
     pub(crate) fn jetsam_warning(&mut self) {
         use horizon_client_render::{jetsam, system_stats};
-        let mib = |b: Option<u64>| {
-            b.map_or_else(|| "?".to_owned(), |b| format!("{} MB", b / (1 << 20)))
-        };
+        let mib =
+            |b: Option<u64>| b.map_or_else(|| "?".to_owned(), |b| format!("{} MB", b / (1 << 20)));
         log::warn!(
             "Horizon: the system is short of memory (heap {}, headroom {})",
             mib(system_stats::heap_now()),
@@ -367,12 +372,17 @@ impl Game<'_> {
         #[cfg(target_os = "ios")]
         {
             self.streaming.constrain_mesh_queue(true);
-            if let Some(r) = &mut self.renderer { r.release_idle_frame_target(); }
+            if let Some(r) = &mut self.renderer {
+                r.release_idle_frame_target();
+            }
         }
         // UIKit can deliver a burst for one pressure event. Avoid repeating
         // renderer changes before the first release is reflected in headroom.
         #[cfg(target_os = "ios")]
-        if self.jetsam.last_step.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(750))
+        if self
+            .jetsam
+            .last_step
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(750))
             && system_stats::available_now().is_some_and(|bytes| bytes >= 192 << 20)
         {
             return;

@@ -394,9 +394,12 @@ impl RenderAssets {
         } else {
             Vec::new()
         };
-        #[cfg(target_os="ios")]
+        #[cfg(target_os = "ios")]
         if draws {
-            log::info!("[CTM] stage=pack_parse optifine_rules={} source=resource_packs",ctm_rules.len());
+            log::info!(
+                "[CTM] stage=pack_parse optifine_rules={} source=resource_packs",
+                ctm_rules.len()
+            );
         }
         sprites.keep_apart(crate::connected::ConnectedTextures::matched_sprites(
             &ctm_rules,

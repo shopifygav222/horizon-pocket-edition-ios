@@ -652,13 +652,19 @@ pub fn discover_selected(resources: &Path, packs_dir: &Path, ids: &[String]) -> 
     discover_matching(resources, packs_dir, |id| ids.iter().any(|s| s == id))
 }
 
-fn discover_matching(resources: &Path, packs_dir: &Path, include: impl Fn(&str) -> bool) -> Vec<Pack> {
+fn discover_matching(
+    resources: &Path,
+    packs_dir: &Path,
+    include: impl Fn(&str) -> bool,
+) -> Vec<Pack> {
     let mut out = Vec::new();
     for (id, key) in [
         ("programmer_art", "resourcePack.programmer_art.name"),
         ("high_contrast", "resourcePack.high_contrast.name"),
     ] {
-        if !include(id) { continue; }
+        if !include(id) {
+            continue;
+        }
         let z = resources.join(format!("assets/minecraft/resourcepacks/{id}.zip"));
         if z.exists()
             && let Some(p) = pack(id.into(), Text::translate(key, &[]), Source::Zip(z))
@@ -666,7 +672,12 @@ fn discover_matching(resources: &Path, packs_dir: &Path, include: impl Fn(&str) 
             out.push(p);
         }
     }
-    out.extend(folder_matching(packs_dir, RESOURCE_FORMAT, &DirectoryValidator::game(), include));
+    out.extend(folder_matching(
+        packs_dir,
+        RESOURCE_FORMAT,
+        &DirectoryValidator::game(),
+        include,
+    ));
     out
 }
 /// The packs (folders and zips) in `dir`, by name, as `FolderRepositorySource`
@@ -697,7 +708,9 @@ fn folder_matching(
             let name = e.file_name().to_string_lossy().into_owned();
             // Compare actual folder entries, never resolve an untrusted ID as a path.
             let id = format!("file/{name}");
-            if !include(&id) { return None; }
+            if !include(&id) {
+                return None;
+            }
             let path = match detected_pack_path(&e.path(), validator) {
                 Ok(Some(path)) => path,
                 Ok(None) => return None,
@@ -2889,7 +2902,10 @@ mod tests {
         let selected = super::discover_selected(&base.join("vanilla"), &base.join("packs"), &ids);
         assert_eq!(selected.len(), 2);
         let order = |all: &[super::Pack]| {
-            super::enabled(all, &ids).into_iter().map(|p| p.id).collect::<Vec<_>>()
+            super::enabled(all, &ids)
+                .into_iter()
+                .map(|p| p.id)
+                .collect::<Vec<_>>()
         };
         assert_eq!(order(&selected), order(&packs));
         let icons: Vec<_> = packs

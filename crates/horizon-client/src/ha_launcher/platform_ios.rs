@@ -76,9 +76,10 @@ pub fn open_url(url: &str) -> bool {
 }
 
 pub fn performance_power() -> serde_json::Value {
-    horizon_gamecontroller::power().map_or(serde_json::Value::Null, |(low, thermal)| {
-        serde_json::json!({"ios_low_power": low, "thermal_state": thermal})
-    })
+    horizon_gamecontroller::power().map_or(
+        serde_json::Value::Null,
+        |(low, thermal)| serde_json::json!({"ios_low_power": low, "thermal_state": thermal}),
+    )
 }
 
 pub fn clipboard_set(text: &str) {

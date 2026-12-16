@@ -359,7 +359,10 @@ fn compiled_in(card: &Catalog, project: &Project) -> bool {
 
 /// Horizon PE: what `project`'s row and page say where its button is.
 fn state_of(card: &Catalog, shared: &Shared, project: &Project) -> RowState {
-    if cfg!(target_os = "ios") && compiled_in(card, project) && card.disabled_built.contains(&project.id) {
+    if cfg!(target_os = "ios")
+        && compiled_in(card, project)
+        && card.disabled_built.contains(&project.id)
+    {
         return RowState::Install;
     }
     row_state(
@@ -415,13 +418,17 @@ fn page_lines(
         } else {
             kind_note(starling_catalog::is_native_mod(project)).to_owned()
         };
-        #[cfg(target_os="ios")]
-        let note = if starling_catalog::is_native_mod(project) && !compiled_in(card,project) {
-            match crate::ha_launcher::portable::description(&project.id,true) {
-                Some(detail) => format!("iOS · Hỗ trợ một phần: {detail}. Không chạy mã native của gói."),
+        #[cfg(target_os = "ios")]
+        let note = if starling_catalog::is_native_mod(project) && !compiled_in(card, project) {
+            match crate::ha_launcher::portable::description(&project.id, true) {
+                Some(detail) => {
+                    format!("iOS · Hỗ trợ một phần: {detail}. Không chạy mã native của gói.")
+                }
                 None => "Chưa hỗ trợ trong phiên bản iOS này.".to_owned(),
             }
-        } else {note};
+        } else {
+            note
+        };
         wrap_into(ui, &mut out, Style::Body, width, &note);
         out.push(gap.clone());
     }
@@ -739,7 +746,9 @@ fn built_in(id: &str) -> bool {
 /// the next build, and turning it off is the way to stop it without one.
 fn removal_note(native_id: Option<&str>) -> String {
     match native_id {
-        Some(id) if built_in(id) => "This turns off the built-in mod. You can enable it again in Options > Mods.".to_owned(),
+        Some(id) if built_in(id) => {
+            "This turns off the built-in mod. You can enable it again in Options > Mods.".to_owned()
+        }
         _ => "This deletes its file from your game folder. You can install it again from here."
             .to_owned(),
     }
@@ -766,10 +775,14 @@ fn listed_name(name: &str) -> bool {
 
 #[cfg(target_os = "ios")]
 const MOUSE_OPTIONS: [(u8, &str); 9] = [
-    (0, "Bật Mouse Tweaks"), (1, "Kéo chuột phải để chia đồ"),
-    (2, "Cuộn để chuyển đồ"), (4, "Kéo chuột trái khi cầm đồ"),
-    (8, "Shift + kéo khi tay trống"), (16, "Tìm từ ô cuối về đầu"),
-    (32, "Đảo chiều theo vị trí túi đồ"), (64, "Một món mỗi lần cuộn"),
+    (0, "Bật Mouse Tweaks"),
+    (1, "Kéo chuột phải để chia đồ"),
+    (2, "Cuộn để chuyển đồ"),
+    (4, "Kéo chuột trái khi cầm đồ"),
+    (8, "Shift + kéo khi tay trống"),
+    (16, "Tìm từ ô cuối về đầu"),
+    (32, "Đảo chiều theo vị trí túi đồ"),
+    (64, "Một món mỗi lần cuộn"),
     (128, "Nhật ký gỡ lỗi"),
 ];
 
@@ -857,15 +870,18 @@ fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
     }
     if shelf == Shelf::Mods {
         let selection = horizon_client::mod_list::ModList::load(home);
-        #[cfg(target_os="ios")]
+        #[cfg(target_os = "ios")]
         {
             let extras = horizon_client::extras::Extras::load(home);
             let bits = extras.local_tools;
             if let Some(profile) = extras.diamond_mouse {
                 for (mask, title) in MOUSE_OPTIONS {
                     items.push(Local {
-                        file: String::new(), title: format!("Mouse Tweaks · {title}"),
-                        about: "Diamond · iOS".into(), entry: None, native: false,
+                        file: String::new(),
+                        title: format!("Mouse Tweaks · {title}"),
+                        about: "Diamond · iOS".into(),
+                        entry: None,
+                        native: false,
                         mod_id: Some(format!("diamond:{mask}")),
                         enabled: match mask {
                             0 => extras.mouse_tweaks,
@@ -877,18 +893,26 @@ fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
             }
             for &(id, mask, description) in crate::ha_launcher::portable::BUILTIN_HUD {
                 items.push(Local {
-                    file: String::new(), title: id.replace('_', " "),
+                    file: String::new(),
+                    title: id.replace('_', " "),
                     about: format!("Starling · {description}"),
-                    entry: None, mod_id: Some(id.to_owned()), native: false,
+                    entry: None,
+                    mod_id: Some(id.to_owned()),
+                    native: false,
                     enabled: bits & mask != 0,
                 });
             }
-            for (id,mask,description) in crate::ha_launcher::portable::switches() {
-                if (extras.installed_tools | bits) & mask == 0 { continue; }
+            for (id, mask, description) in crate::ha_launcher::portable::switches() {
+                if (extras.installed_tools | bits) & mask == 0 {
+                    continue;
+                }
                 items.push(Local {
-                    file: String::new(), title: id.replace('_'," "),
+                    file: String::new(),
+                    title: id.replace('_', " "),
                     about: format!("iOS · Hỗ trợ một phần: {description}"),
-                    entry: None, mod_id: Some(id.to_owned()), native: false,
+                    entry: None,
+                    mod_id: Some(id.to_owned()),
+                    native: false,
                     enabled: bits & mask != 0,
                 });
             }
@@ -1084,9 +1108,12 @@ fn plate(ui: &mut Ui<'_>, rect: [f32; 4], text: &str, lit: bool) {
         (color::raised(), color::text())
     };
     ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0, fill);
-    if ui.cursor.0 >= rect[0] && ui.cursor.0 < rect[0]+rect[2]
-        && ui.cursor.1 >= rect[1] && ui.cursor.1 < rect[1]+rect[3] {
-        ui.border(rect[0],rect[1],rect[2],rect[3],10.,color::ACCENT);
+    if ui.cursor.0 >= rect[0]
+        && ui.cursor.0 < rect[0] + rect[2]
+        && ui.cursor.1 >= rect[1]
+        && ui.cursor.1 < rect[1] + rect[3]
+    {
+        ui.border(rect[0], rect[1], rect[2], rect[3], 10., color::ACCENT);
     }
     label(ui, rect, ink, text);
 }
@@ -1107,11 +1134,15 @@ fn button(
 /// What to do next, after an install.
 fn done_notice(done: Done, title: &str) -> String {
     match done {
-        Done::NativeMod if cfg!(target_os = "ios") => format!("{title}: check its switch in Options > Mods."),
+        Done::NativeMod if cfg!(target_os = "ios") => {
+            format!("{title}: check its switch in Options > Mods.")
+        }
         Done::NativeMod => {
             format!("{title} is in. Close this and press Compile on its row to play with it.")
         }
-        Done::ContentMod if cfg!(target_os = "ios") => format!("{title} · Đã cài. Đóng Catalog để áp dụng. Mod thêm khối, vật phẩm hoặc địa hình cần mở lại game."),
+        Done::ContentMod if cfg!(target_os = "ios") => format!(
+            "{title} · Đã cài. Đóng Catalog để áp dụng. Mod thêm khối, vật phẩm hoặc địa hình cần mở lại game."
+        ),
         Done::ContentMod => format!("{title} is in. It loads the next time you start the game."),
         Done::ResourcePack => format!("{title} is in. Turn it on in Options > Resource Packs."),
         Done::ShaderPack => format!("{title} is in. Choose it on the Shader Packs page."),
@@ -1494,7 +1525,10 @@ fn draw_local_list(
         ];
         let index = card.local.iter().position(|l| l == item).unwrap_or(i);
         let (word, act) = if item.file.is_empty() {
-            (if item.enabled { "Turn off" } else { "Turn on" }, Act::ToggleLocalMod(index))
+            (
+                if item.enabled { "Turn off" } else { "Turn on" },
+                Act::ToggleLocalMod(index),
+            )
         } else {
             ("Remove", Act::RemoveLocal(index))
         };
@@ -1579,8 +1613,12 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
         10.0,
         color::raised(),
     );
-    if card.typing || (ui.cursor.0 >= search[0] && ui.cursor.0 < search[0]+search[2]
-        && ui.cursor.1 >= search[1] && ui.cursor.1 < search[1]+search[3]) {
+    if card.typing
+        || (ui.cursor.0 >= search[0]
+            && ui.cursor.0 < search[0] + search[2]
+            && ui.cursor.1 >= search[1]
+            && ui.cursor.1 < search[1] + search[3])
+    {
         ui.border(
             search[0],
             search[1],
@@ -1839,7 +1877,9 @@ impl Game<'_> {
         // Synthetic rows have no file. Removing them deactivates the implementation.
         #[cfg(target_os = "ios")]
         if item.file.is_empty() && item.entry.is_none() && item.mod_id.is_some() {
-            if item.enabled { self.toggle_local_mod(&item); }
+            if item.enabled {
+                self.toggle_local_mod(&item);
+            }
             return;
         }
         let busy = self
@@ -1897,12 +1937,18 @@ impl Game<'_> {
         let Some(id) = &item.mod_id else {
             return;
         };
-        #[cfg(target_os="ios")]
+        #[cfg(target_os = "ios")]
         if !item.native {
-            if item.file.is_empty() && let Some(mask) = id.strip_prefix("diamond:").and_then(|m| m.parse::<u8>().ok()) {
+            if item.file.is_empty()
+                && let Some(mask) = id
+                    .strip_prefix("diamond:")
+                    .and_then(|m| m.parse::<u8>().ok())
+            {
                 let home = Self::game_dir();
-                if let Err(err) = crate::ha_launcher::portable::mouse_change(&home,Some((mask,!item.enabled))) {
-                    self.catalog.notice = Some((err,true));
+                if let Err(err) =
+                    crate::ha_launcher::portable::mouse_change(&home, Some((mask, !item.enabled)))
+                {
+                    self.catalog.notice = Some((err, true));
                     return;
                 }
                 let saved = horizon_client::extras::Extras::load(&home);
@@ -1913,17 +1959,33 @@ impl Game<'_> {
                 self.refresh_installed();
                 return;
             }
-            let Some(mask) = crate::ha_launcher::portable::fallback(id) else {return};
-            if let Err(e) = crate::ha_launcher::portable::set_tool(&Self::game_dir(),mask,!item.enabled) {
-                self.catalog.notice = Some((e,true));
+            let Some(mask) = crate::ha_launcher::portable::fallback(id) else {
+                return;
+            };
+            if let Err(e) =
+                crate::ha_launcher::portable::set_tool(&Self::game_dir(), mask, !item.enabled)
+            {
+                self.catalog.notice = Some((e, true));
                 return;
             }
             self.settings.extras.installed_tools |= mask;
-            if item.enabled { self.settings.extras.local_tools &= !mask; }
-            else { self.settings.extras.local_tools |= mask; }
-            self.mobile.controls.local_sprint = self.settings.extras.local_tools & horizon_client::extras::local::TOGGLE_SPRINT != 0;
+            if item.enabled {
+                self.settings.extras.local_tools &= !mask;
+            } else {
+                self.settings.extras.local_tools |= mask;
+            }
+            self.mobile.controls.local_sprint = self.settings.extras.local_tools
+                & horizon_client::extras::local::TOGGLE_SPRINT
+                != 0;
             self.refresh_installed();
-            self.catalog.notice = Some((format!("{} · {}",item.title,if item.enabled {"Tắt"} else {"Bật"}),false));
+            self.catalog.notice = Some((
+                format!(
+                    "{} · {}",
+                    item.title,
+                    if item.enabled { "Tắt" } else { "Bật" }
+                ),
+                false,
+            ));
             return;
         }
         if item.enabled {
@@ -1936,7 +1998,14 @@ impl Game<'_> {
         self.settings.mods.save(&Self::game_dir());
         self.sync_native_switches();
         self.refresh_mods_page(None);
-        self.catalog.notice = Some((format!("{} · {}",item.title,if item.enabled {"Off"} else {"On"}),false));
+        self.catalog.notice = Some((
+            format!(
+                "{} · {}",
+                item.title,
+                if item.enabled { "Off" } else { "On" }
+            ),
+            false,
+        ));
         self.refresh_installed();
     }
 
@@ -2332,7 +2401,9 @@ impl Game<'_> {
                         self.refresh_mods_page(None);
                         // Downloads can finish after the player closed the catalog.
                         #[cfg(target_os = "ios")]
-                        if !self.catalog.shown { self.switch_mods(true); }
+                        if !self.catalog.shown {
+                            self.switch_mods(true);
+                        }
                     }
                 }
                 self.refresh_installed();
@@ -2365,7 +2436,7 @@ impl Game<'_> {
         let title = project.title.clone();
         // Native catalog entries select local features only. Do not install an
         // unusable source archive and label the download as a working mod.
-        #[cfg(target_os="ios")]
+        #[cfg(target_os = "ios")]
         if starling_catalog::is_native_mod(&project) {
             let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
             state.installing = None;
@@ -2376,22 +2447,34 @@ impl Game<'_> {
                 self.settings.mods.disabled.remove(id);
                 self.settings.mods.enabled.insert(id.to_owned());
                 self.settings.mods.save(&home);
-                card.notice = Some((format!("{title} · Đã bật · Installed → Off"),false));
+                card.notice = Some((format!("{title} · Đã bật · Installed → Off"), false));
                 self.sync_native_switches();
                 self.refresh_installed();
             } else if let Some(mask) = crate::ha_launcher::portable::fallback(id) {
-                let description = crate::ha_launcher::portable::description(id,true).unwrap_or(id);
-                card.notice = Some(match crate::ha_launcher::portable::set_tool(&home,mask,true) {
-                    Ok(()) => {
-                        self.settings.extras.installed_tools |= mask;
-                        self.settings.extras.local_tools |= mask;
-                        self.mobile.controls.local_sprint = self.settings.extras.local_tools & horizon_client::extras::local::TOGGLE_SPRINT != 0;
-                        (format!("{title} · Đã bật một phần: {description}. Tắt trong Installed."),false)
-                    }
-                    Err(error) => (error,true),
-                });
+                let description = crate::ha_launcher::portable::description(id, true).unwrap_or(id);
+                card.notice = Some(
+                    match crate::ha_launcher::portable::set_tool(&home, mask, true) {
+                        Ok(()) => {
+                            self.settings.extras.installed_tools |= mask;
+                            self.settings.extras.local_tools |= mask;
+                            self.mobile.controls.local_sprint = self.settings.extras.local_tools
+                                & horizon_client::extras::local::TOGGLE_SPRINT
+                                != 0;
+                            (
+                                format!(
+                                    "{title} · Đã bật một phần: {description}. Tắt trong Installed."
+                                ),
+                                false,
+                            )
+                        }
+                        Err(error) => (error, true),
+                    },
+                );
             } else {
-                card.notice = Some((format!("{title} · Chưa hỗ trợ trong bản iOS này. Không tải mã native."),true));
+                card.notice = Some((
+                    format!("{title} · Chưa hỗ trợ trong bản iOS này. Không tải mã native."),
+                    true,
+                ));
             }
             return;
         }
@@ -2451,8 +2534,7 @@ impl Game<'_> {
         // same units and the same atlas space as this screen's.
         {
             let atlas = &self.gui.atlas;
-            let mut art =
-                horizon_client::android_control_theme::Ui::new(atlas, batch, pointer);
+            let mut art = horizon_client::android_control_theme::Ui::new(atlas, batch, pointer);
             art.set_clip(Some([0.0, HEAD_H, w, (h - HEAD_H - FOOT_H).max(0.0)]));
             for (key, [x, y, pw, ph]) in &pictures {
                 let Some(Picture::Ready(pixels)) = shared.pictures.get(key) else {
@@ -2492,10 +2574,11 @@ impl Game<'_> {
         }
         let mouse = ui.cursor;
         ui.finish();
-        let hovered = drawn.iter().find(|(r,_)| mouse.0 >= r[0] && mouse.0 < r[0]+r[2]
-            && mouse.1 >= r[1] && mouse.1 < r[1]+r[3]);
+        let hovered = drawn.iter().find(|(r, _)| {
+            mouse.0 >= r[0] && mouse.0 < r[0] + r[2] && mouse.1 >= r[1] && mouse.1 < r[1] + r[3]
+        });
         use horizon_client::widgets::{Cursor, request_cursor};
-        request_cursor(match hovered.map(|(_,a)| a) {
+        request_cursor(match hovered.map(|(_, a)| a) {
             Some(Act::Search) => Cursor::Ibeam,
             Some(_) => Cursor::PointingHand,
             None => Cursor::Arrow,

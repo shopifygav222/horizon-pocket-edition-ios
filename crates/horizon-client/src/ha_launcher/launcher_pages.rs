@@ -5,15 +5,15 @@ use crate::ha_launcher::client::{
     osk::Output,
     ui_theme::{Icon, color},
 };
-#[path = "display_settings.rs"]
-mod display_settings;
 #[path = "desktop_home.rs"]
 mod desktop_home;
+#[path = "display_settings.rs"]
+mod display_settings;
+#[path = "log_console.rs"]
+pub(super) mod log_console;
 #[cfg(target_os = "ios")]
 #[path = "play_info.rs"]
 mod play_info;
-#[path = "log_console.rs"]
-pub(super) mod log_console;
 use crate::ha_launcher::game::Renderer;
 use std::sync::atomic::Ordering;
 use winit::{
@@ -32,7 +32,7 @@ static CURSOR_RESULT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8:
 #[cfg(target_os = "ios")]
 static MOTION_IMPORT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-#[cfg(target_os="ios")]
+#[cfg(target_os = "ios")]
 use crate::ha_launcher::portable::import_motion;
 
 // Read once per launch, outside the game UI. Removing the file restores defaults.
@@ -45,7 +45,15 @@ fn live_colors(light: bool) -> Option<(u32, u32)> {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Reading {
-    Hp, Food, Saturation, Speed, Fps, Day, Sunset, Dawn, Clock,
+    Hp,
+    Food,
+    Saturation,
+    Speed,
+    Fps,
+    Day,
+    Sunset,
+    Dawn,
+    Clock,
 }
 
 #[cfg(target_os = "ios")]
@@ -73,7 +81,9 @@ pub(crate) struct Widget {
 #[cfg(target_os = "ios")]
 impl Widget {
     pub(crate) fn tint(&self, value: i32) -> Option<u32> {
-        if self.below.is_some_and(|limit| value >= limit) { return None; }
+        if self.below.is_some_and(|limit| value >= limit) {
+            return None;
+        }
         match self.script.as_ref().and_then(|s| s.run(value)) {
             Some(1) => Some(0xffffcc55),
             Some(2) => Some(0xffff5555),
@@ -138,49 +148,73 @@ fn live_ui() -> Option<&'static LiveUi> {
         Some((rgb(&p.accent)?, rgb(&p.on_accent)?))
     }
     static COLORS: std::sync::OnceLock<Option<LiveUi>> = std::sync::OnceLock::new();
-    COLORS.get_or_init(|| {
-        let path = std::path::PathBuf::from(std::env::var_os("HOME")?)
-            .join("Documents/StarlingUI.json");
-        if !path.symlink_metadata().ok()?.is_file() {
-            return None;
-        }
-        let mut data = Vec::new();
-        std::fs::File::open(path).ok()?.take(4097).read_to_end(&mut data).ok()?;
-        if data.len() > 4096 {
-            return None;
-        }
-        let theme: Theme = serde_json::from_slice(&data).ok()?;
-        if theme.version != 1 {
-            return None;
-        }
-        let parse = |code: Option<Vec<u8>>| {
-            code.as_deref().and_then(horizon_mod_package::live_layout::Margin::parse)
-        };
-        let widgets = theme.widgets.unwrap_or_default().into_iter().take(6).filter_map(|w| {
-            if w.label.is_empty() || w.label.chars().count() > 16
-                || w.label.chars().any(|c| c.is_control() || c == '§') { return None; }
-            let hex = w.color.strip_prefix('#')?;
-            if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
-            Some(Widget {
-                source: w.source, label: w.label, right: w.right, below: w.below,
-                color: 0xff00_0000 | u32::from_str_radix(hex, 16).ok()?,
-                script: parse(w.script),
+    COLORS
+        .get_or_init(|| {
+            let path = std::path::PathBuf::from(std::env::var_os("HOME")?)
+                .join("Documents/StarlingUI.json");
+            if !path.symlink_metadata().ok()?.is_file() {
+                return None;
+            }
+            let mut data = Vec::new();
+            std::fs::File::open(path)
+                .ok()?
+                .take(4097)
+                .read_to_end(&mut data)
+                .ok()?;
+            if data.len() > 4096 {
+                return None;
+            }
+            let theme: Theme = serde_json::from_slice(&data).ok()?;
+            if theme.version != 1 {
+                return None;
+            }
+            let parse = |code: Option<Vec<u8>>| {
+                code.as_deref()
+                    .and_then(horizon_mod_package::live_layout::Margin::parse)
+            };
+            let widgets = theme
+                .widgets
+                .unwrap_or_default()
+                .into_iter()
+                .take(6)
+                .filter_map(|w| {
+                    if w.label.is_empty()
+                        || w.label.chars().count() > 16
+                        || w.label.chars().any(|c| c.is_control() || c == '§')
+                    {
+                        return None;
+                    }
+                    let hex = w.color.strip_prefix('#')?;
+                    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return None;
+                    }
+                    Some(Widget {
+                        source: w.source,
+                        label: w.label,
+                        right: w.right,
+                        below: w.below,
+                        color: 0xff00_0000 | u32::from_str_radix(hex, 16).ok()?,
+                        script: parse(w.script),
+                    })
+                })
+                .collect();
+            Some(LiveUi {
+                widgets,
+                button: parse(theme.button_wasm),
+                hp: parse(theme.hp_wasm),
+                fps: parse(theme.fps_wasm),
+                colors: [pair(&theme.dark)?, pair(&theme.light)?],
+                responsive: parse(theme.margin_wasm),
+                backgrounds: [
+                    theme.dark.background.as_deref().and_then(rgb),
+                    theme.light.background.as_deref().and_then(rgb),
+                ],
+                radius: theme.radius,
+                margin: theme.margin,
+                slide: theme.slide,
             })
-        }).collect();
-        Some(LiveUi {
-            widgets,
-            button: parse(theme.button_wasm),
-            hp: parse(theme.hp_wasm),
-            fps: parse(theme.fps_wasm),
-            colors: [pair(&theme.dark)?, pair(&theme.light)?],
-            responsive: parse(theme.margin_wasm),
-            backgrounds: [theme.dark.background.as_deref().and_then(rgb),
-                          theme.light.background.as_deref().and_then(rgb)],
-            radius: theme.radius,
-            margin: theme.margin,
-            slide: theme.slide,
         })
-    }).as_ref()
+        .as_ref()
 }
 
 /// Optional indicators only: never replace the actual readings or vanilla warnings.
@@ -308,7 +342,8 @@ impl Default for AnimState {
             last_has_modal: false,
             nav_pill_y: 62.0,
             target_nav_y: 62.0,
-            pop_time: 1., modal_time: 1.,
+            pop_time: 1.,
+            modal_time: 1.,
             page_fade: 1.0,
             page_slide: 0.0,
             progress_smooth: 0.0,
@@ -327,7 +362,9 @@ impl Default for AnimState {
 
 // Same hzl-pop as launcher/src/motion.rs, using the shared CSS curve evaluator.
 const PC_POP: horizon_theme::Motion = horizon_theme::Motion {
-    name: "pop", ms: 200, curve: [0.2, 0.7, 0.2, 1.],
+    name: "pop",
+    ms: 200,
+    curve: [0.2, 0.7, 0.2, 1.],
 };
 
 impl AnimState {
@@ -378,7 +415,11 @@ impl AnimState {
             self.last_category = category;
             self.pop_time = 0.;
             self.page_fade = 0.0;
-            self.page_slide = if category == SettingsCategory::Overview { -14.0 } else { 18.0 };
+            self.page_slide = if category == SettingsCategory::Overview {
+                -14.0
+            } else {
+                18.0
+            };
         }
         if modal_changed && has_modal {
             self.modal_time = 0.;
@@ -394,9 +435,13 @@ impl AnimState {
         };
 
         #[cfg(target_os = "ios")]
-        let dt = dt * match horizon_gamecontroller::pocket::ui(2, None) {
-            1 => 1.7, 2 => 0.6, 3 => 1000.0, _ => 1.0,
-        };
+        let dt = dt
+            * match horizon_gamecontroller::pocket::ui(2, None) {
+                1 => 1.7,
+                2 => 0.6,
+                3 => 1000.0,
+                _ => 1.0,
+            };
         let speed = 1.0 - (-17.0 * dt).exp();
         self.nav_pill_y += (target_nav_y - self.nav_pill_y) * (dt * 18.0).min(1.0);
         if desktop {
@@ -404,7 +449,11 @@ impl AnimState {
             self.page_fade = PC_POP.ease(self.pop_time);
             self.page_slide = 6. * (1. - self.page_fade);
             self.modal_time = (self.modal_time + dt / PC_POP.secs()).min(1.);
-            self.modal_anim = if has_modal { PC_POP.ease(self.modal_time) } else { 0. };
+            self.modal_anim = if has_modal {
+                PC_POP.ease(self.modal_time)
+            } else {
+                0.
+            };
         } else {
             self.pop_time = 1.;
             self.modal_time = 1.;
@@ -496,7 +545,7 @@ pub(super) enum Action {
     Logs,
     RecordPerformance,
     ExportPerformance,
-    #[cfg(target_os="ios")]
+    #[cfg(target_os = "ios")]
     SupportInbox,
     ExportDiagnostics,
     Account,
@@ -709,9 +758,14 @@ pub(super) fn button(
 ) {
     let radius = (rect[3] * 0.42).clamp(10.0, 22.0);
     #[cfg(target_os = "ios")]
-    let radius = live_ui().and_then(|v| {
-        v.button.as_ref().and_then(|p| p.run(rect[3] as i32)).or_else(|| v.radius.map(i32::from))
-    }).map_or(radius, |r| (r.clamp(0, 22) as f32).min(rect[3] * 0.5));
+    let radius = live_ui()
+        .and_then(|v| {
+            v.button
+                .as_ref()
+                .and_then(|p| p.run(rect[3] as i32))
+                .or_else(|| v.radius.map(i32::from))
+        })
+        .map_or(radius, |r| (r.clamp(0, 22) as f32).min(rect[3] * 0.5));
     button_rounded(ui, targets, rect, label, action, accent, radius);
 }
 
@@ -809,7 +863,13 @@ fn toggle(
         x,
         y + (h - 20.0) * 0.5,
         if on { my3_accent() } else { my3_muted() },
-        if ui.launcher_vi { if on { "Bật" } else { "Tắt" } } else if on { "Enabled" } else { "Off" },
+        if ui.launcher_vi {
+            if on { "Bật" } else { "Tắt" }
+        } else if on {
+            "Enabled"
+        } else {
+            "Off"
+        },
     );
     let progress = SWITCH_PRESS.with(|press| match press.get() {
         Some((a, t)) if a == action => horizon_theme::QUICK.ease(t),
@@ -959,7 +1019,14 @@ fn draw_setting_card(
             let bw = 176.0f32.min(w * 0.44);
             let rect = [x + w - bw - 14.0, y + (h - 38.0) * 0.5, bw, 38.0];
             list_targets.push((rect, action));
-            button(ui, targets, rect, crate::ha_launcher::vi::label(vi, label), action, accent);
+            button(
+                ui,
+                targets,
+                rect,
+                crate::ha_launcher::vi::label(vi, label),
+                action,
+                accent,
+            );
         }
         SettingControl::TextField {
             label,
@@ -1391,11 +1458,15 @@ impl Launcher {
             self.renderer = Some(r);
             return Ok(());
         };
-        use crate::ha_launcher::client::ui_theme::{active_theme,set_active_theme};
+        use crate::ha_launcher::client::ui_theme::{active_theme, set_active_theme};
         let saved = self.catalog.config.desktop_shell.then(active_theme);
-        if let Some(t) = saved { set_active_theme(desktop_home::theme(t)); }
+        if let Some(t) = saved {
+            set_active_theme(desktop_home::theme(t));
+        }
         let result = self.draw_pages_with(&mut r, &gui);
-        if let Some(t) = saved { set_active_theme(t); }
+        if let Some(t) = saved {
+            set_active_theme(t);
+        }
         self.renderer = Some(r);
         self.gui = Some(gui);
         result
@@ -1440,7 +1511,8 @@ impl Launcher {
         let profile = self.catalog.config.profile as usize;
         if self.language_profile.map(|v| v.0) != Some(profile) {
             let home = self.catalog.config.game_home(&self.home);
-            let opts = crate::ha_launcher::client::settings::Settings::load(&home.join("options.txt"));
+            let opts =
+                crate::ha_launcher::client::settings::Settings::load(&home.join("options.txt"));
             self.language_profile = Some((profile, opts.language == "vi_vn"));
         }
         ui.launcher_vi = self.language_profile.is_some_and(|v| v.1);
@@ -1459,13 +1531,21 @@ impl Launcher {
         let desktop = self.catalog.config.desktop_shell;
         let glass = desktop && w >= 520. && h >= 300.;
         SWITCH_PRESS.with(|press| {
-            let active = self.feedback.filter(|(_, start)| glass && !desktop_home::still()
-                && start.elapsed() < PC_POP.duration());
-            press.set(active.map(|(action, start)| (action,
-                (start.elapsed().as_secs_f32() / PC_POP.secs()).min(1.))));
+            let active = self.feedback.filter(|(_, start)| {
+                glass && !desktop_home::still() && start.elapsed() < PC_POP.duration()
+            });
+            press.set(active.map(|(action, start)| {
+                (
+                    action,
+                    (start.elapsed().as_secs_f32() / PC_POP.secs()).min(1.),
+                )
+            }));
         });
-        let glass_home = glass && self.catalog.page == Page::Play
-            && !self.launching && self.worker.is_none() && !(self.catalog.downloading.is_some() && self.catalog.busy());
+        let glass_home = glass
+            && self.catalog.page == Page::Play
+            && !self.launching
+            && self.worker.is_none()
+            && !(self.catalog.downloading.is_some() && self.catalog.busy());
         #[cfg(target_os = "ios")]
         let active_th = {
             let mut theme = active_th;
@@ -1475,9 +1555,16 @@ impl Launcher {
             }
             theme
         };
-        if !glass { ui.draw_theme_background(0.0, 0.0, w, h, &active_th); }
-        let sidebar_w = if desktop { (w * 0.21).clamp(126., 206.) }
-            else if w < 560.0 { 136.0 } else { 184.0 };
+        if !glass {
+            ui.draw_theme_background(0.0, 0.0, w, h, &active_th);
+        }
+        let sidebar_w = if desktop {
+            (w * 0.21).clamp(126., 206.)
+        } else if w < 560.0 {
+            136.0
+        } else {
+            184.0
+        };
         if desktop && !glass {
             // Horizon PC Night: full-height plate, edge stroke, compact selected rows.
             ui.rounded(0., 0., sidebar_w, h, 0., my3_surface());
@@ -1491,95 +1578,106 @@ impl Launcher {
             .clone()
             .unwrap_or_else(|| self.catalog.config.name.clone());
         if !glass {
-        ui.horizon_logo(18.0, 12.0, 28.0);
-        let account_text_w = ui.measure(Face::Medium, 13.5, &account_name).min(136.0);
-        let pill_w = (account_text_w + 64.0).clamp(114.0, 204.0);
-        let pill_x = (w - 18.0 - pill_w).max(190.0);
-        let pill_y = 11.0;
-        let pill_h = 36.0;
+            ui.horizon_logo(18.0, 12.0, 28.0);
+            let account_text_w = ui.measure(Face::Medium, 13.5, &account_name).min(136.0);
+            let pill_w = (account_text_w + 64.0).clamp(114.0, 204.0);
+            let pill_x = (w - 18.0 - pill_w).max(190.0);
+            let pill_y = 11.0;
+            let pill_h = 36.0;
 
-        let eq_btn_rect = [pill_x - 44.0, pill_y, 36.0, pill_h];
-        ui.rounded(
-            eq_btn_rect[0],
-            eq_btn_rect[1],
-            eq_btn_rect[2],
-            eq_btn_rect[3],
-            pill_h * 0.5,
-            my3_surface(),
-        );
-        ui.border(
-            eq_btn_rect[0],
-            eq_btn_rect[1],
-            eq_btn_rect[2],
-            eq_btn_rect[3],
-            pill_h * 0.5,
-            my3_border(),
-        );
-        ui.icon(
-            Icon::MenuEquals,
-            eq_btn_rect[0] + 9.0,
-            eq_btn_rect[1] + 9.0,
-            18.0,
-            my3_accent(),
-        );
-        self.targets.push((eq_btn_rect, Action::OpenControlEditor));
-
-        let brand_w = (eq_btn_rect[0] - 66.0).max(70.0);
-        ui.text(Face::SemiBold, 16.0, 54.0, 10.0, my3_text(), if cfg!(target_os = "ios") { "Starling iOS" } else { "Starling" });
-        let fitted_version = ui.fit_text(Face::Regular, 11.0, &self.app_version, brand_w);
-        ui.text(
-            Face::Regular,
-            11.0,
-            54.0,
-            30.0,
-            my3_muted(),
-            &fitted_version,
-        );
-
-        // Top-right Account Selector Pill with circular avatar head, username, and chevron.
-        ui.rounded(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, my3_surface());
-        ui.border(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, my3_border());
-        ui.avatar_head_2d(pill_x + 6.0, pill_y + 4.0, 28.0, &account_name);
-        if self.login.signed_in {
-            ui.rounded(pill_x + 26.0, pill_y + 24.0, 9.0, 9.0, 4.5, my3_bg());
+            let eq_btn_rect = [pill_x - 44.0, pill_y, 36.0, pill_h];
             ui.rounded(
-                pill_x + 27.0,
-                pill_y + 25.0,
-                7.0,
-                7.0,
-                3.5,
-                color::hex(0x59D98E, 255),
+                eq_btn_rect[0],
+                eq_btn_rect[1],
+                eq_btn_rect[2],
+                eq_btn_rect[3],
+                pill_h * 0.5,
+                my3_surface(),
             );
-        }
-        let fitted_acct = ui.fit_text(Face::Medium, 13.5, &account_name, pill_w - 62.0);
-        ui.text(
-            Face::Medium,
-            13.5,
-            pill_x + 37.0,
-            pill_y + 8.0,
-            my3_text(),
-            &fitted_acct,
-        );
-        ui.icon(
-            Icon::ChevronDown,
-            pill_x + pill_w - 22.0,
-            pill_y + 12.0,
-            12.0,
-            my3_muted(),
-        );
-        self.targets
-            .push(([pill_x, pill_y, pill_w, pill_h], Action::Account));
+            ui.border(
+                eq_btn_rect[0],
+                eq_btn_rect[1],
+                eq_btn_rect[2],
+                eq_btn_rect[3],
+                pill_h * 0.5,
+                my3_border(),
+            );
+            ui.icon(
+                Icon::MenuEquals,
+                eq_btn_rect[0] + 9.0,
+                eq_btn_rect[1] + 9.0,
+                18.0,
+                my3_accent(),
+            );
+            self.targets.push((eq_btn_rect, Action::OpenControlEditor));
 
-        // ---- Left Vertical Navigation Rail + Smooth Gliding Active Pill ----
+            let brand_w = (eq_btn_rect[0] - 66.0).max(70.0);
+            ui.text(
+                Face::SemiBold,
+                16.0,
+                54.0,
+                10.0,
+                my3_text(),
+                if cfg!(target_os = "ios") {
+                    "Starling iOS"
+                } else {
+                    "Starling"
+                },
+            );
+            let fitted_version = ui.fit_text(Face::Regular, 11.0, &self.app_version, brand_w);
+            ui.text(
+                Face::Regular,
+                11.0,
+                54.0,
+                30.0,
+                my3_muted(),
+                &fitted_version,
+            );
 
-        ui.rounded(
-            sidebar_w,
-            56.0,
-            1.0,
-            (h - 68.0).max(10.0),
-            0.0,
-            my3_border(),
-        );
+            // Top-right Account Selector Pill with circular avatar head, username, and chevron.
+            ui.rounded(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, my3_surface());
+            ui.border(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, my3_border());
+            ui.avatar_head_2d(pill_x + 6.0, pill_y + 4.0, 28.0, &account_name);
+            if self.login.signed_in {
+                ui.rounded(pill_x + 26.0, pill_y + 24.0, 9.0, 9.0, 4.5, my3_bg());
+                ui.rounded(
+                    pill_x + 27.0,
+                    pill_y + 25.0,
+                    7.0,
+                    7.0,
+                    3.5,
+                    color::hex(0x59D98E, 255),
+                );
+            }
+            let fitted_acct = ui.fit_text(Face::Medium, 13.5, &account_name, pill_w - 62.0);
+            ui.text(
+                Face::Medium,
+                13.5,
+                pill_x + 37.0,
+                pill_y + 8.0,
+                my3_text(),
+                &fitted_acct,
+            );
+            ui.icon(
+                Icon::ChevronDown,
+                pill_x + pill_w - 22.0,
+                pill_y + 12.0,
+                12.0,
+                my3_muted(),
+            );
+            self.targets
+                .push(([pill_x, pill_y, pill_w, pill_h], Action::Account));
+
+            // ---- Left Vertical Navigation Rail + Smooth Gliding Active Pill ----
+
+            ui.rounded(
+                sidebar_w,
+                56.0,
+                1.0,
+                (h - 68.0).max(10.0),
+                0.0,
+                my3_border(),
+            );
         }
         let nav_start_y = 62.0;
         let nav_step = ((h - nav_start_y - 14.0) / Page::ALL.len() as f32).clamp(26.0, 48.0);
@@ -1589,7 +1687,8 @@ impl Launcher {
             .position(|p| *p == self.catalog.page)
             .unwrap_or(0);
         let target_nav_y = nav_start_y + selected_idx as f32 * nav_step;
-        let has_any_modal = self.diagnostics_modal_open || self.catalog.project_modal.is_some()
+        let has_any_modal = self.diagnostics_modal_open
+            || self.catalog.project_modal.is_some()
             || self.catalog.fm_modal.is_some()
             || self.chooser.is_some()
             || self.login.visible
@@ -1605,56 +1704,66 @@ impl Launcher {
         );
 
         if !glass {
-        // Draw gliding MY3 active indicator pill
-        ui.rounded(
-            10.0,
-            self.anim.nav_pill_y,
-            sidebar_w - 20.0,
-            nav_h,
-            if desktop { 4.0 } else { nav_h * 0.5 },
-            my3_nav_active(),
-        );
+            // Draw gliding MY3 active indicator pill
+            ui.rounded(
+                10.0,
+                self.anim.nav_pill_y,
+                sidebar_w - 20.0,
+                nav_h,
+                if desktop { 4.0 } else { nav_h * 0.5 },
+                my3_nav_active(),
+            );
 
-        for (i, page) in Page::ALL.iter().enumerate() {
-            let nx = 10.0;
-            let ny = nav_start_y + i as f32 * nav_step;
-            let nw = sidebar_w - 20.0;
-            let selected = *page == self.catalog.page;
-            if desktop && selected {
-                ui.rounded(nx, ny + 5., 3., nav_h - 10., 1., my3_accent());
+            for (i, page) in Page::ALL.iter().enumerate() {
+                let nx = 10.0;
+                let ny = nav_start_y + i as f32 * nav_step;
+                let nw = sidebar_w - 20.0;
+                let selected = *page == self.catalog.page;
+                if desktop && selected {
+                    ui.rounded(nx, ny + 5., 3., nav_h - 10., 1., my3_accent());
+                }
+                let fg = if selected { my3_accent() } else { my3_muted() };
+                ui.icon(
+                    page_icon(*page),
+                    nx + 14.0,
+                    ny + (nav_h - 17.0) * 0.5,
+                    17.0,
+                    fg,
+                );
+                let label = ui.fit_text(Face::Medium, 13.5, tr(page.name()), nw - 42.0);
+                ui.text(
+                    Face::Medium,
+                    13.5,
+                    nx + 39.0,
+                    ny + (nav_h - 19.0) * 0.5,
+                    fg,
+                    &label,
+                );
+                self.targets
+                    .push(([nx, ny, nw, nav_h], Action::Page(*page)));
             }
-            let fg = if selected { my3_accent() } else { my3_muted() };
-            ui.icon(
-                page_icon(*page),
-                nx + 14.0,
-                ny + (nav_h - 17.0) * 0.5,
-                17.0,
-                fg,
-            );
-            let label = ui.fit_text(Face::Medium, 13.5, tr(page.name()), nw - 42.0);
-            ui.text(
-                Face::Medium,
-                13.5,
-                nx + 39.0,
-                ny + (nav_h - 19.0) * 0.5,
-                fg,
-                &label,
-            );
-            self.targets
-                .push(([nx, ny, nw, nav_h], Action::Page(*page)));
-        }
-
         }
         // ---- Main Content Area (with smooth slide transition offset) ----
-        let (content_x,content_w) = if glass {
-            desktop_home::shell(&mut ui, &mut self.targets, &account_name,
-                self.catalog.config.profile, self.catalog.page, &self.app_version)
+        let (content_x, content_w) = if glass {
+            desktop_home::shell(
+                &mut ui,
+                &mut self.targets,
+                &account_name,
+                self.catalog.config.profile,
+                self.catalog.page,
+                &self.app_version,
+            )
         } else {
             let margin = 22.0;
             #[cfg(target_os = "ios")]
-            let margin = live_ui().and_then(|v| {
-                v.responsive.as_ref().and_then(|p| p.run(w as i32)).or_else(|| v.margin.map(i32::from))
-            }).map_or(margin, |m| m.clamp(10, 22) as f32);
+            let margin = live_ui()
+                .and_then(|v| {
+                    v.responsive
+                        .as_ref()
+                        .and_then(|p| p.run(w as i32))
+                        .or_else(|| v.margin.map(i32::from))
+                })
+                .map_or(margin, |m| m.clamp(10, 22) as f32);
             (sidebar_w + margin, (w - sidebar_w - 2. * margin).max(160.))
         };
         let compact = content_w < 430.0;
@@ -1681,7 +1790,8 @@ impl Launcher {
                 format!("Installing {}", self.catalog.downloading_title)
             };
             let sub_left = format!(
-                "Minecraft {} • {} • Profile {}", horizon_core::version::VERSION_ID,
+                "Minecraft {} • {} • Profile {}",
+                horizon_core::version::VERSION_ID,
                 source_id.label(),
                 self.catalog.config.profile + 1
             );
@@ -1749,7 +1859,8 @@ impl Launcher {
                 let paused = self.install_paused.load(Ordering::Relaxed);
                 self.install_transfer.observe(done_mib, paused);
                 let sub_left = format!(
-                    "Minecraft {} • Profile {}", horizon_core::version::VERSION_ID,
+                    "Minecraft {} • Profile {}",
+                    horizon_core::version::VERSION_ID,
                     self.catalog.config.profile + 1
                 );
                 let sub_right = format!(
@@ -1790,10 +1901,21 @@ impl Launcher {
             } else if glass_home {
                 self.list_targets.clear();
                 self.list_view = None;
-                desktop_home::draw(&mut ui, &mut self.targets, content_x, content_w, installed, slide_y);
+                desktop_home::draw(
+                    &mut ui,
+                    &mut self.targets,
+                    content_x,
+                    content_w,
+                    installed,
+                    slide_y,
+                );
             } else {
                 let card_y = 66.0 + slide_y;
-                let card_h = if desktop { (h - 174.).clamp(132., 312.) } else { (h - 178.0).clamp(220.0, 280.0) };
+                let card_h = if desktop {
+                    (h - 174.).clamp(132., 312.)
+                } else {
+                    (h - 178.0).clamp(220.0, 280.0)
+                };
                 let radius = if desktop { 6. } else { 20. };
                 ui.rounded(content_x, card_y, content_w, card_h, radius, my3_surface());
                 ui.border(content_x, card_y, content_w, card_h, radius, my3_border());
@@ -1804,7 +1926,9 @@ impl Launcher {
                     content_x + 22.0,
                     card_y + 18.0,
                     my3_text(),
-                    if desktop { "Minecraft Java Edition" } else if installed {
+                    if desktop {
+                        "Minecraft Java Edition"
+                    } else if installed {
                         tr("Ready to play")
                     } else if compact {
                         tr("Your Java worlds")
@@ -1814,25 +1938,65 @@ impl Launcher {
                 );
                 let show_info = cfg!(target_os = "ios") && !desktop && content_w >= 340.;
                 if !show_info || content_w >= 544. {
-                    let backend = if cfg!(target_os = "ios") { "Metal" } else { self.catalog.config.renderer.label() };
-                    let subtitle = format!("Minecraft {} • {} {} • {}", horizon_core::version::VERSION_ID,
-                        if vi { "Hồ sơ" } else { "Profile" }, self.catalog.config.profile + 1, backend);
-                    ui.text(Face::Regular,14.,content_x+22.,card_y+49.,my3_muted(),&subtitle);
+                    let backend = if cfg!(target_os = "ios") {
+                        "Metal"
+                    } else {
+                        self.catalog.config.renderer.label()
+                    };
+                    let subtitle = format!(
+                        "Minecraft {} • {} {} • {}",
+                        horizon_core::version::VERSION_ID,
+                        if vi { "Hồ sơ" } else { "Profile" },
+                        self.catalog.config.profile + 1,
+                        backend
+                    );
+                    ui.text(
+                        Face::Regular,
+                        14.,
+                        content_x + 22.,
+                        card_y + 49.,
+                        my3_muted(),
+                        &subtitle,
+                    );
                 }
                 #[cfg(target_os = "ios")]
                 if show_info {
-                    play_info::draw(&mut ui, &mut self.targets, [content_x,card_y,content_w,card_h]);
+                    play_info::draw(
+                        &mut ui,
+                        &mut self.targets,
+                        [content_x, card_y, content_w, card_h],
+                    );
                 }
 
                 if desktop && !self.launching && content_w >= 330.0 {
                     let cell = (content_w - 60.) / 3.;
-                    for (i, dest) in [Page::Installed, Page::Mods, Page::Packs].into_iter().enumerate() {
-                        let rect = [content_x + 22. + i as f32 * (cell + 8.), card_y + card_h - 54., cell, 36.];
-                        button_rounded(&mut ui, &mut self.targets, rect, tr(dest.name()), Action::Page(dest), false, 4.);
+                    for (i, dest) in [Page::Installed, Page::Mods, Page::Packs]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let rect = [
+                            content_x + 22. + i as f32 * (cell + 8.),
+                            card_y + card_h - 54.,
+                            cell,
+                            36.,
+                        ];
+                        button_rounded(
+                            &mut ui,
+                            &mut self.targets,
+                            rect,
+                            tr(dest.name()),
+                            Action::Page(dest),
+                            false,
+                            4.,
+                        );
                     }
                 }
                 let btn_y = (h - 92.0).max(card_y + card_h + 12.0);
-                let version_w = if cfg!(target_os = "ios") { (content_w * 0.30).min(116.) } else { 0. };
+                let version_w = if cfg!(target_os = "ios") {
+                    (content_w * 0.30).min(116.)
+                } else {
+                    0.
+                };
                 let profile_w = if content_w > 402. { 146. } else { 0. };
                 let play_w = (content_w - version_w - profile_w - 12.).clamp(1., 256.);
                 let is_launching = self.launching;
@@ -1876,21 +2040,52 @@ impl Launcher {
                 }
                 if version_w > 0. && !is_launching {
                     let x = content_x + play_w + 12.;
-                    button(&mut ui, &mut self.targets, [x, btn_y, version_w, 46.], "26.3 v", Action::Versions, false);
+                    button(
+                        &mut ui,
+                        &mut self.targets,
+                        [x, btn_y, version_w, 46.],
+                        "26.3 v",
+                        Action::Versions,
+                        false,
+                    );
                     if self.anim.versions_open {
                         let w = content_w.min(232.);
                         let x = x.min(content_x + content_w - w);
                         ui.rounded(x, btn_y - 96., w, 90., 12., my3_track());
-                        button(&mut ui, &mut self.targets, [x + 4., btn_y - 92., w - 8., 39.], "26.3", Action::Versions, true);
-                        ui.centered_fit(Face::SemiBold, 13., [x, btn_y - 51., w, 40.], my3_text(),
-                            if vi { "26.4 · Chưa hỗ trợ" } else { "26.4 · Not supported" });
+                        button(
+                            &mut ui,
+                            &mut self.targets,
+                            [x + 4., btn_y - 92., w - 8., 39.],
+                            "26.3",
+                            Action::Versions,
+                            true,
+                        );
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            13.,
+                            [x, btn_y - 51., w, 40.],
+                            my3_text(),
+                            if vi {
+                                "26.4 · Chưa hỗ trợ"
+                            } else {
+                                "26.4 · Not supported"
+                            },
+                        );
                     }
                 }
                 if profile_w > 0. && !is_launching {
                     button(
                         &mut ui,
                         &mut self.targets,
-                        [content_x + play_w + 12.0 + if version_w > 0. { version_w + 12. } else { 0. }, btn_y, 134.0, 46.0],
+                        [
+                            content_x
+                                + play_w
+                                + 12.0
+                                + if version_w > 0. { version_w + 12. } else { 0. },
+                            btn_y,
+                            134.0,
+                            46.0,
+                        ],
                         &format!("Profile {} v", self.catalog.config.profile + 1),
                         Action::Profile,
                         false,
@@ -2002,15 +2197,25 @@ impl Launcher {
             );
             let (label, import, quick) = (tr("Import file"), Action::Import(kind), false);
             #[cfg(target_os = "ios")]
-            let (label, import, quick) = if page == Page::Mods && self.catalog.config.mod_source
-                == crate::ha_launcher::shader_catalog::Origin::Horizon {
-                (if vi { "+ Cài mod" } else { "+ Install mod" }, Action::ImportMotion(None), true)
-            } else { (label, import, quick) };
+            let (label, import, quick) = if page == Page::Mods
+                && self.catalog.config.mod_source
+                    == crate::ha_launcher::shader_catalog::Origin::Horizon
+            {
+                (
+                    if vi { "+ Cài mod" } else { "+ Install mod" },
+                    Action::ImportMotion(None),
+                    true,
+                )
+            } else {
+                (label, import, quick)
+            };
             button(
                 &mut ui,
                 &mut self.targets,
                 [content_x + 122.0, sub_y, 114.0, 29.0],
-                label, import, quick,
+                label,
+                import,
+                quick,
             );
             if !compact {
                 let status_line = self.error.as_deref().unwrap_or(&self.catalog.status);
@@ -2036,9 +2241,11 @@ impl Launcher {
             {
                 let query = self.catalog.query.to_lowercase();
                 crate::ha_launcher::client::mod_list::launcher_rows()
-                    .iter().copied()
+                    .iter()
+                    .copied()
                     .filter(|(id, title, _)| {
-                        id.to_lowercase().contains(&query) || title.to_lowercase().replace('_', " ").contains(&query)
+                        id.to_lowercase().contains(&query)
+                            || title.to_lowercase().replace('_', " ").contains(&query)
                             || id.replace('_', "").contains(&query)
                     })
                     .collect()
@@ -2127,8 +2334,9 @@ impl Launcher {
                     .enriched_summaries
                     .get(*id)
                     .map_or(*description, String::as_str);
-                #[cfg(target_os="ios")]
-                let rich_desc = crate::ha_launcher::portable::description(id,vi).unwrap_or(rich_desc);
+                #[cfg(target_os = "ios")]
+                let rich_desc =
+                    crate::ha_launcher::portable::description(id, vi).unwrap_or(rich_desc);
                 let summary = ui.fit_text(Face::Regular, 12.5, rich_desc, text_max);
                 ui.text(
                     Face::SemiBold,
@@ -2153,12 +2361,22 @@ impl Launcher {
                     y + 45.0,
                     my3_accent(),
                     {
-                        #[cfg(target_os="ios")]
+                        #[cfg(target_os = "ios")]
                         if crate::ha_launcher::portable::fallback(id).is_some() {
-                            if vi { "iOS · Hỗ trợ một phần" } else { "iOS · Partial support" }
-                        } else if vi { "iOS · Tích hợp sẵn" } else { "iOS · Built in" }
-                        #[cfg(not(target_os="ios"))]
-                        { "Horizon Built-in" }
+                            if vi {
+                                "iOS · Hỗ trợ một phần"
+                            } else {
+                                "iOS · Partial support"
+                            }
+                        } else if vi {
+                            "iOS · Tích hợp sẵn"
+                        } else {
+                            "iOS · Built in"
+                        }
+                        #[cfg(not(target_os = "ios"))]
+                        {
+                            "Horizon Built-in"
+                        }
                     },
                 );
                 if let Some(c) = ui.clip_rect(card_rect) {
@@ -2168,9 +2386,11 @@ impl Launcher {
                     &mut ui,
                     &mut self.targets,
                     btn_rect,
-                    match (vi,enabled) {
-                        (true,true) => "Đang bật", (true,false) => "Bật",
-                        (false,true) => "Enabled", (false,false) => "Enable",
+                    match (vi, enabled) {
+                        (true, true) => "Đang bật",
+                        (true, false) => "Bật",
+                        (false, true) => "Enabled",
+                        (false, false) => "Enable",
                     },
                     Action::ToggleBundled(id),
                     !enabled,
@@ -2229,7 +2449,8 @@ impl Launcher {
                 let title = ui.fit_text(Face::SemiBold, 15.0, &p.title, text_max);
                 let rich_summary = if crate::ha_launcher::catalog::native_unsupported(p) {
                     "Chưa hỗ trợ trong phiên bản iOS này."
-                } else if cfg!(target_os = "ios") && crate::ha_launcher::catalog::source_only_mod(p) {
+                } else if cfg!(target_os = "ios") && crate::ha_launcher::catalog::source_only_mod(p)
+                {
                     "Horizon Mods · Bật chức năng có sẵn trên iOS."
                 } else {
                     self.catalog
@@ -2289,7 +2510,11 @@ impl Launcher {
                         my3_surface_high(),
                     );
                     ui.icon(
-                        if state == "Installed" { Icon::Check } else { Icon::ChevronDown },
+                        if state == "Installed" {
+                            Icon::Check
+                        } else {
+                            Icon::ChevronDown
+                        },
                         btn_rect[0] + 10.0,
                         btn_rect[1] + 11.0,
                         15.0,
@@ -2366,9 +2591,10 @@ impl Launcher {
                     &fitted,
                 );
             }
-            if !glass && (page == Page::Play
-                || (page == Page::Settings
-                    && self.catalog.settings_category == SettingsCategory::Overview))
+            if !glass
+                && (page == Page::Play
+                    || (page == Page::Settings
+                        && self.catalog.settings_category == SettingsCategory::Overview))
             {
                 button(
                     &mut ui,
@@ -2383,11 +2609,17 @@ impl Launcher {
 
         if glass && !has_any_modal && !in_progress_dialog && !self.dock.is_empty() {
             let step = (content_w / self.dock.len() as f32).min(160.);
-            ui.rounded(content_x, h-41., content_w, 41., 10., my3_surface());
+            ui.rounded(content_x, h - 41., content_w, 41., 10., my3_surface());
             for (i, (_, title)) in self.dock.iter().enumerate() {
-                button_rounded(&mut ui, &mut self.targets,
-                    [content_x + step*i as f32, h-39., step-3., 36.], title,
-                    Action::RestoreWindow(i), false, 9.);
+                button_rounded(
+                    &mut ui,
+                    &mut self.targets,
+                    [content_x + step * i as f32, h - 39., step - 3., 36.],
+                    title,
+                    Action::RestoreWindow(i),
+                    false,
+                    9.,
+                );
             }
         }
         // Material You 3 Project Detail Modal (Versions, Modrinth Description, Gallery Screenshots)
@@ -2431,8 +2663,11 @@ impl Launcher {
             self.draw_fm_modal(&mut ui, w, h, ime_top_dp);
         }
         if self.diagnostics_modal_open {
-            if self.console.tab == 0 { self.draw_diagnostics_summary_modal(&mut ui, w, h); }
-            else { self.draw_console(&mut ui); }
+            if self.console.tab == 0 {
+                self.draw_diagnostics_summary_modal(&mut ui, w, h);
+            } else {
+                self.draw_console(&mut ui);
+            }
         }
         if self.setup_destination_open {
             self.targets.clear();
@@ -2464,7 +2699,11 @@ impl Launcher {
                 x + 22.0,
                 y + 56.0,
                 my3_muted(),
-                if vi { "Mỗi lần mở Starling, vào đâu trước?" } else { "What should Starling open first?" },
+                if vi {
+                    "Mỗi lần mở Starling, vào đâu trước?"
+                } else {
+                    "What should Starling open first?"
+                },
             );
             ui.text(
                 Face::Regular,
@@ -2472,7 +2711,11 @@ impl Launcher {
                 x + 22.0,
                 y + 81.0,
                 my3_muted(),
-                if vi { "Đổi lại ở Cài đặt → Trình khởi chạy." } else { "Change this later in Settings > Launcher." },
+                if vi {
+                    "Đổi lại ở Cài đặt → Trình khởi chạy."
+                } else {
+                    "Change this later in Settings > Launcher."
+                },
             );
             let bw = (width - 64.0) / 3.0;
             for (index, (label, action, primary)) in [
@@ -2579,7 +2822,8 @@ impl Launcher {
                 );
             }
         }
-        if !desktop_home::still() && !self.mouse_down
+        if !desktop_home::still()
+            && !self.mouse_down
             && self.drag.is_none()
             && let Some((action, time)) = self.feedback
             && time.elapsed() < std::time::Duration::from_millis(160)
@@ -2591,7 +2835,15 @@ impl Launcher {
                 *w,
                 *h,
                 (*h * 0.42).clamp(10.0, 22.0),
-                crate::ha_launcher::client::hud::rgba(255, 255, 255, (48. * (1. - horizon_theme::QUICK.ease((time.elapsed().as_secs_f32() / horizon_theme::QUICK.secs()).min(1.)))) as u8),
+                crate::ha_launcher::client::hud::rgba(
+                    255,
+                    255,
+                    255,
+                    (48. * (1.
+                        - horizon_theme::QUICK.ease(
+                            (time.elapsed().as_secs_f32() / horizon_theme::QUICK.secs()).min(1.),
+                        ))) as u8,
+                ),
             );
         }
         crate::ha_launcher::documents::draw_ui(&mut ui);
@@ -2864,7 +3116,11 @@ impl Launcher {
                 if y + card_h < top || y > bottom {
                     continue;
                 }
-                let row_radius = if self.catalog.config.desktop_shell { 4. } else { 14. };
+                let row_radius = if self.catalog.config.desktop_shell {
+                    4.
+                } else {
+                    14.
+                };
                 ui.rounded(content_x, y, content_w, card_h, row_radius, my3_card_bg());
                 ui.border(
                     content_x,
@@ -2921,7 +3177,11 @@ impl Launcher {
                 );
 
                 // Status badge pill ("ACTIVE" vs "OFF")
-                let status_str = if item.enabled { tr("ACTIVE") } else { tr("OFF") };
+                let status_str = if item.enabled {
+                    tr("ACTIVE")
+                } else {
+                    tr("OFF")
+                };
                 let status_w = if item.enabled { 48.0 } else { 34.0 };
                 let text_x = content_x + 64.0;
                 let max_title_w = (content_w - 280.0 - status_w).max(60.0);
@@ -3285,7 +3545,9 @@ impl Launcher {
 
             let entry_icon = if entry.is_dir {
                 Icon::Folder
-            } else if crate::ha_launcher::content_files::Kind::Mods.accepts(&entry.name) || entry.name.ends_with(".jar") {
+            } else if crate::ha_launcher::content_files::Kind::Mods.accepts(&entry.name)
+                || entry.name.ends_with(".jar")
+            {
                 Icon::Mods
             } else if entry.name.ends_with(".hshader") {
                 Icon::Shaders
@@ -3942,7 +4204,9 @@ impl Launcher {
                     "{}v{}  •  MC {}  ({})",
                     if selected { "● " } else { "○ " },
                     ver.number,
-                    ver.game_versions.first().map_or(horizon_core::version::VERSION_ID, String::as_str),
+                    ver.game_versions
+                        .first()
+                        .map_or(horizon_core::version::VERSION_ID, String::as_str),
                     if ver.loaders.is_empty() {
                         modal.project.source.label().to_owned()
                     } else {
@@ -4074,10 +4338,16 @@ impl Launcher {
             }
         );
         #[cfg(target_os = "ios")]
-        let perf_txt = format!("iOS  •  {}: {}  •  GPU: {}",
-            if ui.launcher_vi { "Tải mượt" } else { "Pacing" },
+        let perf_txt = format!(
+            "iOS  •  {}: {}  •  GPU: {}",
+            if ui.launcher_vi {
+                "Tải mượt"
+            } else {
+                "Pacing"
+            },
             if c.fast_chunk_upload { "ON" } else { "OFF" },
-            if c.device.gpu_profile { "ON" } else { "OFF" });
+            if c.device.gpu_profile { "ON" } else { "OFF" }
+        );
         #[cfg(not(target_os = "ios"))]
         let perf_txt = format!(
             "SuperPerf: {}  •  FastUpload: {}  •  ADPF: {}",
@@ -4180,7 +4450,14 @@ impl Launcher {
         // Bottom Action Buttons: Close | Open Reports | Export ZIP
         let btn_y = my + mh - 46.0;
         let bw3 = (gw - 24.0) / 4.0;
-        button(ui, &mut self.targets, [gx + (bw3 + 8.)*3.,btn_y,bw3,36.], "Console",Action::LogTab(1),true);
+        button(
+            ui,
+            &mut self.targets,
+            [gx + (bw3 + 8.) * 3., btn_y, bw3, 36.],
+            "Console",
+            Action::LogTab(1),
+            true,
+        );
         button(
             ui,
             &mut self.targets,
@@ -4222,14 +4499,14 @@ impl Launcher {
     ) {
         #[cfg(target_os = "ios")]
         {
-            let mut data = [0u8;50];
+            let mut data = [0u8; 50];
             if horizon_gamecontroller::pocket::stats(&mut data, true) {
                 self.catalog.config.simple_fps = false;
                 let _ = self.catalog.config.save(&self.home);
                 self.modify_game_settings(|s| {
                     s.horizon.overlay = crate::ha_launcher::client::graphics::Overlay::Stats;
                     s.horizon.stats_mask = data[49] & 63;
-                    for (row,bytes) in s.horizon.stats_style.iter_mut().zip(data.chunks_exact(7)) {
+                    for (row, bytes) in s.horizon.stats_style.iter_mut().zip(data.chunks_exact(7)) {
                         row.copy_from_slice(bytes);
                     }
                 });
@@ -4237,7 +4514,9 @@ impl Launcher {
             let saved = horizon_gamecontroller::pocket::ui(13, None);
             if saved > 0 {
                 let n = saved - 1;
-                self.modify_touch_settings(|t| t.pointer_hotspot = [(n%101) as u8, (n/101) as u8]);
+                self.modify_touch_settings(|t| {
+                    t.pointer_hotspot = [(n % 101) as u8, (n / 101) as u8]
+                });
             }
         }
         let game_home = self.catalog.config.game_home(&self.home);
@@ -4267,37 +4546,69 @@ impl Launcher {
                 (
                     Icon::Monitor,
                     if vi { "Hình ảnh" } else { "Video Settings" },
-                    if vi { "Đồ họa, độ phân giải và hiệu năng" } else { "Rendering, resolution and performance" },
+                    if vi {
+                        "Đồ họa, độ phân giải và hiệu năng"
+                    } else {
+                        "Rendering, resolution and performance"
+                    },
                     Action::SettingsCat(SettingsCategory::Video),
                 ),
                 (
                     Icon::Gear,
-                    if vi { "Trình khởi chạy" } else { "Launcher Settings" },
-                    if vi { "Giao diện, hồ sơ và tỉ lệ hiển thị" } else { "Theme customization, profiles, DPI scale & preferences" },
+                    if vi {
+                        "Trình khởi chạy"
+                    } else {
+                        "Launcher Settings"
+                    },
+                    if vi {
+                        "Giao diện, hồ sơ và tỉ lệ hiển thị"
+                    } else {
+                        "Theme customization, profiles, DPI scale & preferences"
+                    },
                     Action::SettingsCat(SettingsCategory::Launcher),
                 ),
                 (
                     Icon::Gamepad,
                     if vi { "Điều khiển" } else { "Controls" },
-                    if vi { "Chuột, nút cảm ứng và độ nhạy" } else { "HUD touch layout, buttons, sensitivity and profiles" },
+                    if vi {
+                        "Chuột, nút cảm ứng và độ nhạy"
+                    } else {
+                        "HUD touch layout, buttons, sensitivity and profiles"
+                    },
                     Action::SettingsCat(SettingsCategory::Controls),
                 ),
                 (
                     Icon::Flask,
-                    if vi { "Thử nghiệm" } else { "Experimental Stuff" },
-                    if vi { "Các tính năng chưa ổn định" } else { "Unstable features. We put the weird shit here." },
+                    if vi {
+                        "Thử nghiệm"
+                    } else {
+                        "Experimental Stuff"
+                    },
+                    if vi {
+                        "Các tính năng chưa ổn định"
+                    } else {
+                        "Unstable features. We put the weird shit here."
+                    },
                     Action::SettingsCat(SettingsCategory::Experimental),
                 ),
                 (
                     Icon::Terminal,
                     if vi { "Chẩn đoán" } else { "Diagnostics" },
-                    if vi { "Nhật ký và thông tin thiết bị" } else { "Logs, device info and troubleshooting" },
+                    if vi {
+                        "Nhật ký và thông tin thiết bị"
+                    } else {
+                        "Logs, device info and troubleshooting"
+                    },
                     Action::SettingsCat(SettingsCategory::Diagnostics),
                 ),
                 (
                     Icon::MicrosoftGrid,
                     if vi { "Tài khoản" } else { "Account" },
-                    if vi { "Đăng nhập Microsoft và Xbox" } else { "Microsoft and Xbox sign-in" },
+                    if vi {
+                        "Đăng nhập Microsoft và Xbox"
+                    } else {
+                        "Microsoft and Xbox sign-in"
+                    },
                     Action::Account,
                 ),
             ];
@@ -4312,28 +4623,89 @@ impl Launcher {
                 ui.rounded(content_x, top, rail, height, 12., my3_surface());
                 let step = (height - 12.) / cards.len() as f32;
                 for (i, (icon, label, _, action)) in cards.into_iter().enumerate() {
-                    let rect = [content_x + 6., top + 6. + step*i as f32, rail - 12., step - 2.];
-                    let cy = rect[1] + rect[3]*0.5;
-                    ui.icon(icon, rect[0]+9., cy-7.,14.,my3_muted());
-                    let text = ui.fit_text(Face::Medium,12.,label,rect[2]-38.);
-                    ui.text(Face::Medium,12.,rect[0]+31.,cy-8.,my3_text(),&text);
+                    let rect = [
+                        content_x + 6.,
+                        top + 6. + step * i as f32,
+                        rail - 12.,
+                        step - 2.,
+                    ];
+                    let cy = rect[1] + rect[3] * 0.5;
+                    ui.icon(icon, rect[0] + 9., cy - 7., 14., my3_muted());
+                    let text = ui.fit_text(Face::Medium, 12., label, rect[2] - 38.);
+                    ui.text(Face::Medium, 12., rect[0] + 31., cy - 8., my3_text(), &text);
                     self.targets.push((rect, action));
                 }
-                let account = self.login.profile.as_deref().unwrap_or(&self.catalog.config.name);
-                let name = ui.fit_text(Face::SemiBold, 16., account, width-83.);
-                ui.rounded(right,top,width,65.,12.,my3_surface());
-                ui.avatar_head_2d(right+14.,top+15.,35.,account);
-                ui.text(Face::SemiBold,16.,right+61.,top+10.,my3_text(),&name);
-                let status = if self.login.signed_in { "Microsoft" } else if vi { "Ngoại tuyến" } else { "Offline" };
-                ui.text(Face::Regular,12.,right+61.,top+33.,my3_muted(),status);
-                self.targets.push(([right,top,width,65.],Action::Account));
-                ui.rounded(right,top+74.,width,height-74.,12.,my3_surface());
-                ui.text(Face::SemiBold,15.,right+16.,top+83.,my3_text(),"AI Control");
+                let account = self
+                    .login
+                    .profile
+                    .as_deref()
+                    .unwrap_or(&self.catalog.config.name);
+                let name = ui.fit_text(Face::SemiBold, 16., account, width - 83.);
+                ui.rounded(right, top, width, 65., 12., my3_surface());
+                ui.avatar_head_2d(right + 14., top + 15., 35., account);
+                ui.text(
+                    Face::SemiBold,
+                    16.,
+                    right + 61.,
+                    top + 10.,
+                    my3_text(),
+                    &name,
+                );
+                let status = if self.login.signed_in {
+                    "Microsoft"
+                } else if vi {
+                    "Ngoại tuyến"
+                } else {
+                    "Offline"
+                };
+                ui.text(
+                    Face::Regular,
+                    12.,
+                    right + 61.,
+                    top + 33.,
+                    my3_muted(),
+                    status,
+                );
+                self.targets
+                    .push(([right, top, width, 65.], Action::Account));
+                ui.rounded(right, top + 74., width, height - 74., 12., my3_surface());
+                ui.text(
+                    Face::SemiBold,
+                    15.,
+                    right + 16.,
+                    top + 83.,
+                    my3_text(),
+                    "AI Control",
+                );
                 let enabled = self.catalog.config.show_ai_button;
-                ui.text(Face::Regular,13.,right+16.,top+119.,my3_text(),if vi { "Nút AI" } else { "AI button" });
-                toggle(ui,&mut self.targets,[right+width-124.,top+111.,108.,36.],enabled,Action::ShowAi);
-                button_rounded(ui,&mut self.targets,[right+14.,top+157.,width-28.,38.],
-                    if vi { "Máy chủ, model và API key" } else { "Endpoint, model and API key" }, Action::AiProvider,true,7.);
+                ui.text(
+                    Face::Regular,
+                    13.,
+                    right + 16.,
+                    top + 119.,
+                    my3_text(),
+                    if vi { "Nút AI" } else { "AI button" },
+                );
+                toggle(
+                    ui,
+                    &mut self.targets,
+                    [right + width - 124., top + 111., 108., 36.],
+                    enabled,
+                    Action::ShowAi,
+                );
+                button_rounded(
+                    ui,
+                    &mut self.targets,
+                    [right + 14., top + 157., width - 28., 38.],
+                    if vi {
+                        "Máy chủ, model và API key"
+                    } else {
+                        "Endpoint, model and API key"
+                    },
+                    Action::AiProvider,
+                    true,
+                    7.,
+                );
                 return;
             }
             let grid_top = 98.0 + slide_y;
@@ -4357,7 +4729,14 @@ impl Launcher {
                 ui.rounded(cx, cy, card_w, card_h, 16.0, my3_card_bg());
                 ui.border(cx, cy, card_w, card_h, 16.0, my3_card_border());
 
-                ui.rounded(cx + 10.0, cy + card_h * 0.5 - 20.0, 40.0, 40.0, 13.0, my3_accent_soft());
+                ui.rounded(
+                    cx + 10.0,
+                    cy + card_h * 0.5 - 20.0,
+                    40.0,
+                    40.0,
+                    13.0,
+                    my3_accent_soft(),
+                );
                 let icon_size = 20.0;
                 ui.icon(
                     icon,
@@ -4446,9 +4825,17 @@ impl Launcher {
                     format!("{res_pct}%")
                 };
                 let hz_str = format!("{} v", c.device.display_label());
-                let rd_str = format!("{} {}", opts.render_distance, if vi { "vùng" } else { "chunks" });
+                let rd_str = format!(
+                    "{} {}",
+                    opts.render_distance,
+                    if vi { "vùng" } else { "chunks" }
+                );
                 let rd_frac = ((opts.render_distance - 2) as f32 / 30.0).clamp(0.0, 1.0);
-                let sd_str = format!("{} {}", opts.simulation_distance, if vi { "vùng" } else { "chunks" });
+                let sd_str = format!(
+                    "{} {}",
+                    opts.simulation_distance,
+                    if vi { "vùng" } else { "chunks" }
+                );
                 let sd_frac = ((opts.simulation_distance - 5) as f32 / 27.0).clamp(0.0, 1.0);
                 let fov_str = format!("{:.0}°", opts.fov);
                 let fov_frac = ((opts.fov - 30.0) / 80.0).clamp(0.0, 1.0);
@@ -4473,7 +4860,11 @@ impl Launcher {
                     ),
                     (
                         if vi { "Mở khóa FPS" } else { "Unlock FPS" },
-                        if vi { "Bỏ giới hạn FPS và VSync nếu thiết bị hỗ trợ" } else { "Remove the frame cap and request VSync off where supported" },
+                        if vi {
+                            "Bỏ giới hạn FPS và VSync nếu thiết bị hỗ trợ"
+                        } else {
+                            "Remove the frame cap and request VSync off where supported"
+                        },
                         SettingControl::Toggle(opts.horizon.unlock_fps, Action::ToggleUnlockFps),
                     ),
                     (
@@ -4557,8 +4948,16 @@ impl Launcher {
                         SettingControl::Button(&fps_str, Action::CycleMaxFps, false),
                     ),
                     (
-                        if vi { "Đồng bộ dọc (VSync)" } else { "Vertical Sync (VSync)" },
-                        if vi { "Tắt: render có thể vượt Hz. Bật: giới hạn theo màn hình và mức FPS đã chọn." } else { "Off: render beyond refresh. On: use the lower of display Hz and your FPS limit." },
+                        if vi {
+                            "Đồng bộ dọc (VSync)"
+                        } else {
+                            "Vertical Sync (VSync)"
+                        },
+                        if vi {
+                            "Tắt: render có thể vượt Hz. Bật: giới hạn theo màn hình và mức FPS đã chọn."
+                        } else {
+                            "Off: render beyond refresh. On: use the lower of display Hz and your FPS limit."
+                        },
                         SettingControl::Toggle(opts.vsync, Action::ToggleVsync),
                     ),
                     (
@@ -4633,24 +5032,52 @@ impl Launcher {
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
                 let rows = [
-                    (if vi { "KHI MỞ STARLING" } else { "STARTUP" },
-                     if vi { "Ghi nhớ lựa chọn cho những lần mở sau" } else { "Remember this choice on future launches" },
-                     SettingControl::SectionHeader(if c.open_directly { "Minecraft" } else { "Launcher" }, Icon::Play)),
-                    (if vi { "Vào thẳng Minecraft" } else { "Start directly in Minecraft" },
-                     match (vi, c.open_directly) {
-                         (true, true) => "Dùng hồ sơ hiện tại. Nhấn H → Launcher để quay lại.",
-                         (true, false) => "Mở Launcher trước, chỉ vào Minecraft khi nhấn Chơi.",
-                         (false, true) => "Use the current profile. Return via H → Launcher.",
-                         (false, false) => "Show the launcher and wait for Play.",
-                     }, SettingControl::Toggle(c.open_directly, Action::ToggleOpenDirectly)),
+                    (
+                        if vi { "KHI MỞ STARLING" } else { "STARTUP" },
+                        if vi {
+                            "Ghi nhớ lựa chọn cho những lần mở sau"
+                        } else {
+                            "Remember this choice on future launches"
+                        },
+                        SettingControl::SectionHeader(
+                            if c.open_directly {
+                                "Minecraft"
+                            } else {
+                                "Launcher"
+                            },
+                            Icon::Play,
+                        ),
+                    ),
+                    (
+                        if vi {
+                            "Vào thẳng Minecraft"
+                        } else {
+                            "Start directly in Minecraft"
+                        },
+                        match (vi, c.open_directly) {
+                            (true, true) => "Dùng hồ sơ hiện tại. Nhấn H → Launcher để quay lại.",
+                            (true, false) => "Mở Launcher trước, chỉ vào Minecraft khi nhấn Chơi.",
+                            (false, true) => "Use the current profile. Return via H → Launcher.",
+                            (false, false) => "Show the launcher and wait for Play.",
+                        },
+                        SettingControl::Toggle(c.open_directly, Action::ToggleOpenDirectly),
+                    ),
                     (
                         "APPEARANCE, DPI SCALING & MOTION",
                         "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
                         SettingControl::SectionHeader(c.theme.preset.label(), Icon::Settings),
                     ),
                     (
-                        if vi { "Bố cục Horizon PC" } else { "Horizon PC layout" },
-                        if vi { "Thanh bên và trang chủ máy tính. Tắt để về giao diện cảm ứng." } else { "Desktop sidebar and home. Switch off to restore the touch layout." },
+                        if vi {
+                            "Bố cục Horizon PC"
+                        } else {
+                            "Horizon PC layout"
+                        },
+                        if vi {
+                            "Thanh bên và trang chủ máy tính. Tắt để về giao diện cảm ứng."
+                        } else {
+                            "Desktop sidebar and home. Switch off to restore the touch layout."
+                        },
                         SettingControl::Toggle(c.desktop_shell, Action::DesktopShell),
                     ),
                     (
@@ -4668,19 +5095,65 @@ impl Launcher {
                         SettingControl::Button(&ui_scale_str, Action::UiScale, false),
                     ),
                     #[cfg(target_os = "ios")]
-                    (if vi { "ÂM THANH VÀ CHUYỂN ĐỘNG" } else { "SOUND & MOTION" },
-                     if vi { "Phản hồi thao tác và hiệu ứng chuyển trang" } else { "Interaction sounds and page transitions" },
-                     SettingControl::SectionHeader("Launcher", Icon::Settings)),
+                    (
+                        if vi {
+                            "ÂM THANH VÀ CHUYỂN ĐỘNG"
+                        } else {
+                            "SOUND & MOTION"
+                        },
+                        if vi {
+                            "Phản hồi thao tác và hiệu ứng chuyển trang"
+                        } else {
+                            "Interaction sounds and page transitions"
+                        },
+                        SettingControl::SectionHeader("Launcher", Icon::Settings),
+                    ),
                     #[cfg(target_os = "ios")]
-                    (if vi { "Âm thanh Launcher" } else { "Launcher sounds" },
-                     if vi { "Chạm, vuốt, cuộn và nhấn giữ" } else { "Tap, swipe, scroll and hold" },
-                     SettingControl::Button((if vi { ["Mộc", "Pha lê", "Trầm", "Chuông", "Mềm", "Tắt"] }
-                         else { ["Wood", "Crystal", "Bass", "Bell", "Soft", "Off"] })[(horizon_gamecontroller::pocket::ui(1,None) as usize).min(5)], Action::PocketUi(3), false)),
+                    (
+                        if vi {
+                            "Âm thanh Launcher"
+                        } else {
+                            "Launcher sounds"
+                        },
+                        if vi {
+                            "Chạm, vuốt, cuộn và nhấn giữ"
+                        } else {
+                            "Tap, swipe, scroll and hold"
+                        },
+                        SettingControl::Button(
+                            (if vi {
+                                ["Mộc", "Pha lê", "Trầm", "Chuông", "Mềm", "Tắt"]
+                            } else {
+                                ["Wood", "Crystal", "Bass", "Bell", "Soft", "Off"]
+                            })
+                                [(horizon_gamecontroller::pocket::ui(1, None) as usize).min(5)],
+                            Action::PocketUi(3),
+                            false,
+                        ),
+                    ),
                     #[cfg(target_os = "ios")]
-                    (if vi { "Chuyển trang Launcher" } else { "Page transitions" },
-                     if vi { "Tốc độ mở và đóng giao diện" } else { "Speed of opening and closing pages" },
-                     SettingControl::Button((if vi { ["Vừa", "Nhanh", "Chậm", "Tắt"] }
-                         else { ["Normal", "Fast", "Slow", "Off"] })[(horizon_gamecontroller::pocket::ui(2,None) as usize).min(3)], Action::PocketUi(4), false)),
+                    (
+                        if vi {
+                            "Chuyển trang Launcher"
+                        } else {
+                            "Page transitions"
+                        },
+                        if vi {
+                            "Tốc độ mở và đóng giao diện"
+                        } else {
+                            "Speed of opening and closing pages"
+                        },
+                        SettingControl::Button(
+                            (if vi {
+                                ["Vừa", "Nhanh", "Chậm", "Tắt"]
+                            } else {
+                                ["Normal", "Fast", "Slow", "Off"]
+                            })
+                                [(horizon_gamecontroller::pocket::ui(2, None) as usize).min(3)],
+                            Action::PocketUi(4),
+                            false,
+                        ),
+                    ),
                     (
                         "Disable Launcher Animations",
                         "Turn off page transitions, nav rail slides, shimmer & modal animations in launcher",
@@ -4696,16 +5169,39 @@ impl Launcher {
                         SettingControl::Toggle(game_anim_off, Action::ToggleGameAnimations),
                     ),
                     #[cfg(target_os = "ios")]
-                    ("STARLING AI", if vi { "Trợ lý trong game và kết nối API" } else { "In-game assistant and API connection" },
-                     SettingControl::SectionHeader("AI", Icon::Settings)),
+                    (
+                        "STARLING AI",
+                        if vi {
+                            "Trợ lý trong game và kết nối API"
+                        } else {
+                            "In-game assistant and API connection"
+                        },
+                        SettingControl::SectionHeader("AI", Icon::Settings),
+                    ),
                     #[cfg(target_os = "ios")]
-                    (if vi { "Hiện nút AI trong game" } else { "Show AI button in game" },
-                     if vi { "Mặc định tắt. Không tự khởi động trợ lý." } else { "Off by default. Does not start the assistant." },
-                     SettingControl::Toggle(c.show_ai_button, Action::ShowAi)),
+                    (
+                        if vi {
+                            "Hiện nút AI trong game"
+                        } else {
+                            "Show AI button in game"
+                        },
+                        if vi {
+                            "Mặc định tắt. Không tự khởi động trợ lý."
+                        } else {
+                            "Off by default. Does not start the assistant."
+                        },
+                        SettingControl::Toggle(c.show_ai_button, Action::ShowAi),
+                    ),
                     #[cfg(target_os = "ios")]
-                    (if vi { "Nhà cung cấp AI" } else { "AI provider" },
-                     "OpenAI compatible · Anthropic Messages · Keychain",
-                     SettingControl::Button("API key ›", Action::AiProvider, false)),
+                    (
+                        if vi {
+                            "Nhà cung cấp AI"
+                        } else {
+                            "AI provider"
+                        },
+                        "OpenAI compatible · Anthropic Messages · Keychain",
+                        SettingControl::Button("API key ›", Action::AiProvider, false),
+                    ),
                     (
                         "PROFILES, WORKER THREADS & STORAGE",
                         "Isolated game profiles, CPU worker threads, RAM cache & direct server launch",
@@ -4758,7 +5254,8 @@ impl Launcher {
                 {
                     let server_y = list_top + (count - 2) as f32 * step_y - self.catalog.scroll;
                     if server_y + card_h > ime_y - 12.0 {
-                        self.catalog.scroll = (list_top + (count - 2) as f32 * step_y + card_h - (ime_y - 16.0))
+                        self.catalog.scroll = (list_top + (count - 2) as f32 * step_y + card_h
+                            - (ime_y - 16.0))
                             .clamp(0.0, max_scroll);
                     }
                 }
@@ -5412,73 +5909,186 @@ impl Launcher {
                 let padding = format!("+{} ›", touch_cfg.pointer_padding);
                 let slop = format!("{} ›", 3 + touch_cfg.pointer_slop.min(9));
                 #[cfg(not(target_os = "ios"))]
-                let [hx, hy] = touch_cfg.pointer_hotspot.map(|v| format!("{}% ›", v.min(100)));
+                let [hx, hy] = touch_cfg
+                    .pointer_hotspot
+                    .map(|v| format!("{}% ›", v.min(100)));
                 let rows: Vec<(&str, &str, SettingControl<'_>)> = vec![
                     (
-                        if vi { "TÙY CHỈNH CHUỘT" } else { "CUSTOM MOUSE" },
-                        if vi { "Con trỏ trong menu" } else { "Menu pointer" },
-                        SettingControl::SectionHeader(if vi { "CHUỘT" } else { "MOUSE" }, Icon::Gamepad),
+                        if vi {
+                            "TÙY CHỈNH CHUỘT"
+                        } else {
+                            "CUSTOM MOUSE"
+                        },
+                        if vi {
+                            "Con trỏ trong menu"
+                        } else {
+                            "Menu pointer"
+                        },
+                        SettingControl::SectionHeader(
+                            if vi { "CHUỘT" } else { "MOUSE" },
+                            Icon::Gamepad,
+                        ),
                     ),
                     #[cfg(target_os = "ios")]
                     (
-                        if vi { "Ảnh con trỏ PNG/GIF/ANI/CUR" } else { "Cursor PNG/GIF/ANI/CUR" },
+                        if vi {
+                            "Ảnh con trỏ PNG/GIF/ANI/CUR"
+                        } else {
+                            "Cursor PNG/GIF/ANI/CUR"
+                        },
                         match (CURSOR_RESULT.load(Ordering::Acquire), vi) {
                             (5, true) => "Chỉ nhập được một phần. Tối đa 32 ảnh mỗi lần.",
                             (5, false) => "Partial import. Select up to 32 files at once.",
                             (1, true) => "Đã lưu. Xem thư viện để gán từng kiểu chuột.",
                             (1, false) => "Saved. Enable virtual mouse and press Play.",
-                            (2, true) => "Không thể nhập. Chọn PNG/GIF/ANI/CUR tối đa 512×512, 64 MiB.",
-                            (2, false) => "Import failed. Choose a PNG/GIF/ANI/CUR up to 512×512, 64 MiB.",
+                            (2, true) => {
+                                "Không thể nhập. Chọn PNG/GIF/ANI/CUR tối đa 512×512, 64 MiB."
+                            }
+                            (2, false) => {
+                                "Import failed. Choose a PNG/GIF/ANI/CUR up to 512×512, 64 MiB."
+                            }
                             (3, true) => "Đã khôi phục con trỏ mặc định.",
                             (3, false) => "Default cursor restored.",
                             (4, true) => "Không thể khôi phục con trỏ.",
                             (4, false) => "Could not reset cursor.",
-                            (_, true) => "Chọn ảnh hoặc bộ ZIP (32 ảnh, 128 MiB). 64 MiB/ảnh, ANI/GIF tối đa 512 khung.",
-                            (_, false) => "Images or ZIP themes (32 images, 128 MiB). 64 MiB each, ANI/GIF up to 512 frames.",
+                            (_, true) => {
+                                "Chọn ảnh hoặc bộ ZIP (32 ảnh, 128 MiB). 64 MiB/ảnh, ANI/GIF tối đa 512 khung."
+                            }
+                            (_, false) => {
+                                "Images or ZIP themes (32 images, 128 MiB). 64 MiB each, ANI/GIF up to 512 frames."
+                            }
                         },
-                        SettingControl::Button(if vi { "Chọn tệp" } else { "Pick files" }, Action::PickCursor, true),
+                        SettingControl::Button(
+                            if vi { "Chọn tệp" } else { "Pick files" },
+                            Action::PickCursor,
+                            true,
+                        ),
                     ),
                     #[cfg(target_os = "ios")]
-                    (if vi { "Tự đổi kiểu chuột" } else { "Context cursors" },
-                     if vi { "Nhận dạng nút, ô nhập, thanh kéo và thao tác giữ chuột" } else { "Use the widget cursor for buttons, editing and dragging" },
-                     SettingControl::Toggle(opts.allow_cursor_changes,Action::CursorRoles)),
-                    #[cfg(target_os = "ios")]
-                    (if vi { "Thư viện con trỏ" } else { "Cursor library" },
-                     "arrow, pointer, text, blocked, vertical, horizontal, drag · PNG/GIF/ANI/CUR",
-                     SettingControl::Button(if vi { "Xem ›" } else { "View ›" }, Action::PocketUi(5), true)),
-                    #[cfg(target_os = "ios")]
                     (
-                        if vi { "Con trỏ mặc định" } else { "Default cursor" },
-                        if vi { "Đặt lại cả 7 kiểu chuột, giữ ảnh trong thư viện" } else { "Reset all 7 cursor roles, keeping library images" },
-                        SettingControl::Button(if vi { "Khôi phục" } else { "Reset" }, Action::ResetCursor, true),
+                        if vi {
+                            "Tự đổi kiểu chuột"
+                        } else {
+                            "Context cursors"
+                        },
+                        if vi {
+                            "Nhận dạng nút, ô nhập, thanh kéo và thao tác giữ chuột"
+                        } else {
+                            "Use the widget cursor for buttons, editing and dragging"
+                        },
+                        SettingControl::Toggle(opts.allow_cursor_changes, Action::CursorRoles),
                     ),
-                    (if vi { "THAO TÁC CHUỘT" } else { "POINTER INPUT" },
-                     if vi { "Điểm bấm, vùng chạm và độ nhạy" } else { "Hotspot, hit area and sensitivity" },
-                     SettingControl::SectionHeader("PRI / RMB", Icon::Gamepad)),
+                    #[cfg(target_os = "ios")]
                     (
-                        if vi { "Chỉ nhấp bằng PRI" } else { "PRI only" },
-                        if vi { "Tắt để chạm bất kỳ đâu trong menu để nhấp" } else { "Off: tap anywhere in menus to click" },
+                        if vi {
+                            "Thư viện con trỏ"
+                        } else {
+                            "Cursor library"
+                        },
+                        "arrow, pointer, text, blocked, vertical, horizontal, drag · PNG/GIF/ANI/CUR",
+                        SettingControl::Button(
+                            if vi { "Xem ›" } else { "View ›" },
+                            Action::PocketUi(5),
+                            true,
+                        ),
+                    ),
+                    #[cfg(target_os = "ios")]
+                    (
+                        if vi {
+                            "Con trỏ mặc định"
+                        } else {
+                            "Default cursor"
+                        },
+                        if vi {
+                            "Đặt lại cả 7 kiểu chuột, giữ ảnh trong thư viện"
+                        } else {
+                            "Reset all 7 cursor roles, keeping library images"
+                        },
+                        SettingControl::Button(
+                            if vi { "Khôi phục" } else { "Reset" },
+                            Action::ResetCursor,
+                            true,
+                        ),
+                    ),
+                    (
+                        if vi {
+                            "THAO TÁC CHUỘT"
+                        } else {
+                            "POINTER INPUT"
+                        },
+                        if vi {
+                            "Điểm bấm, vùng chạm và độ nhạy"
+                        } else {
+                            "Hotspot, hit area and sensitivity"
+                        },
+                        SettingControl::SectionHeader("PRI / RMB", Icon::Gamepad),
+                    ),
+                    (
+                        if vi {
+                            "Chỉ nhấp bằng PRI"
+                        } else {
+                            "PRI only"
+                        },
+                        if vi {
+                            "Tắt để chạm bất kỳ đâu trong menu để nhấp"
+                        } else {
+                            "Off: tap anywhere in menus to click"
+                        },
                         SettingControl::Toggle(touch_cfg.pointer_pri_only, Action::TogglePriOnly),
                     ),
-                    ("Hitbox PRI / RMB", "Mở rộng vùng nhận chạm hai bên và dưới nút chuột",
-                        SettingControl::Button(&padding, Action::PointerPadding, false)),
-                    ("Dung sai nhấp", "Khoảng rê nhẹ vẫn được tính là một lần nhấn",
-                        SettingControl::Button(&slop, Action::PointerSlop, false)),
-                    #[cfg(target_os = "ios")]
-                    ("Chỉnh hitbox chuột", "Chạm hoặc kéo vòng tròn trên ảnh, dùng mũi tên để chỉnh 1%",
-                        SettingControl::Button("Chỉnh ›", Action::Hotspot(0), true)),
-                    #[cfg(target_os = "ios")]
-                    ("Đặt lại hitbox", "Đưa điểm bấm về góc trên trái, giữ nguyên ảnh chuột",
-                        SettingControl::Button("Đặt lại", Action::Hotspot(1), true)),
-                    #[cfg(not(target_os = "ios"))]
-                    ("Hotspot X", if vi { "Điểm nhấn từ trái sang phải" } else { "Click point from left" },
-                        SettingControl::Button(&hx, Action::Hotspot(0), false)),
-                    #[cfg(not(target_os = "ios"))]
-                    ("Hotspot Y", if vi { "Điểm nhấn từ trên xuống" } else { "Click point from top" },
-                        SettingControl::Button(&hy, Action::Hotspot(1), true)),
                     (
-                        if vi { "Tốc độ cuộn hai ngón" } else { "Two-finger scroll speed" },
-                        if vi { "Khi bật chuột ảo · 1× là tốc độ cũ" } else { "Virtual mouse only · 1× is the original speed" },
+                        "Hitbox PRI / RMB",
+                        "Mở rộng vùng nhận chạm hai bên và dưới nút chuột",
+                        SettingControl::Button(&padding, Action::PointerPadding, false),
+                    ),
+                    (
+                        "Dung sai nhấp",
+                        "Khoảng rê nhẹ vẫn được tính là một lần nhấn",
+                        SettingControl::Button(&slop, Action::PointerSlop, false),
+                    ),
+                    #[cfg(target_os = "ios")]
+                    (
+                        "Chỉnh hitbox chuột",
+                        "Chạm hoặc kéo vòng tròn trên ảnh, dùng mũi tên để chỉnh 1%",
+                        SettingControl::Button("Chỉnh ›", Action::Hotspot(0), true),
+                    ),
+                    #[cfg(target_os = "ios")]
+                    (
+                        "Đặt lại hitbox",
+                        "Đưa điểm bấm về góc trên trái, giữ nguyên ảnh chuột",
+                        SettingControl::Button("Đặt lại", Action::Hotspot(1), true),
+                    ),
+                    #[cfg(not(target_os = "ios"))]
+                    (
+                        "Hotspot X",
+                        if vi {
+                            "Điểm nhấn từ trái sang phải"
+                        } else {
+                            "Click point from left"
+                        },
+                        SettingControl::Button(&hx, Action::Hotspot(0), false),
+                    ),
+                    #[cfg(not(target_os = "ios"))]
+                    (
+                        "Hotspot Y",
+                        if vi {
+                            "Điểm nhấn từ trên xuống"
+                        } else {
+                            "Click point from top"
+                        },
+                        SettingControl::Button(&hy, Action::Hotspot(1), true),
+                    ),
+                    (
+                        if vi {
+                            "Tốc độ cuộn hai ngón"
+                        } else {
+                            "Two-finger scroll speed"
+                        },
+                        if vi {
+                            "Khi bật chuột ảo · 1× là tốc độ cũ"
+                        } else {
+                            "Virtual mouse only · 1× is the original speed"
+                        },
                         SettingControl::Slider {
                             value_label: &scroll_label,
                             fraction: (scroll_gain - 0.5) / 11.5,
@@ -5487,8 +6097,16 @@ impl Launcher {
                         },
                     ),
                     (
-                        if vi { "Tốc độ chuột ảo" } else { "Virtual Mouse Speed" },
-                        if vi { "Điều chỉnh tốc độ di chuyển con trỏ" } else { "Adjust pointer speed" },
+                        if vi {
+                            "Tốc độ chuột ảo"
+                        } else {
+                            "Virtual Mouse Speed"
+                        },
+                        if vi {
+                            "Điều chỉnh tốc độ di chuyển con trỏ"
+                        } else {
+                            "Adjust pointer speed"
+                        },
                         SettingControl::Slider {
                             value_label: &speed_label,
                             fraction: (speed - 0.25) / 2.75,
@@ -5497,16 +6115,32 @@ impl Launcher {
                         },
                     ),
                     (
-                        if vi { "Bật chuột ảo" } else { "Virtual Mouse" },
-                        if vi { "Hiện con trỏ trong menu" } else { "Enable virtual mouse pointer in menus" },
+                        if vi {
+                            "Bật chuột ảo"
+                        } else {
+                            "Virtual Mouse"
+                        },
+                        if vi {
+                            "Hiện con trỏ trong menu"
+                        } else {
+                            "Enable virtual mouse pointer in menus"
+                        },
                         SettingControl::Toggle(
                             touch_cfg.virtual_mouse_enabled,
                             Action::ToggleVirtualMouseEnabled,
                         ),
                     ),
                     (
-                        if vi { "Kích thước con trỏ" } else { "Virtual Cursor Scale" },
-                        if vi { "Phóng to hoặc thu nhỏ con trỏ" } else { "Adjust pointer size in menus" },
+                        if vi {
+                            "Kích thước con trỏ"
+                        } else {
+                            "Virtual Cursor Scale"
+                        },
+                        if vi {
+                            "Phóng to hoặc thu nhỏ con trỏ"
+                        } else {
+                            "Adjust pointer size in menus"
+                        },
                         SettingControl::Slider {
                             value_label: &ptr_size,
                             fraction: ptr_size_frac,
@@ -5695,7 +6329,8 @@ impl Launcher {
                     ),
                 ];
 
-                let max_scroll = (74.0 + rows.len() as f32 * step_y - (list_bottom - list_top)).max(0.0);
+                let max_scroll =
+                    (74.0 + rows.len() as f32 * step_y - (list_bottom - list_top)).max(0.0);
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
                 self.list_view = Some([list_top, list_bottom, max_scroll]);
                 ui.set_clip(Some([
@@ -5922,48 +6557,131 @@ impl Launcher {
 
                 #[cfg(target_os = "ios")]
                 {
-                    rows[0].1 = if vi { "Cấu hình hiệu năng và đồ họa iOS" } else { "iOS performance and graphics" };
-                    rows[1].1 = if vi { "Giảm tầm nhìn còn tối đa 8 vùng và giảm hiệu ứng" } else { "Limits view to 8 chunks and reduces effects" };
-                    rows[4] = ("Sodium Extra · iOS", if vi { "Tùy chọn tích hợp, không cần Fabric" } else { "Built-in controls, no Fabric required" }, SettingControl::SectionHeader("HUD", Icon::Gear));
-                    rows[5] = (if vi { "Hiện FPS khi chơi" } else { "Show FPS" }, if vi { "Bật bộ đếm FPS đơn giản khi vào game" } else { "Use the simple FPS counter" }, SettingControl::Toggle(c.simple_fps, Action::ToggleSimpleFps));
+                    rows[0].1 = if vi {
+                        "Cấu hình hiệu năng và đồ họa iOS"
+                    } else {
+                        "iOS performance and graphics"
+                    };
+                    rows[1].1 = if vi {
+                        "Giảm tầm nhìn còn tối đa 8 vùng và giảm hiệu ứng"
+                    } else {
+                        "Limits view to 8 chunks and reduces effects"
+                    };
+                    rows[4] = (
+                        "Sodium Extra · iOS",
+                        if vi {
+                            "Tùy chọn tích hợp, không cần Fabric"
+                        } else {
+                            "Built-in controls, no Fabric required"
+                        },
+                        SettingControl::SectionHeader("HUD", Icon::Gear),
+                    );
+                    rows[5] = (
+                        if vi {
+                            "Hiện FPS khi chơi"
+                        } else {
+                            "Show FPS"
+                        },
+                        if vi {
+                            "Bật bộ đếm FPS đơn giản khi vào game"
+                        } else {
+                            "Use the simple FPS counter"
+                        },
+                        SettingControl::Toggle(c.simple_fps, Action::ToggleSimpleFps),
+                    );
                     rows[6] = (
-                        if vi { "Tải địa hình thích ứng" } else { "Adaptive terrain uploads" },
-                        if vi { "Ưu tiên vùng gần, chia tải qua nhiều khung hình. Áp dụng khi chơi lại." } else { "Prioritize nearby terrain and spread uploads across frames on next Play" },
+                        if vi {
+                            "Tải địa hình thích ứng"
+                        } else {
+                            "Adaptive terrain uploads"
+                        },
+                        if vi {
+                            "Ưu tiên vùng gần, chia tải qua nhiều khung hình. Áp dụng khi chơi lại."
+                        } else {
+                            "Prioritize nearby terrain and spread uploads across frames on next Play"
+                        },
                         SettingControl::Toggle(c.fast_chunk_upload, Action::ToggleFastChunkUpload),
                     );
-                    rows[7] = (if vi { "Tắt hoạt ảnh trong game" } else { "Disable In-Game Animations" }, if vi { "Ảnh tĩnh, tắt lắc camera và chuyển cảnh" } else { "Freeze textures and disable bobbing and transitions" }, SettingControl::Toggle(c.disable_game_animations, Action::ToggleGameAnimations));
+                    rows[7] = (
+                        if vi {
+                            "Tắt hoạt ảnh trong game"
+                        } else {
+                            "Disable In-Game Animations"
+                        },
+                        if vi {
+                            "Ảnh tĩnh, tắt lắc camera và chuyển cảnh"
+                        } else {
+                            "Freeze textures and disable bobbing and transitions"
+                        },
+                        SettingControl::Toggle(
+                            c.disable_game_animations,
+                            Action::ToggleGameAnimations,
+                        ),
+                    );
                     rows.remove(8);
                     rows.remove(3); // GPU profiling belongs in Diagnostics, not performance presets.
                     rows.insert(5,("Starling Metal HUD", if vi { "FPS, Present, thời gian GPU, bộ nhớ Metal và nhiệt. Thay bảng FPS khi chơi." } else { "FPS, present rate, GPU time, Metal memory and thermal state. Replaces the regular overlay." }, SettingControl::Toggle(c.metal_hud, Action::MetalHud)));
-                    rows.insert(5,(if vi { "Bố trí FPS & bộ đếm" } else { "FPS and counters" }, if vi { "Kéo từng ô, chỉnh màu và kích thước. Lưu để bật Full Stats." } else { "Drag, resize and recolor counters. Save to enable Full Stats." }, SettingControl::Button(if vi { "Chỉnh HUD ›" } else { "Edit HUD ›" }, Action::PocketUi(14), true)));
+                    rows.insert(
+                        5,
+                        (
+                            if vi {
+                                "Bố trí FPS & bộ đếm"
+                            } else {
+                                "FPS and counters"
+                            },
+                            if vi {
+                                "Kéo từng ô, chỉnh màu và kích thước. Lưu để bật Full Stats."
+                            } else {
+                                "Drag, resize and recolor counters. Save to enable Full Stats."
+                            },
+                            SettingControl::Button(
+                                if vi {
+                                    "Chỉnh HUD ›"
+                                } else {
+                                    "Edit HUD ›"
+                                },
+                                Action::PocketUi(14),
+                                true,
+                            ),
+                        ),
+                    );
                     let vm = horizon_gamecontroller::jvm_probe(false);
                     if vm != -5 {
                         let detail = match (vm, vi) {
-                            (0,true) => "Thử JNI. JVM giữ RAM đến khi thoát ứng dụng. Có thể gây văng.",
-                            (0,false) => "Test JNI. VM stays in memory until exit. May crash.",
-                            (1,true) => "Đang khởi động JVM…",
-                            (1,false) => "Starting JVM…",
-                            (25..,true) => "Đã chạy Java 25+. Chưa có Fabric.",
-                            (25..,false) => "Java 25+ verified. No Fabric loader.",
-                            (8..=24,true) => "Java hoạt động. Đọc dữ liệu SPA không cần JVM.",
-                            (8..=24,false) => "Java works. SPA data import does not require Java.",
-                            (-1,true) => "Không nạp được thư viện JVM đã ký trong ứng dụng.",
-                            (-2,true) => "Thư viện thiếu điểm khởi tạo JNI_CreateJavaVM.",
-                            (-3,true) => "JNI không tạo được máy ảo. Kiểm tra runtime iOS.",
-                            (-4,true) => "JVM không hoàn thành bài kiểm tra lớp Java cơ bản.",
-                            (-6,true) => "Thiếu RAM khả dụng. Cần ít nhất 1 GiB để thử JVM.",
-                            (-7,true) => "Không tạo được luồng kiểm tra JVM.",
-                            (-1,false) => "Could not load the signed JVM library.",
-                            (-2,false) => "JNI_CreateJavaVM not found in the library.",
-                            (-3,false) => "JNI could not create a virtual machine.",
-                            (-4,false) => "Java class or version test failed.",
-                            (-6,false) => "At least 1 GiB memory headroom required.",
-                            (-7,false) => "Could not start the JVM test thread.",
-                            (_,true) => "Không khởi động được JVM. Xem nhật ký Launcher.",
-                            (_,false) => "JVM failed. See launcher log.",
+                            (0, true) => {
+                                "Thử JNI. JVM giữ RAM đến khi thoát ứng dụng. Có thể gây văng."
+                            }
+                            (0, false) => "Test JNI. VM stays in memory until exit. May crash.",
+                            (1, true) => "Đang khởi động JVM…",
+                            (1, false) => "Starting JVM…",
+                            (25.., true) => "Đã chạy Java 25+. Chưa có Fabric.",
+                            (25.., false) => "Java 25+ verified. No Fabric loader.",
+                            (8..=24, true) => "Java hoạt động. Đọc dữ liệu SPA không cần JVM.",
+                            (8..=24, false) => "Java works. SPA data import does not require Java.",
+                            (-1, true) => "Không nạp được thư viện JVM đã ký trong ứng dụng.",
+                            (-2, true) => "Thư viện thiếu điểm khởi tạo JNI_CreateJavaVM.",
+                            (-3, true) => "JNI không tạo được máy ảo. Kiểm tra runtime iOS.",
+                            (-4, true) => "JVM không hoàn thành bài kiểm tra lớp Java cơ bản.",
+                            (-6, true) => "Thiếu RAM khả dụng. Cần ít nhất 1 GiB để thử JVM.",
+                            (-7, true) => "Không tạo được luồng kiểm tra JVM.",
+                            (-1, false) => "Could not load the signed JVM library.",
+                            (-2, false) => "JNI_CreateJavaVM not found in the library.",
+                            (-3, false) => "JNI could not create a virtual machine.",
+                            (-4, false) => "Java class or version test failed.",
+                            (-6, false) => "At least 1 GiB memory headroom required.",
+                            (-7, false) => "Could not start the JVM test thread.",
+                            (_, true) => "Không khởi động được JVM. Xem nhật ký Launcher.",
+                            (_, false) => "JVM failed. See launcher log.",
                         };
-                        rows.push(("OpenJDK Zero · JNI", detail, SettingControl::Button(
-                            if vi { "Kiểm tra" } else { "Test" }, Action::ProbeJvm, false)));
+                        rows.push((
+                            "OpenJDK Zero · JNI",
+                            detail,
+                            SettingControl::Button(
+                                if vi { "Kiểm tra" } else { "Test" },
+                                Action::ProbeJvm,
+                                false,
+                            ),
+                        ));
                     }
                     let motion_status = match (MOTION_IMPORT.load(Ordering::Acquire), vi) {
                         (1, true) => "Đang kiểm tra tệp…",
@@ -5975,15 +6693,23 @@ impl Launcher {
                         (4, true) => "Không nhập được. Chọn đúng một tệp tương thích.",
                         (4, false) => "Import failed. Select one compatible file.",
                         (5, true) => "Đã cài gói. Mở lại ứng dụng, xem quyền và bật trong Mods.",
-                        (5, false) => "Installed. Reopen the app, review permissions and enable in Mods.",
+                        (5, false) => {
+                            "Installed. Reopen the app, review permissions and enable in Mods."
+                        }
                         (6, true) => "Không có dữ liệu tương thích. Mã native mới vẫn cần build.",
                         (6, false) => "No compatible payload. New native code still needs a build.",
-                        (8, true) => "Đã bật bản cùng ID và phiên bản có sẵn trong IPA. Mở lại ứng dụng.",
+                        (8, true) => {
+                            "Đã bật bản cùng ID và phiên bản có sẵn trong IPA. Mở lại ứng dụng."
+                        }
                         (8, false) => "Enabled matching built-in version. Restart the app.",
                         (12, true) => "Đã cài và bật gói nội dung · Play",
                         (12, false) => "Content installed and enabled · Play",
-                        (11, true) => "Đã bật tiện ích iOS tương đương, không chạy mã gốc. Mở lại ứng dụng.",
-                        (11, false) => "Enabled a local alternative, not the original code. Restart the app.",
+                        (11, true) => {
+                            "Đã bật tiện ích iOS tương đương, không chạy mã gốc. Mở lại ứng dụng."
+                        }
+                        (11, false) => {
+                            "Enabled a local alternative, not the original code. Restart the app."
+                        }
                         (10, true) => "Mouse Tweaks · Đã bật bản iOS. Mở lại trò chơi.",
                         (10, false) => "Mouse Tweaks · iOS adapter enabled. Restart the game.",
                         (9, true) => "Gói có mã WASM. Bản iOS này chưa chạy được mã đó.",
@@ -5993,28 +6719,86 @@ impl Launcher {
                         (_, true) => "Đọc dữ liệu chuyển động, không chạy mã trong tệp.",
                         _ => "Only animation data is read. No archive code is run.",
                     };
-                    rows.push((if vi { "Hoạt ảnh người chơi" } else { "Player animations" }, motion_status,
-                        SettingControl::SectionHeader("SPA", Icon::Gear)));
-                    rows.push(("Smooth Player Animations", "Fabric 26.3 · 2.1.0 · JAR ≤ 16 MB",
-                        SettingControl::Button(if vi { "Nhập JAR" } else { "Import JAR" }, Action::ImportMotion(Some(true)), false)));
-                    rows.push(("Punchy", "punchy-code.hnmod ≤ 8 MB",
-                        SettingControl::Button(if vi { "Nhập HNMOD" } else { "Import HNMOD" }, Action::ImportMotion(Some(false)), false)));
-                    rows.push((if vi { "Độ lắc camera khi đi" } else { "Walking camera motion" },
-                        if vi { "Cần bật Lắc góc nhìn. Không đổi hướng ngắm hoặc rung do mod." }
-                        else { "Requires View Bobbing. Leaves aiming and mod camera effects unchanged." },
-                        SettingControl::Button(["100% ›", "65% ›", "35% ›", "0% ›"][usize::from(c.camera_damping.min(3))], Action::CameraDamping, false)));
+                    rows.push((
+                        if vi {
+                            "Hoạt ảnh người chơi"
+                        } else {
+                            "Player animations"
+                        },
+                        motion_status,
+                        SettingControl::SectionHeader("SPA", Icon::Gear),
+                    ));
+                    rows.push((
+                        "Smooth Player Animations",
+                        "Fabric 26.3 · 2.1.0 · JAR ≤ 16 MB",
+                        SettingControl::Button(
+                            if vi { "Nhập JAR" } else { "Import JAR" },
+                            Action::ImportMotion(Some(true)),
+                            false,
+                        ),
+                    ));
+                    rows.push((
+                        "Punchy",
+                        "punchy-code.hnmod ≤ 8 MB",
+                        SettingControl::Button(
+                            if vi { "Nhập HNMOD" } else { "Import HNMOD" },
+                            Action::ImportMotion(Some(false)),
+                            false,
+                        ),
+                    ));
+                    rows.push((
+                        if vi {
+                            "Độ lắc camera khi đi"
+                        } else {
+                            "Walking camera motion"
+                        },
+                        if vi {
+                            "Cần bật Lắc góc nhìn. Không đổi hướng ngắm hoặc rung do mod."
+                        } else {
+                            "Requires View Bobbing. Leaves aiming and mod camera effects unchanged."
+                        },
+                        SettingControl::Button(
+                            ["100% ›", "65% ›", "35% ›", "0% ›"]
+                                [usize::from(c.camera_damping.min(3))],
+                            Action::CameraDamping,
+                            false,
+                        ),
+                    ));
                     // Keep both animation switches directly below Sodium Extra.
                     let animations = rows.remove(8);
                     rows.insert(4, animations);
-                    rows.insert(5, (if vi { "Tắt riêng hoạt ảnh texture" } else { "Freeze textures only" }, if vi { "Giữ nguyên chuyển động camera và menu" } else { "Keep camera and menu motion" }, SettingControl::Toggle(c.freeze_textures, Action::ToggleTextureFreeze)));
+                    rows.insert(
+                        5,
+                        (
+                            if vi {
+                                "Tắt riêng hoạt ảnh texture"
+                            } else {
+                                "Freeze textures only"
+                            },
+                            if vi {
+                                "Giữ nguyên chuyển động camera và menu"
+                            } else {
+                                "Keep camera and menu motion"
+                            },
+                            SettingControl::Toggle(c.freeze_textures, Action::ToggleTextureFreeze),
+                        ),
+                    );
                     let particles = match (vi, opts.particles) {
-                        (true, 0) => "Tất cả ›", (true, 1) => "Giảm ›", (true, _) => "Tối thiểu ›",
-                        (false, 0) => "All ›", (false, 1) => "Reduced ›", (false, _) => "Minimal ›",
+                        (true, 0) => "Tất cả ›",
+                        (true, 1) => "Giảm ›",
+                        (true, _) => "Tối thiểu ›",
+                        (false, 0) => "All ›",
+                        (false, 1) => "Reduced ›",
+                        (false, _) => "Minimal ›",
                     };
                     scale_label = format!("{}% ›", opts.horizon.resolution_scale);
                     target_label = if opts.horizon.dynamic_resolution {
                         format!("{} FPS ›", opts.horizon.target_fps)
-                    } else if vi { "Tắt ›".into() } else { "Off ›".into() };
+                    } else if vi {
+                        "Tắt ›".into()
+                    } else {
+                        "Off ›".into()
+                    };
                     rows.extend([
                         (if vi { "Tỷ lệ hình ảnh 3D" } else { "World resolution" },
                          if vi { "65 / 75 / 85 / 100%. Giữ tầm nhìn và HUD. Đây là mức sàn khi bật tự động." } else { "65 / 75 / 85 / 100%. Dynamic mode uses this as its floor." },
@@ -6080,13 +6864,31 @@ impl Launcher {
                         "Live engine summary, shader/Vulkan health check, crash logs & ZIP bundle export",
                         SettingControl::SectionHeader(health_badge, Icon::Terminal),
                     ),
-                    #[cfg(target_os="ios")]
+                    #[cfg(target_os = "ios")]
                     (
-                        if vi { "Báo lỗi và trò chuyện riêng" } else { "Report a bug · private chat" },
-                        if option_env!("STARLING_SUPPORT_URL").is_some_and(|v| v.starts_with("https://")) {
-                            if vi { "Ảnh và tệp tới 128 MiB. Chỉ gửi những gì bạn chọn." } else { "Photos and files up to 128 MiB. Only what you choose is sent." }
-                        } else if vi { "Chưa có máy chủ hỗ trợ. Lưu ZIP để gửi sau." } else { "Support server not configured. Save a ZIP for later." },
-                        SettingControl::Button(if vi { "Hỗ trợ" } else { "Support" },Action::SupportInbox,true),
+                        if vi {
+                            "Báo lỗi và trò chuyện riêng"
+                        } else {
+                            "Report a bug · private chat"
+                        },
+                        if option_env!("STARLING_SUPPORT_URL")
+                            .is_some_and(|v| v.starts_with("https://"))
+                        {
+                            if vi {
+                                "Ảnh và tệp tới 128 MiB. Chỉ gửi những gì bạn chọn."
+                            } else {
+                                "Photos and files up to 128 MiB. Only what you choose is sent."
+                            }
+                        } else if vi {
+                            "Chưa có máy chủ hỗ trợ. Lưu ZIP để gửi sau."
+                        } else {
+                            "Support server not configured. Save a ZIP for later."
+                        },
+                        SettingControl::Button(
+                            if vi { "Hỗ trợ" } else { "Support" },
+                            Action::SupportInbox,
+                            true,
+                        ),
                     ),
                     (
                         "Inspect logs & device summary",
@@ -6173,7 +6975,9 @@ impl Launcher {
         self.catalog.fm_navigate(&self.home, folder.to_owned());
         self.catalog.status = if self.catalog.fm_current_dir == folder {
             String::new()
-        } else { format!("Cannot open {folder}") };
+        } else {
+            format!("Cannot open {folder}")
+        };
     }
 
     pub(super) fn activate(&mut self, events: &ActiveEventLoop) -> Result<()> {
@@ -6200,7 +7004,8 @@ impl Launcher {
         if crate::ha_launcher::documents::busy() {
             return Ok(());
         }
-        if self.catalog.busy() && !self.diagnostics_modal_open
+        if self.catalog.busy()
+            && !self.diagnostics_modal_open
             && !matches!(
                 action,
                 Some(
@@ -6380,10 +7185,15 @@ impl Launcher {
                 let hook = crate::ios::ai_control().ok_or("AI unavailable")?;
                 let config: serde_json::Value = serde_json::from_str(&(hook.settings_json)())?;
                 if !horizon_gamecontroller::pocket::provider(
-                    config["endpoint"].as_str().unwrap_or_default(), config["model"].as_str().unwrap_or_default(),
-                    config["api_format"] == "anthropic-messages", (hook.has_api_key)(),
-                    self.language_profile.is_some_and(|v| v.1), save_provider,
-                ) { self.catalog.status = "AI: không mở được cài đặt".into(); }
+                    config["endpoint"].as_str().unwrap_or_default(),
+                    config["model"].as_str().unwrap_or_default(),
+                    config["api_format"] == "anthropic-messages",
+                    (hook.has_api_key)(),
+                    self.language_profile.is_some_and(|v| v.1),
+                    save_provider,
+                ) {
+                    self.catalog.status = "AI: không mở được cài đặt".into();
+                }
             }
             Some(Action::DesktopShell) => {
                 self.catalog.config.desktop_shell ^= true;
@@ -6394,7 +7204,12 @@ impl Launcher {
                 let home = self.catalog.config.game_home(&self.home);
                 let mut g = crate::ha_launcher::client::graphics::Graphics::load(&home);
                 if matches!(action, Action::WorldScalePreset) {
-                    g.resolution_scale = match g.resolution_scale { 65 => 75, 75 => 85, 85 => 100, _ => 65 };
+                    g.resolution_scale = match g.resolution_scale {
+                        65 => 75,
+                        75 => 85,
+                        85 => 100,
+                        _ => 65,
+                    };
                 } else if !g.dynamic_resolution {
                     g.dynamic_resolution = true;
                     g.target_fps = 60;
@@ -6408,7 +7223,12 @@ impl Launcher {
             Some(Action::ToggleVietnamese) => {
                 self.language_profile = None;
                 self.modify_game_settings(|s| {
-                    s.language = if s.language == "vi_vn" { "en_us" } else { "vi_vn" }.into();
+                    s.language = if s.language == "vi_vn" {
+                        "en_us"
+                    } else {
+                        "vi_vn"
+                    }
+                    .into();
                 });
             }
             Some(Action::ToggleUnlockFps) => {
@@ -6506,7 +7326,13 @@ impl Launcher {
             }
             #[cfg(target_os = "ios")]
             Some(Action::CycleParticleLevel) => {
-                self.modify_game_settings(|s| s.particles = match s.particles { 0 => 1, 1 => 2, _ => 0 });
+                self.modify_game_settings(|s| {
+                    s.particles = match s.particles {
+                        0 => 1,
+                        1 => 2,
+                        _ => 0,
+                    }
+                });
             }
             #[cfg(target_os = "ios")]
             Some(Action::ToggleMobShadows) => {
@@ -6533,7 +7359,11 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
                 self.catalog.config.apply_experimental_to_game(&self.home);
                 self.catalog.status = if cfg!(target_os = "ios") {
-                    if self.language_profile.is_some_and(|v| v.1) { "Áp dụng khi chơi lại." } else { "Applies on next Play." }
+                    if self.language_profile.is_some_and(|v| v.1) {
+                        "Áp dụng khi chơi lại."
+                    } else {
+                        "Applies on next Play."
+                    }
                 } else if self.catalog.config.fast_chunk_upload {
                     "Fast Chunk Mesh Upload Boost active."
                 } else {
@@ -6594,7 +7424,7 @@ impl Launcher {
                         &game_home.join("horizon-touch.json"),
                     );
                     if saved.control_style != style || saved.preset_id != meta.id {
-                        self.catalog.status = format!("Could not activate {}",meta.name);
+                        self.catalog.status = format!("Could not activate {}", meta.name);
                         return Ok(());
                     }
                     self.catalog.status = format!(
@@ -6668,8 +7498,11 @@ impl Launcher {
                         #[cfg(target_os = "ios")]
                         {
                             self.catalog.status = crate::ha_launcher::documents::export_file(
-                                &self.home,self.catalog.config.profile,&path,
-                            ).unwrap_or_else(|e| e);
+                                &self.home,
+                                self.catalog.config.profile,
+                                &path,
+                            )
+                            .unwrap_or_else(|e| e);
                         }
                         #[cfg(not(target_os = "ios"))]
                         {
@@ -6694,7 +7527,9 @@ impl Launcher {
                 #[cfg(target_os = "ios")]
                 {
                     let dir = self.catalog.config.game_home(&self.home);
-                    if let Err(e) = crate::ha_launcher::documents::pick_controls(self.home.clone(), dir) {
+                    if let Err(e) =
+                        crate::ha_launcher::documents::pick_controls(self.home.clone(), dir)
+                    {
                         self.catalog.status = e;
                     }
                 }
@@ -6705,8 +7540,7 @@ impl Launcher {
                         &game_home.join("horizon-touch.json"),
                     );
                     let _ = std::fs::create_dir_all(
-                        game_home
-                            .join(touch.control_style.storage_subdir()),
+                        game_home.join(touch.control_style.storage_subdir()),
                     );
                     let _ = crate::ha_launcher::platform::open_documents(
                         crate::ha_launcher::document_store::ROOT,
@@ -6729,7 +7563,9 @@ impl Launcher {
                 });
             }
             Some(Action::ScrollGain(delta)) => {
-                self.modify_touch_settings(|ts| ts.two_finger_scroll = (ts.two_finger_scroll + delta).clamp(0.5,12.0));
+                self.modify_touch_settings(|ts| {
+                    ts.two_finger_scroll = (ts.two_finger_scroll + delta).clamp(0.5, 12.0)
+                });
             }
             Some(Action::VirtualMouseSpeedDelta(delta)) => {
                 self.modify_touch_settings(|t| {
@@ -6787,27 +7623,47 @@ impl Launcher {
                 if action == 14 {
                     let dir = self.catalog.config.game_home(&self.home);
                     let g = crate::ha_launcher::client::graphics::Graphics::load(&dir);
-                    let mut data = [0u8;50];
-                    for (row,bytes) in g.stats_style.iter().zip(data.chunks_exact_mut(7)) { bytes.copy_from_slice(row); }
+                    let mut data = [0u8; 50];
+                    for (row, bytes) in g.stats_style.iter().zip(data.chunks_exact_mut(7)) {
+                        bytes.copy_from_slice(row);
+                    }
                     data[49] = g.stats_mask;
                     horizon_gamecontroller::pocket::stats(&mut data, false);
                 } else {
-                    horizon_gamecontroller::pocket::ui(action, Some(&crate::logging::private_home()));
+                    horizon_gamecontroller::pocket::ui(
+                        action,
+                        Some(&crate::logging::private_home()),
+                    );
                 }
             }
             #[cfg(target_os = "ios")]
-            Some(Action::CursorRoles) => self.modify_game_settings(|s| s.allow_cursor_changes ^= true),
+            Some(Action::CursorRoles) => {
+                self.modify_game_settings(|s| s.allow_cursor_changes ^= true)
+            }
             #[cfg(target_os = "ios")]
             Some(Action::PickCursor) => {
                 CURSOR_RESULT.store(0, Ordering::Release);
                 if !horizon_gamecontroller::pick(
                     horizon_gamecontroller::Pick::Files,
                     Box::new(|paths| {
-                        if paths.is_empty() { return; }
-                        let count = paths.iter().take(32)
-                            .filter(|file| crate::hud::custom_cursor::import(file).is_some()).count();
-                        if count > 0 { horizon_gamecontroller::pocket::ui(6, None); }
-                        let status = if count == paths.len() { 1 } else if count == 0 { 2 } else { 5 };
+                        if paths.is_empty() {
+                            return;
+                        }
+                        let count = paths
+                            .iter()
+                            .take(32)
+                            .filter(|file| crate::hud::custom_cursor::import(file).is_some())
+                            .count();
+                        if count > 0 {
+                            horizon_gamecontroller::pocket::ui(6, None);
+                        }
+                        let status = if count == paths.len() {
+                            1
+                        } else if count == 0 {
+                            2
+                        } else {
+                            5
+                        };
                         CURSOR_RESULT.store(status, Ordering::Release);
                     }),
                 ) {
@@ -6817,15 +7673,19 @@ impl Launcher {
             #[cfg(target_os = "ios")]
             Some(Action::ResetCursor) => {
                 let reset = crate::hud::custom_cursor::reset();
-                if reset { self.modify_touch_settings(|ts| ts.pointer_hotspot = [0;2]); }
-                horizon_gamecontroller::pocket::ui(30,None);
+                if reset {
+                    self.modify_touch_settings(|ts| ts.pointer_hotspot = [0; 2]);
+                }
+                horizon_gamecontroller::pocket::ui(30, None);
                 CURSOR_RESULT.store(if reset { 3 } else { 4 }, Ordering::Release);
             }
             Some(Action::TogglePriOnly) => {
                 self.modify_touch_settings(|t| t.pointer_pri_only ^= true);
             }
             Some(Action::PointerPadding) => {
-                self.modify_touch_settings(|t| t.pointer_padding = (t.pointer_padding.min(12) + 2) % 14);
+                self.modify_touch_settings(|t| {
+                    t.pointer_padding = (t.pointer_padding.min(12) + 2) % 14
+                });
             }
             Some(Action::PointerSlop) => {
                 self.modify_touch_settings(|t| t.pointer_slop = (t.pointer_slop.min(9) + 1) % 10);
@@ -6836,9 +7696,15 @@ impl Launcher {
                     self.modify_touch_settings(|t| t.pointer_hotspot = [0; 2]);
                 } else {
                     let home = self.catalog.config.game_home(&self.home);
-                    let [x,y] = crate::ha_launcher::client::touch::Settings::load_from(
-                        &home.join("horizon-touch.json")).pointer_hotspot.map(|v| i32::from(v.min(100)));
-                    horizon_gamecontroller::pocket::ui(1000+x+101*y, Some(&crate::logging::private_home()));
+                    let [x, y] = crate::ha_launcher::client::touch::Settings::load_from(
+                        &home.join("horizon-touch.json"),
+                    )
+                    .pointer_hotspot
+                    .map(|v| i32::from(v.min(100)));
+                    horizon_gamecontroller::pocket::ui(
+                        1000 + x + 101 * y,
+                        Some(&crate::logging::private_home()),
+                    );
                 }
                 #[cfg(not(target_os = "ios"))]
                 self.modify_touch_settings(|t| {
@@ -7153,7 +8019,8 @@ impl Launcher {
                     self.catalog.status.clear();
                 }
                 if page == Page::Installed {
-                    self.catalog.installed_sub_tab = crate::ha_launcher::catalog::InstalledSubTab::Library;
+                    self.catalog.installed_sub_tab =
+                        crate::ha_launcher::catalog::InstalledSubTab::Library;
                 }
                 self.catalog.page = page;
                 if !self.catalog.busy() && (page == Page::Installed || page.is_catalog()) {
@@ -7327,9 +8194,13 @@ impl Launcher {
                 self.open_chooser(chooser::Kind::Profile);
             }
             Some(Action::ParkWindow) => {
-                if let Some(c) = &self.chooser && let Some(kind) = c.kind {
-                    self.dock.retain(|(k,_)| *k != kind);
-                    if self.dock.len() >= 4 { self.dock.remove(0); }
+                if let Some(c) = &self.chooser
+                    && let Some(kind) = c.kind
+                {
+                    self.dock.retain(|(k, _)| *k != kind);
+                    if self.dock.len() >= 4 {
+                        self.dock.remove(0);
+                    }
                     self.dock.push((kind, c.title));
                     self.chooser = None;
                 }
@@ -7341,10 +8212,14 @@ impl Launcher {
             }
             Some(Action::RestoreWindow(_)) => {}
             Some(Action::WindowZoom) => {
-                if let Some(c) = &mut self.chooser { c.zoom(); }
+                if let Some(c) = &mut self.chooser {
+                    c.zoom();
+                }
             }
             Some(Action::RuntimeInfo) => {
-                self.chooser = Some(super::chooser::Chooser::runtimes(self.language_profile.is_some_and(|v| v.1)));
+                self.chooser = Some(super::chooser::Chooser::runtimes(
+                    self.language_profile.is_some_and(|v| v.1),
+                ));
             }
             Some(Action::Dismiss) => {
                 self.setup_destination_open = false;
@@ -7360,25 +8235,38 @@ impl Launcher {
                         self.catalog.status
                     );
                 }
-                self.console.select(if self.catalog.config.desktop_shell && self.catalog.page == Page::Play {1} else {0}, &self.catalog.config.game_home(&self.home));
+                self.console.select(
+                    if self.catalog.config.desktop_shell && self.catalog.page == Page::Play {
+                        1
+                    } else {
+                        0
+                    },
+                    &self.catalog.config.game_home(&self.home),
+                );
                 self.diagnostics_modal_open = true;
             }
             Some(Action::LogTab(tab)) => {
-                self.console.select(tab, &self.catalog.config.game_home(&self.home));
+                self.console
+                    .select(tab, &self.catalog.config.game_home(&self.home));
             }
             Some(Action::CopyConsole) => self.console.copy(),
             Some(Action::FilterConsole) => self.console.filter(),
             Some(Action::TraceAnimation) => {
-                self.console.toggle(&self.catalog.config.game_home(&self.home))?;
+                self.console
+                    .toggle(&self.catalog.config.game_home(&self.home))?;
             }
-            #[cfg(target_os="ios")]
+            #[cfg(target_os = "ios")]
             Some(Action::SupportInbox) => {
-                if let Some(url) = option_env!("STARLING_SUPPORT_URL").filter(|v|v.starts_with("https://")) {
+                if let Some(url) =
+                    option_env!("STARLING_SUPPORT_URL").filter(|v| v.starts_with("https://"))
+                {
                     if !horizon_gamecontroller::pocket::open_support(url) {
                         self.error = Some("Không mở được hộp thư hỗ trợ. Thử lại sau.".into());
                     }
                 } else {
-                    self.error = Some("Chưa cấu hình máy chủ hỗ trợ. Dùng Export ZIP để lưu báo cáo.".into());
+                    self.error = Some(
+                        "Chưa cấu hình máy chủ hỗ trợ. Dùng Export ZIP để lưu báo cáo.".into(),
+                    );
                 }
             }
             Some(Action::CloseDiagnosticsSummary) => {
@@ -7390,7 +8278,8 @@ impl Launcher {
                 self.open_profile_folder("performance");
                 #[cfg(not(target_os = "ios"))]
                 {
-                    self.catalog.status = if crate::ha_launcher::platform::open_documents("reports") {
+                    self.catalog.status = if crate::ha_launcher::platform::open_documents("reports")
+                    {
                         "Opened Reports folder in system Files.".into()
                     } else {
                         "Reports are saved in Starling's diagnostics.".into()
@@ -7401,8 +8290,11 @@ impl Launcher {
                 self.catalog.config.open_directly = !self.catalog.config.open_directly;
                 #[cfg(target_os = "ios")]
                 if crate::ha_launcher::client::official_install::ready(&self.home) {
-                    self.catalog.config.onboarding = crate::ha_launcher::catalog::OnboardingState::Complete;
-                    crate::ha_launcher::acknowledge_play(&crate::ha_launcher::client::logging::private_home());
+                    self.catalog.config.onboarding =
+                        crate::ha_launcher::catalog::OnboardingState::Complete;
+                    crate::ha_launcher::acknowledge_play(
+                        &crate::ha_launcher::client::logging::private_home(),
+                    );
                 }
                 self.catalog.config.save(&self.home)?;
                 self.catalog.status = if self.catalog.config.open_directly {
@@ -7443,61 +8335,128 @@ impl Launcher {
             Some(Action::ProbeJvm) => {
                 let code = horizon_gamecontroller::jvm_probe(true);
                 log::info!("JVM probe: {code}");
-                if code == -6 { self.catalog.status = "JVM: cần ít nhất 1 GiB RAM khả dụng".into(); }
+                if code == -6 {
+                    self.catalog.status = "JVM: cần ít nhất 1 GiB RAM khả dụng".into();
+                }
             }
             #[cfg(target_os = "ios")]
             Some(Action::ImportMotion(spa)) => {
                 let vi = self.language_profile.is_some_and(|v| v.1);
                 if MOTION_IMPORT.swap(1, Ordering::AcqRel) != 1 {
                     let home = self.catalog.config.profile_home(&self.home);
-                    if !horizon_gamecontroller::pick(horizon_gamecontroller::Pick::Files, Box::new(move |files| {
-                        if spa.is_none() && !files.is_empty() {
-                            use crate::ha_launcher::{documents, portable::portable_mod};
-                            let (message, changed) = if files.len() > 16 {
-                                ((if vi { "Chọn tối đa 16 mod" } else { "Select at most 16 mods" }).to_owned(), false)
-                            } else {
-                                let results: Vec<_> = files.iter().map(|path| portable_mod(&home, path)).collect();
-                                let installed = results.iter().filter(|&&code| matches!(code, 2|3|5|8|10|11|12)).count();
-                                let message = if results.len() == 1 {
-                                    let (vn, en) = match results[0] {
-                                        2|3 => ("Đã nhập chuyển động · Mở lại game", "Motion imported · Restart"),
-                                        5 => ("Đã cài · Xem quyền trong Mods", "Installed · Review permissions in Mods"),
-                                        6 => ("Không có bản tương thích trong IPA", "No compatible implementation in this IPA"),
-                                        7 => ("Đã cài mod cùng ID · Không ghi đè", "Already installed · Not overwritten"),
-                                        8 => ("Đã bật bản tích hợp trong IPA", "Bundled version enabled"),
-                                        9 => ("Chưa hỗ trợ WASM của mod này", "Unsupported mod WASM"),
-                                        10 => ("Mouse Tweaks · Đã bật bản iOS", "Mouse Tweaks · iOS adapter enabled"),
-                                        11 => ("Đã bật tiện ích iOS thay thế", "Local iOS alternative enabled"),
-                                        12 => ("Đã cài và bật HMOD · Play", "HMOD installed and enabled · Play"),
-                                        _ => ("Kiểm tra gói mod và giới hạn 32 MiB", "Check package and 32 MiB limit"),
-                                    };
-                                    (if vi { vn } else { en }).to_owned()
+                    if !horizon_gamecontroller::pick(
+                        horizon_gamecontroller::Pick::Files,
+                        Box::new(move |files| {
+                            if spa.is_none() && !files.is_empty() {
+                                use crate::ha_launcher::{documents, portable::portable_mod};
+                                let (message, changed) = if files.len() > 16 {
+                                    (
+                                        (if vi {
+                                            "Chọn tối đa 16 mod"
+                                        } else {
+                                            "Select at most 16 mods"
+                                        })
+                                        .to_owned(),
+                                        false,
+                                    )
                                 } else {
-                                    let total = results.len();
-                                    if vi { format!("Đã nhập {installed}/{total} · Kiểm tra trong Mods") }
-                                    else { format!("Imported {installed}/{total} · Check Mods") }
+                                    let results: Vec<_> = files
+                                        .iter()
+                                        .map(|path| portable_mod(&home, path))
+                                        .collect();
+                                    let installed = results
+                                        .iter()
+                                        .filter(|&&code| {
+                                            matches!(code, 2 | 3 | 5 | 8 | 10 | 11 | 12)
+                                        })
+                                        .count();
+                                    let message = if results.len() == 1 {
+                                        let (vn, en) = match results[0] {
+                                            2 | 3 => (
+                                                "Đã nhập chuyển động · Mở lại game",
+                                                "Motion imported · Restart",
+                                            ),
+                                            5 => (
+                                                "Đã cài · Xem quyền trong Mods",
+                                                "Installed · Review permissions in Mods",
+                                            ),
+                                            6 => (
+                                                "Không có bản tương thích trong IPA",
+                                                "No compatible implementation in this IPA",
+                                            ),
+                                            7 => (
+                                                "Đã cài mod cùng ID · Không ghi đè",
+                                                "Already installed · Not overwritten",
+                                            ),
+                                            8 => (
+                                                "Đã bật bản tích hợp trong IPA",
+                                                "Bundled version enabled",
+                                            ),
+                                            9 => (
+                                                "Chưa hỗ trợ WASM của mod này",
+                                                "Unsupported mod WASM",
+                                            ),
+                                            10 => (
+                                                "Mouse Tweaks · Đã bật bản iOS",
+                                                "Mouse Tweaks · iOS adapter enabled",
+                                            ),
+                                            11 => (
+                                                "Đã bật tiện ích iOS thay thế",
+                                                "Local iOS alternative enabled",
+                                            ),
+                                            12 => (
+                                                "Đã cài và bật HMOD · Play",
+                                                "HMOD installed and enabled · Play",
+                                            ),
+                                            _ => (
+                                                "Kiểm tra gói mod và giới hạn 32 MiB",
+                                                "Check package and 32 MiB limit",
+                                            ),
+                                        };
+                                        (if vi { vn } else { en }).to_owned()
+                                    } else {
+                                        let total = results.len();
+                                        if vi {
+                                            format!(
+                                                "Đã nhập {installed}/{total} · Kiểm tra trong Mods"
+                                            )
+                                        } else {
+                                            format!("Imported {installed}/{total} · Check Mods")
+                                        }
+                                    };
+                                    (message, installed > 0)
                                 };
-                                (message, installed > 0)
-                            };
-                            if changed {
-                                documents::imported(message, crate::ha_launcher::client::content_files::Kind::Mods);
-                            } else {
-                                documents::notice(message, false);
+                                if changed {
+                                    documents::imported(
+                                        message,
+                                        crate::ha_launcher::client::content_files::Kind::Mods,
+                                    );
+                                } else {
+                                    documents::notice(message, false);
+                                }
+                                MOTION_IMPORT.store(0, Ordering::Release);
+                                return;
                             }
-                            MOTION_IMPORT.store(0, Ordering::Release);
-                            return;
-                        }
-                        let status = match files.as_slice() {
-                            [] => 0,
-                            [file] => match spa {
-                                None => 0,
-                                Some(body) if import_motion(&home, file, body) => if body { 2 } else { 3 },
+                            let status = match files.as_slice() {
+                                [] => 0,
+                                [file] => match spa {
+                                    None => 0,
+                                    Some(body) if import_motion(&home, file, body) => {
+                                        if body {
+                                            2
+                                        } else {
+                                            3
+                                        }
+                                    }
+                                    _ => 4,
+                                },
                                 _ => 4,
-                            },
-                            _ => 4,
-                        };
-                        MOTION_IMPORT.store(status, Ordering::Release);
-                    })) { MOTION_IMPORT.store(4, Ordering::Release); }
+                            };
+                            MOTION_IMPORT.store(status, Ordering::Release);
+                        }),
+                    ) {
+                        MOTION_IMPORT.store(4, Ordering::Release);
+                    }
                 }
             }
             Some(Action::ToggleGameAnimations) => {
@@ -7943,9 +8902,13 @@ impl Launcher {
                 {
                     let dir = self.catalog.config.game_home(&self.home);
                     self.catalog.status = match crate::ha_launcher::document_store::export_selection(
-                        &self.home, &dir, &self.catalog.fm_selected,
+                        &self.home,
+                        &dir,
+                        &self.catalog.fm_selected,
                     ) {
-                        Ok(paths) if horizon_gamecontroller::export(&paths) => format!("Files · {}",paths.len()),
+                        Ok(paths) if horizon_gamecontroller::export(&paths) => {
+                            format!("Files · {}", paths.len())
+                        }
                         Ok(_) => "Cannot open Files".into(),
                         Err(e) => e,
                     };
@@ -7958,14 +8921,15 @@ impl Launcher {
                             &self.home, &game_home, &rel,
                         ) {
                             Ok(path) => {
-                                self.catalog.status = match crate::ha_launcher::documents::export_file(
-                                    &self.home,
-                                    self.catalog.config.profile,
-                                    &path,
-                                ) {
-                                    Ok(msg) => msg,
-                                    Err(e) => e,
-                                };
+                                self.catalog.status =
+                                    match crate::ha_launcher::documents::export_file(
+                                        &self.home,
+                                        self.catalog.config.profile,
+                                        &path,
+                                    ) {
+                                        Ok(msg) => msg,
+                                        Err(e) => e,
+                                    };
                             }
                             Err(e) => self.catalog.status = e,
                         }
@@ -7987,18 +8951,24 @@ impl Launcher {
     fn toggle_bundled_mod(&mut self, id: &'static str) -> Result<()> {
         let game = self.catalog.config.game_home(&self.home);
         #[cfg(target_os = "ios")]
-        if crate::ha_launcher::portable::EXTRAS.iter().any(|row| row.0 == id) {
+        if crate::ha_launcher::portable::EXTRAS
+            .iter()
+            .any(|row| row.0 == id)
+        {
             let enabled = crate::ha_launcher::portable::toggle_extra(&game, id)?;
             self.catalog.refresh(&self.home);
             self.catalog.status = format!("{id} · {}", if enabled { "Bật · Play" } else { "Tắt" });
             return Ok(());
         }
-        #[cfg(target_os="ios")]
+        #[cfg(target_os = "ios")]
         if let Some(mask) = crate::ha_launcher::portable::fallback(id) {
             let enabled = crate::extras::Extras::load(&game).local_tools & mask != 0;
-            crate::ha_launcher::portable::set_tool(&game,mask,!enabled)?;
+            crate::ha_launcher::portable::set_tool(&game, mask, !enabled)?;
             self.catalog.refresh(&self.home);
-            self.catalog.status = format!("{id} · iOS · {}", if enabled {"Tắt"} else {"Bật · Play"});
+            self.catalog.status = format!(
+                "{id} · iOS · {}",
+                if enabled { "Tắt" } else { "Bật · Play" }
+            );
             return Ok(());
         }
         let mut list = crate::ha_launcher::client::mod_list::ModList::load(&game);
@@ -8089,7 +9059,9 @@ impl Launcher {
                 self.modify_touch_settings(|ts| ts.button_scale = v.clamp(0.60, 1.60));
             }
             Action::ScrollGain(_) => {
-                self.modify_touch_settings(|ts| ts.two_finger_scroll = (1.0 + (t * 23.0).round()) / 2.0);
+                self.modify_touch_settings(|ts| {
+                    ts.two_finger_scroll = (1.0 + (t * 23.0).round()) / 2.0
+                });
             }
             Action::VirtualMouseSpeedDelta(_) => {
                 self.modify_touch_settings(|ts| {
@@ -8194,8 +9166,15 @@ impl Launcher {
         let density = self.ui_density();
         let px = t.location.x as f32 / density;
         let py = t.location.y as f32 / density;
-        if self.chooser.as_mut().is_some_and(|c| c.title_input(t.id, px, py,
-            t.phase == TouchPhase::Started, matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled))) {
+        if self.chooser.as_mut().is_some_and(|c| {
+            c.title_input(
+                t.id,
+                px,
+                py,
+                t.phase == TouchPhase::Started,
+                matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
+            )
+        }) {
             self.drag = None;
             self.scroll_velocity = 0.;
             return Ok(());
@@ -8205,15 +9184,19 @@ impl Launcher {
                 // A new touch grabs the list: any glide stops dead.
                 self.scroll_velocity = 0.0;
                 self.drag_scrolled = false;
-                let hit_slider = if self.diagnostics_modal_open || self.chooser.is_some() { None } else { SLIDER_TRACK_TARGETS.with(|list| {
-                    list.borrow()
-                        .iter()
-                        .rev()
-                        .find(|([x, y, w, h], _, _, _)| {
-                            (*x..*x + *w).contains(&px) && (*y..*y + *h).contains(&py)
-                        })
-                        .map(|(_, action, bar_x, bar_w)| (*action, *bar_x, *bar_w))
-                }) };
+                let hit_slider = if self.diagnostics_modal_open || self.chooser.is_some() {
+                    None
+                } else {
+                    SLIDER_TRACK_TARGETS.with(|list| {
+                        list.borrow()
+                            .iter()
+                            .rev()
+                            .find(|([x, y, w, h], _, _, _)| {
+                                (*x..*x + *w).contains(&px) && (*y..*y + *h).contains(&py)
+                            })
+                            .map(|(_, action, bar_x, bar_w)| (*action, *bar_x, *bar_w))
+                    })
+                };
                 if let Some((action, bar_x, bar_w)) = hit_slider {
                     ACTIVE_SLIDER_DRAG.with(|c| c.set(Some((action, bar_x, bar_w))));
                     self.drag = None;
@@ -8367,18 +9350,41 @@ fn wrap_text_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Ve
 }
 
 #[cfg(target_os = "ios")]
-fn save_provider(url:&str, model:&str, key:&str, mode:i32) -> i32 {
-    let Some(hook) = crate::ios::ai_control() else { return 0; };
-    if mode == 2 { return (hook.clear_api_key)().is_ok() as i32; }
-    let Ok(mut config) = serde_json::from_str::<serde_json::Value>(&(hook.settings_json)()) else { return 0; };
-    let (url,model) = (url.trim(),model.trim());
-    if !url.starts_with("https://") || url.len() <= 8 || url.contains(['@','?', '#'])
-        || url.chars().any(char::is_whitespace) || model.is_empty() { return 0; }
-    if config["endpoint"] != url && (hook.has_api_key)() { return 2; }
+fn save_provider(url: &str, model: &str, key: &str, mode: i32) -> i32 {
+    let Some(hook) = crate::ios::ai_control() else {
+        return 0;
+    };
+    if mode == 2 {
+        return (hook.clear_api_key)().is_ok() as i32;
+    }
+    let Ok(mut config) = serde_json::from_str::<serde_json::Value>(&(hook.settings_json)()) else {
+        return 0;
+    };
+    let (url, model) = (url.trim(), model.trim());
+    if !url.starts_with("https://")
+        || url.len() <= 8
+        || url.contains(['@', '?', '#'])
+        || url.chars().any(char::is_whitespace)
+        || model.is_empty()
+    {
+        return 0;
+    }
+    if config["endpoint"] != url && (hook.has_api_key)() {
+        return 2;
+    }
     config["endpoint"] = url.into();
     config["model"] = model.into();
-    config["api_format"] = (if mode==1 { "anthropic-messages" } else { "open-ai-compatible" }).into();
-    if (hook.save_settings_json)(config.to_string()).is_err() { return 0; }
-    if !key.is_empty() && (hook.set_api_key)(key.to_owned()).is_err() { return 0; }
+    config["api_format"] = (if mode == 1 {
+        "anthropic-messages"
+    } else {
+        "open-ai-compatible"
+    })
+    .into();
+    if (hook.save_settings_json)(config.to_string()).is_err() {
+        return 0;
+    }
+    if !key.is_empty() && (hook.set_api_key)(key.to_owned()).is_err() {
+        return 0;
+    }
     1
 }

@@ -68,7 +68,9 @@ impl Wardrobe {
             key: String::new(),
             provider: None,
             capes: false,
-            queued_cape: None, cape_revision: 0, request_revision: 0,
+            queued_cape: None,
+            cape_revision: 0,
+            request_revision: 0,
             camera: Default::default(),
             cache: Default::default(),
             worker: None,
@@ -190,7 +192,12 @@ impl Wardrobe {
         }
     }
     pub fn poll(&mut self) {
-        if self.worker.is_none() && cloud::retry_after().is_zero() && self.queued_cape.as_ref().is_some_and(|(_,_,at)| at.elapsed().as_millis() >= 350)
+        if self.worker.is_none()
+            && cloud::retry_after().is_zero()
+            && self
+                .queued_cape
+                .as_ref()
+                .is_some_and(|(_, _, at)| at.elapsed().as_millis() >= 350)
             && let Some((client, id, _)) = self.queued_cape.take()
             && let Some(index) = self.cache.snapshot.capes.iter().position(|c| c.id == id)
         {
@@ -263,7 +270,10 @@ impl Wardrobe {
             return;
         }
         if let Some(entry) = self.library.entries.get(index).cloned() {
-            if self.capes { self.queued_cape = None; self.cape_revision += 1; }
+            if self.capes {
+                self.queued_cape = None;
+                self.cape_revision += 1;
+            }
             self.note = match self
                 .library
                 .select(&self.root, &self.key, &entry.id, entry.kind)
@@ -332,10 +342,18 @@ impl Wardrobe {
         if let Some(CloudAction::Cape(index)) = &action {
             if let Some(cape) = self.cache.snapshot.capes.get(*index) {
                 self.cape_revision += 1;
-                self.queued_cape = Some((client_id.into(), cape.id.clone(), std::time::Instant::now()));
+                self.queued_cape =
+                    Some((client_id.into(), cape.id.clone(), std::time::Instant::now()));
                 let wait = cloud::retry_after();
-                self.note = if wait.is_zero() { format!("Đang chọn áo choàng: {}", cape.title) }
-                    else { format!("Máy chủ đang giới hạn. Tự đổi sang {} sau {} giây.", cape.title, wait.as_secs()+1) };
+                self.note = if wait.is_zero() {
+                    format!("Đang chọn áo choàng: {}", cape.title)
+                } else {
+                    format!(
+                        "Máy chủ đang giới hạn. Tự đổi sang {} sau {} giây.",
+                        cape.title,
+                        wait.as_secs() + 1
+                    )
+                };
             }
             return;
         }
@@ -541,7 +559,8 @@ impl Wardrobe {
     }
     pub fn is_animating(&self) -> bool {
         let now = std::time::Instant::now();
-        self.worker.is_some() || self.queued_cape.is_some()
+        self.worker.is_some()
+            || self.queued_cape.is_some()
             || crate::ha_launcher::documents::busy()
             || self
                 .tab_changed_at
@@ -680,8 +699,26 @@ impl Wardrobe {
         ui.border(x, tabs_y, w, 38.0, 12.0, theme.border);
         let tw = (w - 8.0) * 0.5;
         for (i, (lbl, is_cape, active)) in [
-            (format!("{} ({skin_count})", if ui.launcher_vi { "Skin" } else { "Skins" }), false, !self.capes),
-            (format!("{} ({cape_count})", if ui.launcher_vi { "Áo choàng" } else { "Capes" }), true, self.capes),
+            (
+                format!(
+                    "{} ({skin_count})",
+                    if ui.launcher_vi { "Skin" } else { "Skins" }
+                ),
+                false,
+                !self.capes,
+            ),
+            (
+                format!(
+                    "{} ({cape_count})",
+                    if ui.launcher_vi {
+                        "Áo choàng"
+                    } else {
+                        "Capes"
+                    }
+                ),
+                true,
+                self.capes,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -1058,7 +1095,11 @@ impl Wardrobe {
                 badge,
             );
 
-            let pill_txt = if is_selected { tr("Active") } else { tr("Apply") };
+            let pill_txt = if is_selected {
+                tr("Active")
+            } else {
+                tr("Apply")
+            };
             let pill_w = 64.0;
             let pr = [r[0] + lw - pill_w - 10.0, r[1] + 8.0, pill_w, 26.0];
             ui.rounded(

@@ -177,14 +177,25 @@ pub fn install(
 
 /// Resource packs may require portable content. No Java bytecode runs here.
 pub(super) fn pack_dependencies(
-    source: &dyn Source, mods: &[super::installed::Step], everything: bool,
-    home: &Path, progress: &dyn Fn(&str, f32),
+    source: &dyn Source,
+    mods: &[super::installed::Step],
+    everything: bool,
+    home: &Path,
+    progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<Entry>, String> {
-    let job = Job { source, everything, home, progress };
+    let job = Job {
+        source,
+        everything,
+        home,
+        progress,
+    };
     let mut done = Vec::new();
     for step in mods {
         let p = &step.project;
-        let file = step.version.file().ok_or_else(|| format!("Missing file: {}", p.title))?;
+        let file = step
+            .version
+            .file()
+            .ok_or_else(|| format!("Missing file: {}", p.title))?;
         let check = check_file(home, source, file, &|f| progress(&p.title, f))?;
         if check.verdict != Verdict::Works {
             return Err(format!("{}: {}", p.title, check.summary));
@@ -234,11 +245,15 @@ impl Job<'_> {
         let mut skipped = check.skipped.clone();
         for id in &version.required {
             let Ok(needed) = source.project(id) else {
-                if strict { return Err(format!("{} needs {id}", project.title)); }
+                if strict {
+                    return Err(format!("{} needs {id}", project.title));
+                }
                 continue;
             };
             if needed.kind != Kind::Mod || depth >= MAX_DEPTH {
-                if strict { return Err(format!("{} needs {}", project.title, needed.title)); }
+                if strict {
+                    return Err(format!("{} needs {}", project.title, needed.title));
+                }
                 continue;
             }
             match self.add(&needed, true, depth + 1, done, strict) {

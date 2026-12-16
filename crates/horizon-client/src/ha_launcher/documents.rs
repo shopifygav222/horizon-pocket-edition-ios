@@ -192,7 +192,11 @@ pub fn pick_controls(home: PathBuf, profile: PathBuf) -> std::result::Result<(),
     pick_local(None, Some(profile), home)
 }
 
-fn pick_local(target_dir: Option<PathBuf>, controls: Option<PathBuf>, home: PathBuf) -> std::result::Result<(), String> {
+fn pick_local(
+    target_dir: Option<PathBuf>,
+    controls: Option<PathBuf>,
+    home: PathBuf,
+) -> std::result::Result<(), String> {
     if busy() {
         return Err("Finish or cancel the current import first".into());
     }
@@ -405,46 +409,81 @@ pub fn picked(paths: Vec<std::path::PathBuf>) {
 
 fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()> {
     if let Some(profile) = request.controls {
-        use std::io::{Read, Write};
         use crate::ha_launcher::client::touch::Settings;
+        use std::io::{Read, Write};
         let mut bytes = Vec::new();
         input.take(2_097_153).read_to_end(&mut bytes)?;
-        if bytes.len() > 2_097_152 { return Err("Control map exceeds 2 MiB".into()); }
+        if bytes.len() > 2_097_152 {
+            return Err("Control map exceeds 2 MiB".into());
+        }
         let root: serde_json::Value = serde_json::from_slice(&bytes)?;
-        let mut map: Settings = if root.get("mControlDataList").is_some() || root.get("layers").is_some()
-            || root.get("mDrawerDataList").is_some() || root.get("mJoystickDataList").is_some() {
+        let mut map: Settings = if root.get("mControlDataList").is_some()
+            || root.get("layers").is_some()
+            || root.get("mDrawerDataList").is_some()
+            || root.get("mJoystickDataList").is_some()
+        {
             Settings::launcher_layout(&bytes).ok_or("Unsupported launcher buttons")?
         } else if root["layouts"].is_array() || root["custom_buttons"].is_array() {
             serde_json::from_value(root)?
-        } else { return Err("Not a control map".into()); };
+        } else {
+            return Err("Not a control map".into());
+        };
         map.sanitize();
         let style = map.control_style;
         let base = style.storage_subdir();
-        let dir = crate::ha_launcher::document_store::resolve_fm_path(&request.home,&profile,base)?;
+        let dir =
+            crate::ha_launcher::document_store::resolve_fm_path(&request.home, &profile, base)?;
         std::fs::create_dir_all(&dir)?;
-        let title: String = std::path::Path::new(&name).file_stem().and_then(|v|v.to_str())
-            .unwrap_or("Import").chars().filter(|c| !c.is_control()).take(28).collect();
+        let title: String = std::path::Path::new(&name)
+            .file_stem()
+            .and_then(|v| v.to_str())
+            .unwrap_or("Import")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(28)
+            .collect();
         let stem = Settings::sanitize_profile_name(&title);
         for n in 1..=999 {
-            let id = format!("import-{:.24}-{n}",stem);
+            let id = format!("import-{:.24}-{n}", stem);
             let dest = dir.join(format!("{id}.json"));
             map.preset_id = id.clone();
             map.active_profile = id;
             map.preset_name = format!("{title} ({n})");
             let data = serde_json::to_vec_pretty(&map)?;
-            if CANCEL.load(Ordering::Relaxed) { return Err("Import cancelled".into()); }
+            if CANCEL.load(Ordering::Relaxed) {
+                return Err("Import cancelled".into());
+            }
             let mut out = match std::fs::File::create_new(&dest) {
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 other => other?,
             };
-            if let Err(e) = out.write_all(&data).and_then(|_|out.sync_all()) {
+            if let Err(e) = out.write_all(&data).and_then(|_| out.sync_all()) {
                 let _ = std::fs::remove_file(dest);
                 return Err(e.into());
             }
-            let handles = map.custom_buttons.iter().filter(|b| b.layouts[0].drawer == 1).count();
-            let children = map.custom_buttons.iter().filter(|b| b.layouts[0].drawer == 2).count();
-            log::info!("[Controls] imported buttons={} handles={handles} drawer_keys={children}",map.custom_buttons.len());
-            notice(format!("{} · {} · {} nút · {handles} ngăn kéo", style.label(), map.preset_name, map.custom_buttons.len()),false);
+            let handles = map
+                .custom_buttons
+                .iter()
+                .filter(|b| b.layouts[0].drawer == 1)
+                .count();
+            let children = map
+                .custom_buttons
+                .iter()
+                .filter(|b| b.layouts[0].drawer == 2)
+                .count();
+            log::info!(
+                "[Controls] imported buttons={} handles={handles} drawer_keys={children}",
+                map.custom_buttons.len()
+            );
+            notice(
+                format!(
+                    "{} · {} · {} nút · {handles} ngăn kéo",
+                    style.label(),
+                    map.preset_name,
+                    map.custom_buttons.len()
+                ),
+                false,
+            );
             return Ok(());
         }
         return Err("No free preset name".into());
@@ -563,16 +602,27 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         notice("Checking archive...", false);
         #[cfg(target_os = "ios")]
         if request.kind == Kind::Mods {
-            if CANCEL.load(Ordering::Relaxed) { return Err("Import cancelled".into()); }
+            if CANCEL.load(Ordering::Relaxed) {
+                return Err("Import cancelled".into());
+            }
             if super::portable::diamond(&staged, &request.home)? {
                 let _ = std::fs::remove_file(&staged);
-                imported("Mouse Tweaks · Đã cài và bật · Play",request.kind);
+                imported("Mouse Tweaks · Đã cài và bật · Play", request.kind);
                 return Ok(());
             }
             super::portable::prepare(&staged)?;
-            if let Some(status) = super::portable::native_file(&staged,&request.home)? {
+            if let Some(status) = super::portable::native_file(&staged, &request.home)? {
                 let _ = std::fs::remove_file(&staged);
-                imported(if status == 3 { "Punchy · Đã cài chuyển động tay. Mở lại ứng dụng." } else if status == 8 { "Đã bật mod tích hợp" } else { "Đã bật tiện ích iOS tương đương" },request.kind);
+                imported(
+                    if status == 3 {
+                        "Punchy · Đã cài chuyển động tay. Mở lại ứng dụng."
+                    } else if status == 8 {
+                        "Đã bật mod tích hợp"
+                    } else {
+                        "Đã bật tiện ích iOS tương đương"
+                    },
+                    request.kind,
+                );
                 return Ok(());
             }
             super::portable::validate_content(&staged)?;
@@ -613,9 +663,9 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
             );
         } else {
             std::fs::rename(&staged, &target)?;
-            #[cfg(target_os="ios")]
+            #[cfg(target_os = "ios")]
             if request.kind == Kind::Mods && super::portable::enable_content(&target)? {
-                imported("Đã cài và bật gói nội dung · Play",request.kind);
+                imported("Đã cài và bật gói nội dung · Play", request.kind);
                 return Ok(());
             }
             imported(
@@ -693,15 +743,14 @@ pub fn resolve(choice: Choice) {
             }
         }
         std::fs::rename(&c.staged, &c.target)?;
-        #[cfg(target_os="ios")]
-        if c.kind == Kind::Mods {super::portable::enable_content(&c.target)?;}
+        #[cfg(target_os = "ios")]
+        if c.kind == Kind::Mods {
+            super::portable::enable_content(&c.target)?;
+        }
         Ok(())
     })();
     match result {
-        Ok(()) => imported(
-            "Import completed. Check selection in Installed.",
-            c.kind,
-        ),
+        Ok(()) => imported("Import completed. Check selection in Installed.", c.kind),
         Err(e) => {
             let _ = std::fs::remove_file(c.staged);
             notice(format!("Import failed: {e}"), false);

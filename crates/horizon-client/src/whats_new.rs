@@ -372,6 +372,22 @@ pub fn notes(version: &str) -> Option<&'static Notes> {
 /// card's list. The authors' own summaries are the Catalog's; some say nothing on a phone or
 /// only name the mod. Every older-format mod a build of this release takes has its line (tested).
 const NEW_MODS_1_1_2: &[(&str, &str)] = &[
+    (
+        "punchy_pe",
+        "sword combos and tool-specific mining animations",
+    ),
+    ("baritone", "pathfinding and automated navigation"),
+    ("fast_trading", "quick villager trades"),
+    ("spotify_hud", "a music status overlay for Spotify"),
+    ("zoomify", "adjustable camera zoom"),
+    ("auto_tool", "pick a suitable tool from the hotbar"),
+    ("orbital", "orbital laser effects"),
+    (
+        "physics",
+        "block fragments, falling structures and rolling items",
+    ),
+    ("punchy", "first-person hand movements and camera animation"),
+    ("wrench", "rotate supported blocks with a stick"),
     ("appleskin", "how much hunger and saturation a food gives"),
     (
         "armor_status",

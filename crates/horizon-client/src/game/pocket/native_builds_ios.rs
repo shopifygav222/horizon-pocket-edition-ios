@@ -279,7 +279,11 @@ fn folder_mods_on(off: &BTreeSet<String>) -> (BTreeMap<String, String>, Vec<Stri
             }
             Any::Flat(_) if mod_builds::sdk_version(found.id()).is_some() => {
                 let pin = mod_builds::sdk_version(found.id()).unwrap_or_default();
-                untaken.push(format!("{}@{} (Catalog: {pin})", found.id(), found.version()));
+                untaken.push(format!(
+                    "{}@{} (Catalog: {pin})",
+                    found.id(),
+                    found.version()
+                ));
             }
             _ => untaken.push(found.id().to_owned()),
         }
@@ -567,7 +571,10 @@ fn follow(shared: Arc<Mutex<Shared>>, service: &'static str, device: String) {
         // must only poll, never dispatch the same request again.
         let answer = match &p.key {
             None => {
-                keyed(&mod_builds::build_key(&p.tag, &p.mods), "Checking the build...".to_owned());
+                keyed(
+                    &mod_builds::build_key(&p.tag, &p.mods),
+                    "Checking the build...".to_owned(),
+                );
                 let body = mod_builds::request(&p.tag, &p.mods, &device);
                 ask(service, "/v1/build", Some(&body))
             }
@@ -755,13 +762,27 @@ impl Game<'_> {
         if mod_builds::service().is_none() {
             let mut game = NativeGame::default();
             title(&mut game, "Starling · Local Mods");
-            text(&mut game, format!("{} native mods in this IPA. No online builds.", built.len()));
+            text(
+                &mut game,
+                format!("{} native mods in this IPA. No online builds.", built.len()),
+            );
             text(&mut game, "Import content packs and supported adapters in Launcher > Mods. Enable content before starting a world.".into());
-            let missing = self.settings.mods.installed.iter()
+            let missing = self
+                .settings
+                .mods
+                .installed
+                .iter()
                 .filter(|row| row.problem.as_deref() == Some(NOT_BUILT))
-                .map(|row| row.title.clone()).collect::<Vec<_>>();
+                .map(|row| row.title.clone())
+                .collect::<Vec<_>>();
             if !missing.is_empty() {
-                text(&mut game,format!("Native code unavailable in this IPA: {}",mods_label(&missing)));
+                text(
+                    &mut game,
+                    format!(
+                        "Native code unavailable in this IPA: {}",
+                        mods_label(&missing)
+                    ),
+                );
             }
             return Some(game);
         }
@@ -802,11 +823,17 @@ impl Game<'_> {
             let of = p.tag.trim_start_matches('v');
             if let Some(why) = &p.failed {
                 title(&mut game, "The build failed");
-                let message = if why.contains("no builds with mods") || why.contains("Release builder unavailable") {
+                let message = if why.contains("no builds with mods")
+                    || why.contains("Release builder unavailable")
+                {
                     "Dịch vụ Build Mods không nhận bản này. Kiểm tra workflow hoặc phiên bản. Mod dữ liệu và mod đã tích hợp không cần Build.".to_owned()
-                } else if why.contains("no machine free") || why.contains("could not assign a macOS runner") {
+                } else if why.contains("no machine free")
+                    || why.contains("could not assign a macOS runner")
+                {
                     "GitHub chưa cấp máy macOS. Chưa tạo IPA. Giữ nguyên danh sách mod và thử lại sau.".to_owned()
-                } else { why.clone() };
+                } else {
+                    why.clone()
+                };
                 warning(&mut game, message);
                 text(&mut game, format!("It was a build with {mods}."));
                 game.buttons
@@ -896,7 +923,10 @@ impl Game<'_> {
         if building {
             // Said above.
         } else if !leftover.is_empty() {
-            warning(&mut game, format!("Cannot preserve these mods: {}", listed(&leftover)));
+            warning(
+                &mut game,
+                format!("Cannot preserve these mods: {}", listed(&leftover)),
+            );
         } else if build.len() > mod_builds::MOST_MODS {
             title(&mut game, "Too many mods");
             warning(
@@ -909,7 +939,10 @@ impl Game<'_> {
             );
         } else if missing {
             title(&mut game, "Build needed");
-            text(&mut game, format!("Not in this app yet: {}.", listed(&fresh)));
+            text(
+                &mut game,
+                format!("Not in this app yet: {}.", listed(&fresh)),
+            );
             text(&mut game, mod_builds::build_note(!full.is_empty()));
             // Before Build is tapped: which mod makes this build the long one.
             if !full.is_empty() {
@@ -1049,7 +1082,10 @@ impl Game<'_> {
         let (_, build, _) = self.wanted_mods();
         for (id, version) in built_catalog_mods() {
             if !build.contains(&mod_builds::named(&id, &version)) {
-                return Some((format!("Không thể giữ {id}@{version}. Đã dừng Build."), true));
+                return Some((
+                    format!("Không thể giữ {id}@{version}. Đã dừng Build."),
+                    true,
+                ));
             }
         }
         if build.is_empty() || build.len() > mod_builds::MOST_MODS {
@@ -1153,7 +1189,9 @@ impl Game<'_> {
     /// Every frame: the build asked for before the app last closed is followed again, and the
     /// page's top is redrawn when the build moved on.
     pub(super) fn poll_native_builds(&mut self) {
-        if mod_builds::service().is_none() { return; }
+        if mod_builds::service().is_none() {
+            return;
+        }
         if !self.native_builds.loaded {
             self.native_builds.loaded = true;
             let mut pending = load_pending();

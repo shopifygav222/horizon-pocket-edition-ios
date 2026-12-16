@@ -10,8 +10,8 @@ mod anvil;
 mod draw;
 #[path = "stations/tooltip.rs"]
 mod tooltip;
-use horizon_client::extras::local as ios_tools;
 use super::smithing_icons::smithing_slot_icons;
+use horizon_client::extras::local as ios_tools;
 /// Invalid measurements must not reach tooltip positioning or reserve empty space.
 fn tooltip_component_size(size: Option<[f32; 2]>) -> Option<[f32; 2]> {
     size.filter(|size| size.iter().all(|v| v.is_finite() && *v > 0.0))
@@ -1689,17 +1689,25 @@ impl Game<'_> {
                 .or_else(|| s.item_name())
                 .unwrap_or_else(|| self.pack.names.display_item(&s.item))
         };
-        if cfg!(target_os="ios") && self.settings.extras.local_tools & ios_tools::SHULKER_PEEK != 0
-            && shown && !nested && display.shows("minecraft:container")
-            && stack.item.ends_with("shulker_box") && !stack.container().is_empty() {
+        if cfg!(target_os = "ios")
+            && self.settings.extras.local_tools & ios_tools::SHULKER_PEEK != 0
+            && shown
+            && !nested
+            && display.shows("minecraft:container")
+            && stack.item.ends_with("shulker_box")
+            && !stack.container().is_empty()
+        {
             // Compact 9 rows at most, no recursive tooltips for nested containers.
             let slots = stack.container();
             for row in slots[..slots.len().min(27)].chunks(3) {
-                let names = row.iter().map(|(slot,item)| {
-                    let name: String = hover_name(item).chars().take(14).collect();
-                    format!("{}: {name} ×{}",usize::from(*slot)+1,item.count)
-                }).collect::<Vec<_>>();
-                push(&mut lines,names.join(" | "),gray);
+                let names = row
+                    .iter()
+                    .map(|(slot, item)| {
+                        let name: String = hover_name(item).chars().take(14).collect();
+                        format!("{}: {name} ×{}", usize::from(*slot) + 1, item.count)
+                    })
+                    .collect::<Vec<_>>();
+                push(&mut lines, names.join(" | "), gray);
             }
         } else if display.shows("minecraft:container") {
             for text in
@@ -1863,11 +1871,19 @@ impl Game<'_> {
                 );
             }
         }
-        if cfg!(target_os="ios") && self.settings.extras.local_tools & ios_tools::ENCHANTMENTHINTS != 0 && shown && !nested {
-            for (component, enchants) in [("minecraft:enchantments",stack.enchantments()),
-                ("minecraft:stored_enchantments",stack.stored_enchantments())] {
-                if !display.shows(component) { continue; }
-                for (id,_) in enchants.iter().take(12) {
+        if cfg!(target_os = "ios")
+            && self.settings.extras.local_tools & ios_tools::ENCHANTMENTHINTS != 0
+            && shown
+            && !nested
+        {
+            for (component, enchants) in [
+                ("minecraft:enchantments", stack.enchantments()),
+                ("minecraft:stored_enchantments", stack.stored_enchantments()),
+            ] {
+                if !display.shows(component) {
+                    continue;
+                }
+                for (id, _) in enchants.iter().take(12) {
                     let hint = match id.as_ref() {
                         "minecraft:efficiency" => "Faster mining",
                         "minecraft:unbreaking" => "Reduces durability loss",
@@ -1883,7 +1899,7 @@ impl Game<'_> {
                         "minecraft:swift_sneak" => "Faster sneaking",
                         _ => continue,
                     };
-                    push(&mut lines,format!("· {hint}"),gray);
+                    push(&mut lines, format!("· {hint}"), gray);
                 }
             }
         }

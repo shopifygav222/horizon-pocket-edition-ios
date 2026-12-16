@@ -21,12 +21,6 @@ pub mod camel;
 pub mod caravan;
 pub mod cem;
 pub mod cem_anim;
-#[cfg(target_os = "ios")]
-pub mod spa;
-#[cfg(target_os = "ios")]
-mod joints;
-#[cfg(target_os = "ios")]
-pub mod punchy_motion;
 pub mod combat;
 pub mod control;
 pub mod conversion;
@@ -58,6 +52,8 @@ mod hurt_by;
 pub mod illager;
 pub mod illusioner;
 pub mod item_break;
+#[cfg(target_os = "ios")]
+mod joints;
 pub mod keyframes;
 pub mod landing;
 pub mod leash;
@@ -69,6 +65,10 @@ pub mod model_layers;
 pub mod monster_brain;
 pub mod nautilus;
 pub mod neutral_anger;
+#[cfg(target_os = "ios")]
+pub mod punchy_motion;
+#[cfg(target_os = "ios")]
+pub mod spa;
 pub use mob_slot::MobSlot;
 mod push;
 mod type_attributes;

@@ -266,8 +266,7 @@ pub fn retire_other_tables(resources: &Path) -> bool {
     let Some(carried) = engine_tables().and_then(|engine| {
         horizon_ios_prepare::require_version(&engine, horizon_core::version::VERSION_ID).ok()?;
         horizon_ios_prepare::engine_id(&engine)
-    })
-    else {
+    }) else {
         // An app without its tables can lay nothing out: what is there stays.
         return false;
     };

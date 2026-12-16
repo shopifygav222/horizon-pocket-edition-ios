@@ -102,7 +102,7 @@ pub fn index() -> Result<Arc<Index>, String> {
                     #[cfg(target_os = "ios")]
                     let kept = with_extra(kept);
                     Index::parse(&kept)
-                },
+                }
             }
             .map_err(|_| e)?
         }
@@ -136,7 +136,11 @@ fn fetch_index() -> Result<(Index, String), String> {
 
 #[cfg(target_os = "ios")]
 fn with_extra(text: String) -> String {
-    let Ok(extra) = serde_json::from_str::<serde_json::Value>(&horizon_client::mod_builds::phone_catalog()) else {return text;};
+    let Ok(extra) =
+        serde_json::from_str::<serde_json::Value>(&horizon_client::mod_builds::phone_catalog())
+    else {
+        return text;
+    };
     let Some(add) = extra["projects"].as_array() else {
         return text;
     };
@@ -197,7 +201,7 @@ fn fetch_index_at(at: &str) -> Result<(Index, String), String> {
             #[cfg(not(target_os = "ios"))]
             let read = &text;
             Index::parse(&read)?
-        },
+        }
     };
     Ok((index, text))
 }
@@ -446,7 +450,9 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
     let compatible = if query.kind == Kind::Mod && !local() {
         use horizon_client::mod_builds;
         Some((mod_builds::buildable(), mod_builds::runnable_content()))
-    } else { None };
+    } else {
+        None
+    };
     let mut found: Vec<Project> = index
         .projects
         .iter()
@@ -458,8 +464,11 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
             if let Some((native, content)) = &compatible {
                 use horizon_client::mod_builds;
                 return match p.kind {
-                    index::Kind::NativeMod => (native.contains(&p.id) && mod_builds::sdk_version(&p.id).is_some()
-                        || mod_builds::older().contains_key(&p.id)) && newest(index,p,None).is_ok(),
+                    index::Kind::NativeMod => {
+                        (native.contains(&p.id) && mod_builds::sdk_version(&p.id).is_some()
+                            || mod_builds::older().contains_key(&p.id))
+                            && newest(index, p, None).is_ok()
+                    }
                     index::Kind::Mod => content.is_none_or(|ids| ids.contains(&p.id)),
                     _ => true,
                 };
@@ -677,14 +686,22 @@ fn newest<'a>(
     #[cfg(target_os = "ios")]
     let pin = if p.kind == index::Kind::NativeMod {
         use horizon_client::mod_builds;
-        Some(mod_builds::sdk_version(&p.id)
-            .or_else(|| mod_builds::older().get(&p.id).map(|m| m.version.as_str()))
-            .ok_or_else(|| format!("{}: bản iOS này chưa hỗ trợ build mod native này", p.name))?)
-    } else { None };
+        Some(
+            mod_builds::sdk_version(&p.id)
+                .or_else(|| mod_builds::older().get(&p.id).map(|m| m.version.as_str()))
+                .ok_or_else(|| {
+                    format!("{}: bản iOS này chưa hỗ trợ build mod native này", p.name)
+                })?,
+        )
+    } else {
+        None
+    };
     let (mut taken_down, mut too_new) = (None, false);
     for v in p.versions.iter().filter(|v| v.game == GAME) {
         #[cfg(target_os = "ios")]
-        if pin.is_some_and(|wanted| wanted != v.version.as_str()) { continue; }
+        if pin.is_some_and(|wanted| wanted != v.version.as_str()) {
+            continue;
+        }
         if let Some(r) = index.revoked(&p.id, &v.file.sha256) {
             taken_down.get_or_insert(r);
         } else if needs_newer(v, level) {
@@ -726,19 +743,28 @@ fn install_version(
     let native = p.kind == index::Kind::NativeMod;
     #[cfg(target_os = "ios")]
     if native {
-        return Err(format!("{}: cần bản tích hợp iOS. Không cài mã nguồn vào thư mục mod.", p.id));
+        return Err(format!(
+            "{}: cần bản tích hợp iOS. Không cài mã nguồn vào thư mục mod.",
+            p.id
+        ));
     }
     let relative = match native {
         true => {
-            let ext = if v.file.name.ends_with(".hnmod") { "hnmod" } else { "hmod" };
+            let ext = if v.file.name.ends_with(".hnmod") {
+                "hnmod"
+            } else {
+                "hmod"
+            };
             format!("{}/{}.{ext}", native_mods_dir(), p.id)
-        },
+        }
         false => relative(project.kind, &p.id, &v.file.name)?,
     };
     let mut list = installed::Installed::load(home);
     let ours = |e: &installed::Entry| e.source == SourceId::Horizon && e.project == p.id;
     let old = list.entries.iter().find(|e| ours(e)).cloned();
-    if let Some(entry) = old.as_ref().filter(|o| o.version == v.version && o.file == relative)
+    if let Some(entry) = old
+        .as_ref()
+        .filter(|o| o.version == v.version && o.file == relative)
         && index::check_file(index, p, v, &home.join(&relative)).is_ok()
     {
         if project.kind == Kind::Mod {
@@ -848,7 +874,9 @@ fn stays(native: bool, old: &str) -> bool {
 pub fn mod_id(entry: &installed::Entry) -> Option<&str> {
     if let Some(rest) = entry.file.strip_prefix(native_mods_dir()) {
         let name = rest.strip_prefix('/')?;
-        return name.strip_suffix(".hnmod").or_else(|| name.strip_suffix(".hmod"));
+        return name
+            .strip_suffix(".hnmod")
+            .or_else(|| name.strip_suffix(".hmod"));
     }
     let rest = entry.file.strip_prefix(java::MODS_DIR)?.strip_prefix('/')?;
     Some(rest.strip_suffix(".hmod").unwrap_or(rest))

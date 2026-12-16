@@ -30,7 +30,9 @@ impl Kind {
     pub fn accepts(self, name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
         match self {
-            Self::Mods => [".hmod", ".hnmod", ".dmod"].iter().any(|ext| lower.ends_with(*ext)),
+            Self::Mods => [".hmod", ".hnmod", ".dmod"]
+                .iter()
+                .any(|ext| lower.ends_with(*ext)),
             Self::Packs => lower.ends_with(".zip"),
             Self::Shaders => lower.ends_with(".zip") || lower.ends_with(".hshader"),
         }

@@ -49,13 +49,19 @@ struct RateWindow {
 #[cfg(any(target_os = "ios", test))]
 impl RateWindow {
     fn record(&mut self, now: std::time::Instant, presented: u64) {
-        let (at, before) = *self.start.get_or_insert((now,presented));
+        let (at, before) = *self.start.get_or_insert((now, presented));
         let elapsed = now.duration_since(at).as_secs_f32();
-        if elapsed > 0. { self.rendered += 1; }
+        if elapsed > 0. {
+            self.rendered += 1;
+        }
         if elapsed >= 0.5 {
-            self.sample = (elapsed <= 1.5).then(|| (self.rendered as f32 / elapsed,
-                presented.wrapping_sub(before) as f32 / elapsed));
-            self.start = Some((now,presented));
+            self.sample = (elapsed <= 1.5).then(|| {
+                (
+                    self.rendered as f32 / elapsed,
+                    presented.wrapping_sub(before) as f32 / elapsed,
+                )
+            });
+            self.start = Some((now, presented));
             self.rendered = 0;
         }
     }
@@ -67,22 +73,27 @@ fn offscreen_frames_are_not_presents() {
     let start = Instant::now();
     let mut rate = RateWindow::default();
     for i in 0..=150 {
-        rate.record(start+Duration::from_secs_f64(i as f64/300.),i/5);
+        rate.record(start + Duration::from_secs_f64(i as f64 / 300.), i / 5);
     }
-    assert_eq!(rate.sample,Some((300.,60.)));
+    assert_eq!(rate.sample, Some((300., 60.)));
     for i in 1..=30 {
-        rate.record(start+Duration::from_secs_f64(0.5+i as f64/60.),30+i);
+        rate.record(
+            start + Duration::from_secs_f64(0.5 + i as f64 / 60.),
+            30 + i,
+        );
     }
-    assert_eq!(rate.sample,Some((60.,60.)));
-    rate.record(start+Duration::from_secs(10),61);
-    assert_eq!(rate.sample,None);
+    assert_eq!(rate.sample, Some((60., 60.)));
+    rate.record(start + Duration::from_secs(10), 61);
+    assert_eq!(rate.sample, None);
 }
 
 impl FrameGraph {
     #[cfg(target_os = "ios")]
     pub fn fps_label(&self) -> String {
-        self.rates.sample.map_or_else(|| "Present -- · Render --".into(), |(render,present)|
-            format!("Present {present:.0}/s · Render {render:.0} fps"))
+        self.rates.sample.map_or_else(
+            || "Present -- · Render --".into(),
+            |(render, present)| format!("Present {present:.0}/s · Render {render:.0} fps"),
+        )
     }
 
     #[cfg(target_os = "ios")]
@@ -91,7 +102,10 @@ impl FrameGraph {
     }
     pub fn record(&mut self, frame_ms: f32, cpu_ms: f32, gpu_ms: Option<f32>) {
         #[cfg(target_os = "ios")]
-        self.rates.record(std::time::Instant::now(), horizon_client_render::gfx::SURFACE_PRESENTS.load(std::sync::atomic::Ordering::Relaxed));
+        self.rates.record(
+            std::time::Instant::now(),
+            horizon_client_render::gfx::SURFACE_PRESENTS.load(std::sync::atomic::Ordering::Relaxed),
+        );
         let gpu = gpu_ms.unwrap_or_else(|| self.frames.back().map_or(0.0, |f| f.2));
         if self.frames.len() == HISTORY {
             self.frames.pop_front();
@@ -160,7 +174,11 @@ impl FrameGraph {
         let avg = |f: fn(&(f32, f32, f32)) -> f32| self.frames.iter().map(f).sum::<f32>() / n;
         let (frame, cpu, gpu) = (avg(|f| f.0), avg(|f| f.1), avg(|f| f.2));
         let worst = self.frames.iter().map(|f| f.0).fold(0.0f32, f32::max);
-        let gpu_time = if gpu > 0. { format!("{gpu:.1} ms") } else { "—".into() };
+        let gpu_time = if gpu > 0. {
+            format!("{gpu:.1} ms")
+        } else {
+            "—".into()
+        };
         let lines = [
             #[cfg(target_os = "ios")]
             self.fps_label(),

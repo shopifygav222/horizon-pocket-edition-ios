@@ -67,13 +67,25 @@ pub(super) fn patrix_stage(stage: &str) {
     if path.metadata().is_ok_and(|m| m.len() >= 512 * 1024) {
         let _ = std::fs::rename(&path, dir.join("patrix-previous.log"));
     }
-    if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut out) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let mib = |bytes: Option<u64>| bytes.map_or_else(|| "?".into(), |n| (n >> 20).to_string());
         let [gpu, ram, heat, _, power] = horizon_gamecontroller::pocket::metal_metrics();
         let measured = |n| mib((n != u64::MAX).then_some(n));
-        let _ = writeln!(out, "+{}ms {stage} heapMiB={} headroomMiB={} footprintMiB={} metalMiB={} thermal={} lowPower={}",
-            start.elapsed().as_millis(), mib(horizon_client::system_stats::heap_now()),
-            mib(horizon_client::system_stats::available_now()), measured(ram), measured(gpu), heat, power);
+        let _ = writeln!(
+            out,
+            "+{}ms {stage} heapMiB={} headroomMiB={} footprintMiB={} metalMiB={} thermal={} lowPower={}",
+            start.elapsed().as_millis(),
+            mib(horizon_client::system_stats::heap_now()),
+            mib(horizon_client::system_stats::available_now()),
+            measured(ram),
+            measured(gpu),
+            heat,
+            power
+        );
     }
 }
 
@@ -89,10 +101,18 @@ pub(super) fn finish_trace(stage: &str) {
 pub(super) fn mark_loading(selected: &[String]) {
     let path = Game::options_path().with_file_name(".pack-loading.json");
     if !selected.is_empty() {
-        let active = selected.iter().any(|id| id.to_ascii_lowercase().contains("patrix"));
+        let active = selected
+            .iter()
+            .any(|id| id.to_ascii_lowercase().contains("patrix"));
         *PATRIX.lock().unwrap_or_else(|e| e.into_inner()) = active.then(std::time::Instant::now);
-        patrix_stage(&format!("BEGIN selected={} unixMs={}",selected.len(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()));
+        patrix_stage(&format!(
+            "BEGIN selected={} unixMs={}",
+            selected.len(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+        ));
     }
     if selected.is_empty() {
         let _ = std::fs::remove_file(path.with_file_name(".pack-retry.json"));
@@ -105,9 +125,15 @@ pub(super) fn mark_loading(selected: &[String]) {
 #[cfg(target_os = "ios")]
 pub(super) fn recover_loading(selected: &mut Vec<String>, shader: &mut String) -> bool {
     let path = Game::options_path().with_file_name(".pack-loading.json");
-    let Some(previous) = std::fs::read(&path).ok()
-        .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()) else {return false};
-    if previous != *selected || selected.is_empty() {return false;}
+    let Some(previous) = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
+    else {
+        return false;
+    };
+    if previous != *selected || selected.is_empty() {
+        return false;
+    }
     let _ = std::fs::rename(&path, path.with_file_name("interrupted-packs.json"));
     if !shader.is_empty() {
         log::warn!("Interrupted pack load: retry without shader, keeping resource packs");
@@ -117,8 +143,11 @@ pub(super) fn recover_loading(selected: &mut Vec<String>, shader: &mut String) -
     // A force quit is not evidence of a broken pack. Retry the exact list
     // once; only repeated interruptions of that same list enter recovery.
     let retry = path.with_file_name(".pack-retry.json");
-    if std::fs::read(&retry).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
-        .as_ref() != Some(&previous)
+    if std::fs::read(&retry)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
+        .as_ref()
+        != Some(&previous)
         && let Ok(bytes) = serde_json::to_vec(&previous)
         && std::fs::write(&retry, bytes).is_ok()
     {
@@ -143,7 +172,10 @@ pub(super) fn recover_loading(selected: &mut Vec<String>, shader: &mut String) -
         *PATRIX.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
         finish_trace("RECOVERY previous load interrupted; Patrix disabled");
     }
-    log::warn!("Interrupted resource load: disabled {} pack entries; see interrupted-packs.json", count-selected.len());
+    log::warn!(
+        "Interrupted resource load: disabled {} pack entries; see interrupted-packs.json",
+        count - selected.len()
+    );
     true
 }
 
@@ -153,15 +185,27 @@ pub(super) fn recover_loading(selected: &mut Vec<String>, shader: &mut String) -
 fn renderer_probe() -> Option<std::sync::mpsc::Sender<()>> {
     let start = (*PATRIX.lock().unwrap_or_else(|e| e.into_inner()))?;
     let (stop, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name("pack-memory".into()).spawn(move || {
-        let began = std::time::Instant::now();
-        for _ in 0..120 {
-            if !matches!(rx.recv_timeout(std::time::Duration::from_millis(500)),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout)) { break; }
-            if *PATRIX.lock().unwrap_or_else(|e| e.into_inner()) != Some(start) { break; }
-            patrix_stage(&format!("RENDER_PENDING elapsedMs={}", began.elapsed().as_millis()));
-        }
-    }).ok()?;
+    std::thread::Builder::new()
+        .name("pack-memory".into())
+        .spawn(move || {
+            let began = std::time::Instant::now();
+            for _ in 0..120 {
+                if !matches!(
+                    rx.recv_timeout(std::time::Duration::from_millis(500)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    break;
+                }
+                if *PATRIX.lock().unwrap_or_else(|e| e.into_inner()) != Some(start) {
+                    break;
+                }
+                patrix_stage(&format!(
+                    "RENDER_PENDING elapsedMs={}",
+                    began.elapsed().as_millis()
+                ));
+            }
+        })
+        .ok()?;
     Some(stop)
 }
 
@@ -439,16 +483,27 @@ impl Game<'_> {
         {
             let from = std::panic::Location::caller();
             let free = horizon_client::system_stats::available_now().map(|b| b >> 20);
-            log::info!("[Packs] request from={from} freeMiB={free:?} busy={} pending={}", self.pack_reload.is_some(), self.pending_pack_reload);
+            log::info!(
+                "[Packs] request from={from} freeMiB={free:?} busy={} pending={}",
+                self.pack_reload.is_some(),
+                self.pending_pack_reload
+            );
             // Avoid keeping both Patrix atlases resident on memory-constrained devices.
             // Save the selection for cold start; do not treat it as a corrupt pack.
-            if self.pack_reload.is_none() && self.rest_loader.is_none() && self.mods.live.is_none()
-                && self.settings.resource_packs.iter().any(|id| id.to_ascii_lowercase().contains("patrix"))
+            if self.pack_reload.is_none()
+                && self.rest_loader.is_none()
+                && self.mods.live.is_none()
+                && self
+                    .settings
+                    .resource_packs
+                    .iter()
+                    .any(|id| id.to_ascii_lowercase().contains("patrix"))
                 && free.is_some_and(|m| m < 768)
             {
                 self.settings.save(&Self::options_path());
                 self.pending_pack_reload = false;
-                self.ui.options.mods_note = Some("Patrix: low memory. Restart the app to apply packs.".into());
+                self.ui.options.mods_note =
+                    Some("Patrix: low memory. Restart the app to apply packs.".into());
                 log::warn!("[Packs] deferred Patrix to cold start: freeMiB={free:?}");
                 return;
             }
@@ -515,7 +570,11 @@ impl Game<'_> {
         {
             let maps = super::shader_packs::picks_material_pack(&self.settings);
             horizon_client::sprites::set_labpbr_maps(maps);
-            patrix_stage(if maps { "reload LabPBR on" } else { "reload LabPBR off" });
+            patrix_stage(if maps {
+                "reload LabPBR on"
+            } else {
+                "reload LabPBR off"
+            });
             if let Some(renderer) = &mut self.renderer {
                 renderer.release_idle_frame_target();
             }
@@ -616,8 +675,14 @@ impl Game<'_> {
             ReloadKind::Selection => {
                 #[cfg(target_os = "ios")]
                 {
-                    if result.is_ok() { self.settings.save(&Self::options_path()); }
-                    finish_trace(if result.is_ok() {"RELOAD_OK"} else {"RELOAD_ERROR"});
+                    if result.is_ok() {
+                        self.settings.save(&Self::options_path());
+                    }
+                    finish_trace(if result.is_ok() {
+                        "RELOAD_OK"
+                    } else {
+                        "RELOAD_ERROR"
+                    });
                     mark_loading(&[]);
                 }
                 self.mods_reloaded(result.is_ok());
@@ -702,7 +767,11 @@ impl Game<'_> {
         #[cfg(target_os = "ios")]
         {
             drop(probe);
-            patrix_stage(if built.is_ok() { "RENDERER_OK" } else { "RENDERER_ERROR" });
+            patrix_stage(if built.is_ok() {
+                "RENDERER_OK"
+            } else {
+                "RENDERER_ERROR"
+            });
         }
         let renderer = match built {
             Ok(renderer) => renderer,
@@ -908,8 +977,11 @@ pub(super) fn stage_pack(
     patrix_stage("reload models / sprites / HUD");
     let (render, atlas, panorama, (sounds, ui_metadata, language)) = std::thread::scope(|s| {
         let atlas = super::resource_load::named_scope(s, "pack-assets", || {
-            let defaults = horizon_assets::resource_source::ResourceSource::directory(vanilla_root.to_path_buf());
-            HudAtlas::build_over_with_image(&source, &defaults, mod_image).map_err(|e| e.to_string())
+            let defaults = horizon_assets::resource_source::ResourceSource::directory(
+                vanilla_root.to_path_buf(),
+            );
+            HudAtlas::build_over_with_image(&source, &defaults, mod_image)
+                .map_err(|e| e.to_string())
         });
         let panorama = super::resource_load::named_scope(s, "pack-assets", || {
             horizon_client::gfx::panorama::Faces::load(&source, &source)
@@ -961,7 +1033,9 @@ pub(super) fn stage_pack(
     #[cfg(target_os = "ios")]
     {
         let (color, pbr) = textures.upload_bytes();
-        patrix_stage(&format!("load entity models spriteBytes={color} pbrBytes={pbr}"));
+        patrix_stage(&format!(
+            "load entity models spriteBytes={color} pbrBytes={pbr}"
+        ));
     }
     progress.set(4);
     let cem = Arc::new(horizon_client::mobs::cem::CemModels::load_with_player(
@@ -1062,7 +1136,15 @@ impl PackReload {
         kind: ReloadKind,
         stage: impl FnOnce(&super::Progress) -> StageResult + Send + 'static,
     ) -> std::io::Result<Self> {
-        Self::spawn_holding(kind, if cfg!(target_os = "ios") { Duration::ZERO } else { OVERLAY_HOLD }, stage)
+        Self::spawn_holding(
+            kind,
+            if cfg!(target_os = "ios") {
+                Duration::ZERO
+            } else {
+                OVERLAY_HOLD
+            },
+            stage,
+        )
     }
     /// `spawn` with the overlay's hold spelled out, so a test need not wait it.
     fn spawn_holding(

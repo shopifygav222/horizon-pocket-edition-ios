@@ -5,9 +5,13 @@ use super::*;
 
 fn smooth_streaming() -> bool {
     #[cfg(target_os = "ios")]
-    { crate::ha_launcher::SMOOTH_STREAMING.load(std::sync::atomic::Ordering::Relaxed) }
+    {
+        crate::ha_launcher::SMOOTH_STREAMING.load(std::sync::atomic::Ordering::Relaxed)
+    }
     #[cfg(not(target_os = "ios"))]
-    { false }
+    {
+        false
+    }
 }
 
 impl Game<'_> {
@@ -324,7 +328,8 @@ impl Game<'_> {
             let smooth = smooth_streaming();
             let budgeted = g.chunk_updates > 0 || g.upload_budget_kib > 0;
             // The meshes, once copied, are freed by a worker (`Streaming::free`).
-            if !budgeted && self.pending_uploads.is_empty()
+            if !budgeted
+                && self.pending_uploads.is_empty()
                 && uploads.len() <= if smooth { 1 } else { AUTO_UPLOADS_AT_ONCE }
             {
                 horizon_client::spans::time("upload", || {
@@ -365,7 +370,11 @@ impl Game<'_> {
                 };
                 // Partition once instead of sorting hundreds of deferred meshes every frame.
                 // Only consume the sorted suffix; recompute distance next frame as we move.
-                let first = if smooth { pending.len().saturating_sub(64) } else { 0 };
+                let first = if smooth {
+                    pending.len().saturating_sub(64)
+                } else {
+                    0
+                };
                 if first > 0 {
                     pending.select_nth_unstable_by_key(first, |(k, _)| std::cmp::Reverse(far(k)));
                 }
@@ -391,7 +400,9 @@ impl Game<'_> {
                 let started = Instant::now();
                 let upload_span = horizon_client::spans::guard("upload_queue");
                 while let Some((_, mesh)) = pending.last() {
-                    if pending.len() <= first { break; }
+                    if pending.len() <= first {
+                        break;
+                    }
                     if auto.is_some_and(|time| count > 0 && started.elapsed() >= time) {
                         break;
                     }

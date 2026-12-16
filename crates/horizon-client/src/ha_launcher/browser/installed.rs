@@ -156,21 +156,37 @@ fn add(
             && needed.kind == Kind::Mod
             && needed.source == SourceId::Modrinth
             && (matches!(needed.id.as_str(), "4I1XuqiY" | "BVzZfTc1" | "1IjD5062")
-                || matches!(needed.slug.as_str(), "entity-model-features" | "entitytexturefeatures" | "continuity"))
+                || matches!(
+                    needed.slug.as_str(),
+                    "entity-model-features" | "entitytexturefeatures" | "continuity"
+                ))
         {
-            log::info!("{}: using native pack support instead of {}", project.title, needed.title);
+            log::info!(
+                "{}: using native pack support instead of {}",
+                project.title,
+                needed.title
+            );
             continue;
         }
-        if cfg!(target_os = "ios") && project.kind == Kind::ResourcePack
-            && needed.kind == Kind::Mod && needed.source == SourceId::Modrinth
+        if cfg!(target_os = "ios")
+            && project.kind == Kind::ResourcePack
+            && needed.kind == Kind::Mod
+            && needed.source == SourceId::Modrinth
         {
             // Keep Java packages out of resourcepacks. The port checker below
             // must approve their data before the resource pack is installed.
             if !steps.iter().any(|step| step.project.id == needed.id) {
                 let versions = source.versions(&needed)?;
-                let version = pick(Kind::Mod, &versions, everything).cloned()
-                    .ok_or_else(|| format!("{} needs a compatible {}", project.title, needed.title))?;
-                steps.push(Step { project: needed, version, dependency: true });
+                let version = pick(Kind::Mod, &versions, everything)
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!("{} needs a compatible {}", project.title, needed.title)
+                    })?;
+                steps.push(Step {
+                    project: needed,
+                    version,
+                    dependency: true,
+                });
             }
             continue;
         }
@@ -203,9 +219,16 @@ pub fn install(
         return super::java::install(source, project, everything, home, progress);
     }
     let (mods, files): (Vec<_>, Vec<_>) = plan(source, project, everything)?
-        .into_iter().partition(|s| s.project.kind == Kind::Mod);
+        .into_iter()
+        .partition(|s| s.project.kind == Kind::Mod);
     let mut done = super::java::pack_dependencies(source, &mods, everything, home, progress)?;
-    done.extend(put(source, files, home, &|kind| kind.folder().expect("folder kind"), progress)?);
+    done.extend(put(
+        source,
+        files,
+        home,
+        &|kind| kind.folder().expect("folder kind"),
+        progress,
+    )?);
     Ok(done)
 }
 

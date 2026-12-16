@@ -359,7 +359,8 @@ pub(crate) fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String>
                 | "previous-run.log"
                 | "previous-error.txt"
                 | "launcher-latest.log"
-                | "FA-animation.log" | "launcher-previous.log" => 1,
+                | "FA-animation.log"
+                | "launcher-previous.log" => 1,
                 n if n.starts_with("horizon-performance-") => 2,
                 _ => 3,
             };

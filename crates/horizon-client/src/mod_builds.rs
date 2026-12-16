@@ -54,7 +54,11 @@ pub fn buildable() -> &'static std::collections::BTreeSet<String> {
             .and_then(|text| buildable_in(&text, Some(&engine)))
             .map_or(built_with, |(_, newer)| newer)
             .into_iter()
-            .chain(local_sdk().into_iter().filter_map(|p| p["id"].as_str().map(str::to_owned)))
+            .chain(
+                local_sdk()
+                    .into_iter()
+                    .filter_map(|p| p["id"].as_str().map(str::to_owned)),
+            )
             .collect()
     })
 }
@@ -294,7 +298,9 @@ const FORK_SERVICE: &str = "https://horizon-pe-mod-builds.vetcuongje.workers.dev
 
 /// The service's address, without a slash at its end; None when this build has none.
 pub fn service() -> Option<&'static str> {
-    if cfg!(target_os = "ios") { return None; }
+    if cfg!(target_os = "ios") {
+        return None;
+    }
     address(Some(FORK_SERVICE)).or_else(|| address(BUILT_WITH))
 }
 
@@ -567,7 +573,9 @@ pub const HNMOD_CHANNEL: &str = "hnmod";
 /// that hangs.
 pub fn waiting_line(ahead: Option<u32>, minutes: u64) -> String {
     if minutes >= 15 {
-        return format!("Queued for {minutes} min. Still waiting for a GitHub macOS runner; no IPA yet. You can leave this screen.");
+        return format!(
+            "Queued for {minutes} min. Still waiting for a GitHub macOS runner; no IPA yet. You can leave this screen."
+        );
     }
     let line = match ahead {
         Some(0) => "Yours is next: waiting for a free machine".to_owned(),
