@@ -1,5 +1,6 @@
 """Read-only toolchain checks and opt-in resource staging for Starling."""
 from pathlib import Path
+import json, zipfile
 import subprocess, shutil, sys, hashlib, tempfile, re
 
 
@@ -35,13 +36,87 @@ def stage(repo, dest):
                 print('Import:',path.name,h.hexdigest()[:10])
 
 
-if __name__=='__main__':
+API = 'https://api.github.com/repos/vetcuongje-boop/horizon-pocket-edition-ios'
+BRANCH = 'arena/c8fdcd7a-horizon-pocket-edition-ios'
+
+
+def fetch(path, raw=False):
+    accept = 'application/vnd.github.raw+json' if raw else 'application/json'
+    return subprocess.check_output(['curl', '-fsSL', '--max-time', '90',
+        '--max-filesize', '33554432', '-H', 'Accept: '+accept, API+path])
+
+
+def live(dest, selected=None):
+    rows = json.loads(fetch('/contents/mods/horizon?ref='+BRANCH))
+    if not isinstance(rows, list):
+        raise ValueError('Không đọc được danh mục GitHub')
+    for row in rows:
+        name, sha = row['name'], row['sha']
+        if not re.fullmatch(r'[\w. -]+\.hmod', name) or not re.fullmatch('[a-f0-9]{40}', sha):
+            continue
+        folder = dest/sha
+        target = folder/name
+        if folder.is_symlink() or target.is_symlink():
+            raise ValueError('Không dùng liên kết trong StarlingInbox')
+        def matches(data):
+            header = ('blob %d\0' % len(data)).encode()
+            return len(data)==row['size'] and hashlib.sha1(header+data).hexdigest()==sha
+        cached = target.is_file() and target.stat().st_size == row['size'] and matches(target.read_bytes())
+        if selected is None:
+            print('✓' if cached else '↓',name,sha[:8])
+        elif name == selected:
+            if not cached:
+                data = fetch('/git/blobs/'+sha, raw=True)
+                if not matches(data):
+                    raise ValueError('Sai Git blob: '+name)
+                folder.mkdir(exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                    file = Path(tmp)/name
+                    file.write_bytes(data)
+                    with zipfile.ZipFile(file) as z:
+                        if sum(i.file_size for i in z.infolist()) > 128*1024**2 or z.testzip():
+                            raise ValueError('Gói lỗi hoặc quá lớn')
+                    file.replace(target)
+            print('Nhập thủ công vào Starling:',target)
+            return
+    if selected is not None:
+        raise ValueError('Không tìm thấy HMOD: '+selected)
+
+
+def smoke():
     check()
-    if sys.argv[1:]==['stage']:
-        repo=Path('../horizon-pocket-edition-ios')
-        if not (repo/'mods/horizon').is_dir():
-            sys.exit('Thiếu mods/horizon cạnh PocketStudio')
-        dest=Path('StarlingInbox')
-        dest.mkdir(exist_ok=True)
-        stage(repo,dest)
-        print('StarlingInbox → nhập thủ công vào Starling. Chỉ mod tương thích.')
+    if not shutil.which('rustc'):
+        sys.exit('Thiếu rustc trong PATH. Chưa thể thử biên dịch.')
+    with tempfile.TemporaryDirectory(dir='.') as tmp:
+        subprocess.run(['rustc','--edition=2024','--target=aarch64-apple-ios',
+                        '--crate-type=lib','--emit=obj','-o','probe.o','-'],
+                       input=b'pub fn probe() -> String { String::from("iOS") }',
+                       cwd=tmp,check=True,timeout=60)
+        if (Path(tmp)/'probe.o').read_bytes()[:8] != bytes.fromhex('cffaedfe0c000001'):
+            raise ValueError('Không phải Mach-O arm64')
+        print('Rust → object arm64 OK. Chưa link hay build game.')
+
+
+if __name__=='__main__':
+    args=sys.argv[1:]
+    try:
+        if not args:
+            check()
+        elif args==['smoke']:
+            smoke()
+        elif args==['stage'] or (args[0]=='live' and len(args)<=2):
+            dest=Path('StarlingInbox')
+            if dest.is_symlink():
+                sys.exit('StarlingInbox không được là liên kết')
+            dest.mkdir(exist_ok=True)
+            if args[0]=='live':
+                live(dest,*args[1:])
+            else:
+                repo=Path('../horizon-pocket-edition-ios')
+                if not (repo/'mods/horizon').is_dir():
+                    sys.exit('Thiếu mods/horizon cạnh PocketStudio')
+                stage(repo,dest)
+        else:
+            sys.exit('check.py [live [tên.hmod] | stage | smoke]')
+    except (ValueError,OSError,subprocess.SubprocessError,zipfile.BadZipFile) as exc:
+        sys.exit(str(exc))
