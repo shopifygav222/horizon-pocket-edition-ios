@@ -303,6 +303,11 @@ impl Game<'_> {
         }
     }
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
+        // Keep platform attributes outside the native HEAD injection point.
+        self.draw_options_impl(batch)
+    }
+
+    fn draw_options_impl(&mut self, batch: &mut HudBatch) {
         self.watch_pack_folder();
         self.poll_diagnostics();
         self.perf_calibrate_page();
@@ -424,6 +429,11 @@ impl Game<'_> {
         self.handle_option_events(events)
     }
     pub(super) fn options_drag(&mut self) -> Result<()> {
+        // Keep platform attributes outside the native HEAD injection point.
+        self.options_drag_impl()
+    }
+
+    fn options_drag_impl(&mut self) -> Result<()> {
         let size = self.gui_size();
         let framebuffer = self.renderer.as_ref().map_or([1280, 720], |r| {
             [r.config.width as i32, r.config.height as i32]

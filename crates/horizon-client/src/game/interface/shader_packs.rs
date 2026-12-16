@@ -335,6 +335,16 @@ impl Game<'_> {
         partial: f32,
         sky: &horizon_client::environment::Sky,
     ) -> PackInputs {
+        // Keep platform attributes outside the native HEAD injection point.
+        self.shader_pack_inputs_impl(camera, partial, sky)
+    }
+
+    fn shader_pack_inputs_impl(
+        &mut self,
+        camera: glam::DVec3,
+        partial: f32,
+        sky: &horizon_client::environment::Sky,
+    ) -> PackInputs {
         // A `shaders/` pack lights the faces itself unless `oldLighting=true`: sections mesh
         // without the game's face shading (the pack loaded or dropped below shows next frame).
         let pack_lighting = self.pack_ids.as_ref().is_some_and(|ids| !ids.old_lighting);

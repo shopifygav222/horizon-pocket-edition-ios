@@ -1404,6 +1404,22 @@ fn draw_normals(
     overlay: u32,
     out: &mut Vec<Vertex>,
 ) {
+    // Keep platform attributes outside the native HEAD injection point.
+    draw_normals_impl(part, base, normals, poses, uv, scroll, color, light, overlay, out)
+}
+
+fn draw_normals_impl(
+    part: &Part,
+    base: glam::Mat4,
+    normals: ModelNormals,
+    poses: &Poses,
+    uv: [f32; 4],
+    scroll: f32,
+    color: u32,
+    light: u32,
+    overlay: u32,
+    out: &mut Vec<Vertex>,
+) {
     let p = poses.pose(part);
     let m = posed(base, p);
     if poses.is_hidden(part) || p[6] == 0.0 && p[7] == 0.0 && p[8] == 0.0 {

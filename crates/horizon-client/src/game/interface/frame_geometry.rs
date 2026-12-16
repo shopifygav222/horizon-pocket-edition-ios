@@ -186,6 +186,11 @@ impl Game<'_> {
     /// and where the arm and each item start, with the `currentRenderedItemId`
     /// a shader pack reads for them.
     pub(super) fn hand_geometry(&mut self, alpha: f64) -> (Vec<Vertex>, Vec<(u32, i32)>) {
+        // Keep platform attributes outside the native HEAD injection point.
+        self.hand_geometry_impl(alpha)
+    }
+
+    fn hand_geometry_impl(&mut self, alpha: f64) -> (Vec<Vertex>, Vec<(u32, i32)>) {
         let mut out = Vec::new();
         let mut runs = Vec::new();
         // F1 hides both; a native HUD mode may keep the hands visible. The
