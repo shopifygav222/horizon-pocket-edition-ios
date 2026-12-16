@@ -1,101 +1,625 @@
 #import "RootViewController.h"
-#import <dispatch/dispatch.h>
-#import <spawn.h>
-#import <sys/wait.h>
-#import <fcntl.h>
-#import <unistd.h>
-#import <errno.h>
-#import <string.h>
 #import "StudioData.h"
+#import <dispatch/dispatch.h>
+#import <errno.h>
+#import <fcntl.h>
+#import <spawn.h>
+#import <string.h>
+#import <sys/wait.h>
+#import <unistd.h>
 
-@interface RootViewController ()
-@property(nonatomic,strong) UITextView *editor, *console;
-@property(nonatomic,strong) UIButton *buildButton, *shareButton;
-@property(nonatomic,copy) NSString *work;
+@interface RootViewController () <NSURLSessionTaskDelegate, UITextViewDelegate>
+@property(nonatomic, strong) UIView *chat, *tools;
+@property(nonatomic, strong) UITextView *history;
+@property(nonatomic, strong) UITextView *prompt;
+@property(nonatomic, strong) UISegmentedControl *tabs;
+@property(nonatomic, strong) UIButton *model, *send;
+@property(nonatomic, copy) NSString *endpoint, *key, *engine;
+@property(nonatomic, strong) NSMutableArray *messages;
+@property(nonatomic, strong) NSMutableDictionary *skills;
+@property(nonatomic) BOOL busy;
+
+@property(nonatomic, strong) UITextView *editor, *console;
+@property(nonatomic, strong) UIButton *buildButton, *shareButton;
+@property(nonatomic, copy) NSString *work;
 @end
 @implementation RootViewController
-- (NSString *)path:(NSString *)name { return [self.work stringByAppendingPathComponent:name]; }
+- (NSString *)path:(NSString *)name {
+  return [self.work stringByAppendingPathComponent:name];
+}
 - (UIButton *)button:(NSString *)text action:(SEL)action {
-    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
-    [b setTitle:text forState:UIControlStateNormal];
-    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return b;
+  UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+  [b setTitle:text forState:UIControlStateNormal];
+  [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+  return b;
 }
 - (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title=@"Horizon Studio";
-    self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
-    self.view.backgroundColor=[UIColor colorWithRed:0.035 green:0.055 blue:0.13 alpha:1]; self.view.tintColor=UIColor.systemCyanColor;
-    self.work=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/vn.starling.studio"];
-    NSError *error=nil;
-    [[NSFileManager defaultManager] createDirectoryAtPath:self.work withIntermediateDirectories:YES attributes:nil error:&error];
-    self.editor=[UITextView new]; self.console=[UITextView new];
-    for (UITextView *v in @[self.editor,self.console]) {
-        v.font=[UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
-        v.backgroundColor=[UIColor colorWithRed:0.07 green:0.095 blue:0.17 alpha:1];
-        v.textContainerInset=UIEdgeInsetsMake(12,10,12,10);
-        v.autocorrectionType=UITextAutocorrectionTypeNo;
-        v.autocapitalizationType=UITextAutocapitalizationTypeNone;
-        v.smartQuotesType=UITextSmartQuotesTypeNo;
-        v.smartDashesType=UITextSmartDashesTypeNo;
-        v.keyboardDismissMode=UIScrollViewKeyboardDismissModeInteractive;
-    }
-    self.editor.text=[NSString stringWithContentsOfFile:[self path:@"main.m"] encoding:NSUTF8StringEncoding error:nil] ?: StudioSample;
-    self.console.editable=NO;
-    self.console.textColor=UIColor.systemMintColor;
-    self.console.text=error.localizedDescription ?: @"main.m  /  Objective-C  ·  arm64\nSửa code rồi bấm Build IPA.";
-    self.buildButton=[self button:@"▶ Build IPA" action:@selector(buildIPA)];
-    self.shareButton=[self button:@"Xuất IPA" action:@selector(shareIPA)];
-    self.shareButton.enabled=NO;
-    UIStackView *bar=[[UIStackView alloc] initWithArrangedSubviews:@[[self button:@"Lưu" action:@selector(saveCode)],[self button:@".m" action:@selector(exportCode)],self.buildButton,self.shareButton,[self button:@"Ẩn phím" action:@selector(hideKeys)]]];
-    bar.distribution=UIStackViewDistributionEqualSpacing;
-    UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[bar,self.editor,self.console]];
-    stack.axis=UILayoutConstraintAxisVertical;stack.spacing=8;stack.translatesAutoresizingMaskIntoConstraints=NO;
-    [self.view addSubview:stack];
-    UILayoutGuide *g=self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:12],[stack.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],[stack.topAnchor constraintEqualToAnchor:g.topAnchor],[stack.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],[bar.heightAnchor constraintEqualToConstant:44],[self.console.heightAnchor constraintEqualToAnchor:stack.heightAnchor multiplier:0.24]]];
+  [super viewDidLoad];
+  self.title = @"Horizon Studio";
+  self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+  self.view.backgroundColor = [UIColor colorWithRed:0.035 green:0.055 blue:0.13 alpha:1];
+  self.view.tintColor = UIColor.systemCyanColor;
+  self.work = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/vn.starling.studio"];
+  NSError *error = nil;
+  [[NSFileManager defaultManager] createDirectoryAtPath:self.work
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:&error];
+  self.editor = [UITextView new];
+  self.console = [UITextView new];
+  for (UITextView *v in @[ self.editor, self.console ]) {
+    v.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
+    v.backgroundColor = [UIColor colorWithRed:0.07 green:0.095 blue:0.17 alpha:1];
+    v.textContainerInset = UIEdgeInsetsMake(12, 10, 12, 10);
+    v.autocorrectionType = UITextAutocorrectionTypeNo;
+    v.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    v.smartQuotesType = UITextSmartQuotesTypeNo;
+    v.smartDashesType = UITextSmartDashesTypeNo;
+    v.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+  }
+  self.editor.text = [NSString stringWithContentsOfFile:[self path:@"main.m"]
+                                               encoding:NSUTF8StringEncoding
+                                                  error:nil]
+                         ?: StudioSample;
+  self.console.editable = NO;
+  self.console.textColor = UIColor.systemMintColor;
+  self.console.text =
+      error.localizedDescription ?: @"main.m  /  Objective-C  ·  arm64\nSửa code rồi bấm Build IPA.";
+  self.buildButton = [self button:@"▶ Build IPA" action:@selector(buildIPA)];
+  self.shareButton = [self button:@"Xuất IPA" action:@selector(shareIPA)];
+  self.shareButton.enabled = NO;
+  UIStackView *bar = [[UIStackView alloc] initWithArrangedSubviews:@[
+    [self button:@"Lưu" action:@selector(saveCode)], [self button:@".m" action:@selector(exportCode)],
+    self.buildButton, self.shareButton, [self button:@"Ẩn phím" action:@selector(hideKeys)]
+  ]];
+  bar.distribution = UIStackViewDistributionEqualSpacing;
+  self.tools = bar;
+  self.editor.delegate = self;
+  self.editor.layer.cornerRadius = 14;
+  self.console.layer.cornerRadius = 14;
+  self.editor.textColor = UIColor.labelColor;
+  self.tabs = [[UISegmentedControl alloc] initWithItems:@[ @"Chat", @"main.m", @"Build" ]];
+  [self.tabs addTarget:self action:@selector(switchTab) forControlEvents:UIControlEventValueChanged];
+  self.tabs.selectedSegmentIndex = 0;
+  self.navigationItem.leftBarButtonItem =
+      [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus.bubble"]
+                                       style:0
+                                      target:self
+                                      action:@selector(clearChat)];
+  self.navigationItem.rightBarButtonItem =
+      [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"puzzlepiece.extension"]
+                                       style:0
+                                      target:self
+                                      action:@selector(showSkills)];
+  self.chat = [self makeChat];
+  UIStackView *stack = [[UIStackView alloc]
+      initWithArrangedSubviews:@[ self.tabs, self.chat, bar, self.editor, self.console ]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.spacing = 8;
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.view addSubview:stack];
+  UILayoutGuide *g = self.view.safeAreaLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[
+    [stack.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:12],
+    [stack.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],
+    [stack.topAnchor constraintEqualToAnchor:g.topAnchor],
+    [stack.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
+  ]];
+  bar.hidden = YES;
+  self.editor.hidden = YES;
+  self.console.hidden = YES;
 }
-- (void)hideKeys { [self.view endEditing:YES]; }
+- (void)hideKeys {
+  [self.view endEditing:YES];
+}
 - (BOOL)writeSource {
-    NSError *e=nil;
-    BOOL ok=[self.editor.text writeToFile:[self path:@"main.m"] atomically:YES encoding:NSUTF8StringEncoding error:&e];
-    self.console.text=ok ? @"Đã lưu main.m" : e.localizedDescription;
-    return ok;
+  NSError *e = nil;
+  BOOL ok = [self.editor.text writeToFile:[self path:@"main.m"]
+                               atomically:YES
+                                 encoding:NSUTF8StringEncoding
+                                    error:&e];
+  if (!ok || self.tabs.selectedSegmentIndex == 1)
+    self.console.text = ok ? @"Đã lưu main.m" : e.localizedDescription;
+  return ok;
 }
-- (void)saveCode { if(self.buildButton.enabled) [self writeSource]; }
+- (void)saveCode {
+  if (self.buildButton.enabled && [self writeSource])
+    [self notice:@"Đã lưu main.m"];
+}
 - (void)buildIPA {
-    [self hideKeys]; if(![self writeSource]) return;
-    self.editor.editable=NO; self.buildButton.enabled=NO; self.shareButton.enabled=NO;
-    self.console.text=@"Đang biên dịch và liên kết…";
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-        NSString *log=[self path:@"build.log"];
-        posix_spawn_file_actions_t a;
-        int err=posix_spawn_file_actions_init(&a); BOOL initialized=err==0;
-        if(!err) err=posix_spawn_file_actions_addopen(&a,1,log.fileSystemRepresentation,O_WRONLY|O_CREAT|O_TRUNC,0600);
-        if(!err) err=posix_spawn_file_actions_adddup2(&a,1,2);
-        pid_t pid=0;int status=0;
-        char *argv[]={(char *)StudioPython.fileSystemRepresentation,"-I","-c",(char *)StudioBuilder.UTF8String,(char *)self.work.fileSystemRepresentation,(char *)StudioSDK.fileSystemRepresentation,NULL};
-        char *env[]={"PATH=/usr/bin:/bin",NULL};
-        if(!err) err=posix_spawn(&pid,argv[0],&a,NULL,argv,env);
-        if(initialized) posix_spawn_file_actions_destroy(&a);
-        if(!err) while(waitpid(pid,&status,0)<0){ if(errno!=EINTR){err=errno;break;} }
-        NSString *message=err ? [NSString stringWithFormat:@"Không chạy được Python (%d): %s",err,strerror(err)] : [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil];
-        BOOL ok=!err && WIFEXITED(status) && WEXITSTATUS(status)==0 && [[NSFileManager defaultManager] fileExistsAtPath:[self path:@"PocketDemo.ipa"]];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self.editor.editable=YES; self.buildButton.enabled=YES; self.shareButton.enabled=ok;
-            self.console.text=message.length ? message : @"Không có log. Kiểm tra quyền chạy Python.";
-        });
+  if (!self.buildButton.enabled)
+    return;
+  self.tabs.selectedSegmentIndex = 2;
+  [self switchTab];
+  if (![self writeSource])
+    return;
+  self.editor.editable = NO;
+  self.buildButton.enabled = NO;
+  self.shareButton.enabled = NO;
+  self.console.text = @"Đang biên dịch và liên kết…";
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSString *log = [self path:@"build.log"];
+    posix_spawn_file_actions_t a;
+    int err = posix_spawn_file_actions_init(&a);
+    BOOL initialized = err == 0;
+    if (!err)
+      err = posix_spawn_file_actions_addopen(&a, 1, log.fileSystemRepresentation,
+                                             O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (!err)
+      err = posix_spawn_file_actions_adddup2(&a, 1, 2);
+    pid_t pid = 0;
+    int status = 0;
+    char *argv[] = {(char *)StudioPython.fileSystemRepresentation,
+                    "-I",
+                    "-c",
+                    (char *)StudioBuilder.UTF8String,
+                    (char *)self.work.fileSystemRepresentation,
+                    (char *)StudioSDK.fileSystemRepresentation,
+                    NULL};
+    char *env[] = {"PATH=/usr/bin:/bin", NULL};
+    if (!err)
+      err = posix_spawn(&pid, argv[0], &a, NULL, argv, env);
+    if (initialized)
+      posix_spawn_file_actions_destroy(&a);
+    if (!err)
+      while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+          err = errno;
+          break;
+        }
+      }
+    NSString *message =
+        err ? [NSString stringWithFormat:@"Không chạy được Python (%d): %s", err, strerror(err)]
+            : [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil];
+    BOOL ok = !err && WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+              [[NSFileManager defaultManager] fileExistsAtPath:[self path:@"PocketDemo.ipa"]];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      self.editor.editable = YES;
+      self.buildButton.enabled = YES;
+      self.shareButton.enabled = ok;
+      self.console.text = message.length ? message : @"Không có log. Kiểm tra quyền chạy Python.";
     });
+  });
 }
 - (void)exportCode {
-    if(!self.buildButton.enabled || ![self writeSource]) return;
-    UIActivityViewController *sheet=[[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:[self path:@"main.m"]]] applicationActivities:nil];
-    sheet.popoverPresentationController.sourceView=self.editor;
-    [self presentViewController:sheet animated:YES completion:nil];
+  if (!self.buildButton.enabled || ![self writeSource])
+    return;
+  UIActivityViewController *sheet = [[UIActivityViewController alloc]
+      initWithActivityItems:@[ [NSURL fileURLWithPath:[self path:@"main.m"]] ]
+      applicationActivities:nil];
+  sheet.popoverPresentationController.sourceView = self.editor;
+  [self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)shareIPA {
-    UIActivityViewController *sheet=[[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:[self path:@"PocketDemo.ipa"]]] applicationActivities:nil];
-    sheet.popoverPresentationController.sourceView=self.shareButton;
-    [self presentViewController:sheet animated:YES completion:nil];
+  UIActivityViewController *sheet = [[UIActivityViewController alloc]
+      initWithActivityItems:@[ [NSURL fileURLWithPath:[self path:@"PocketDemo.ipa"]] ]
+      applicationActivities:nil];
+  sheet.popoverPresentationController.sourceView = self.shareButton;
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)textViewDidChange:(UITextView *)v {
+  self.shareButton.enabled = NO;
+}
+- (void)switchTab {
+  [self hideKeys];
+  NSInteger i = self.tabs.selectedSegmentIndex;
+  [UIView transitionWithView:self.view
+                    duration:.18
+                     options:UIViewAnimationOptionTransitionCrossDissolve
+                  animations:^{
+                    self.tools.hidden = i == 0;
+                    self.chat.hidden = i != 0;
+                    self.editor.hidden = i != 1;
+                    self.console.hidden = i != 2;
+                    self.navigationItem.rightBarButtonItem.image =
+                        [UIImage systemImageNamed:i == 2 ? @"cloud" : @"puzzlepiece.extension"];
+                    self.navigationItem.rightBarButtonItem.action =
+                        i == 2 ? @selector(actions) : @selector(showSkills);
+                  }
+                  completion:nil];
+}
+- (void)notice:(NSString *)msg {
+  UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Horizon Studio"
+                                                             message:msg
+                                                      preferredStyle:1];
+  [a addAction:[UIAlertAction actionWithTitle:@"OK" style:0 handler:nil]];
+  [self presentViewController:a animated:YES completion:nil];
+}
+- (UIView *)makeChat {
+  self.skills = [NSMutableDictionary
+      dictionaryWithDictionary:[NSUserDefaults.standardUserDefaults dictionaryForKey:@"skills"] ?: @{}];
+  self.history = [UITextView new];
+  self.history.editable = NO;
+  self.history.backgroundColor = UIColor.clearColor;
+  self.history.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+  self.prompt = [UITextView new];
+  self.prompt.backgroundColor = UIColor.clearColor;
+  self.prompt.font = [UIFont systemFontOfSize:16];
+  self.prompt.accessibilityLabel = @"Nhắn Horizon";
+  NSLayoutConstraint *height = [self.prompt.heightAnchor constraintEqualToConstant:72];
+  height.priority = 999;
+  height.active = YES;
+  self.prompt.smartQuotesType = UITextSmartQuotesTypeNo;
+  self.prompt.smartDashesType = UITextSmartDashesTypeNo;
+  self.model = [self button:@"Local ▾" action:@selector(configure)];
+  self.send = [self button:@"↑" action:@selector(submit)];
+  self.send.titleLabel.font = [UIFont boldSystemFontOfSize:22];
+  self.send.backgroundColor = UIColor.systemCyanColor;
+  self.send.tintColor = UIColor.blackColor;
+  self.send.layer.cornerRadius = 17;
+  UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[
+    [self button:@"＋ Skills" action:@selector(showSkills)], self.model, [UIView new],
+    [self button:@"⌄" action:@selector(hideKeys)], self.send
+  ]];
+  row.spacing = 14;
+  UIStackView *box = [[UIStackView alloc] initWithArrangedSubviews:@[ self.prompt, row ]];
+  box.axis = UILayoutConstraintAxisVertical;
+  box.spacing = 12;
+  box.backgroundColor = [UIColor colorWithWhite:1 alpha:.085];
+  box.layer.cornerRadius = 22;
+  box.layoutMarginsRelativeArrangement = YES;
+  box.layoutMargins = UIEdgeInsetsMake(16, 16, 12, 12);
+  [self.send.widthAnchor constraintEqualToConstant:36].active = YES;
+  UIStackView *page = [[UIStackView alloc] initWithArrangedSubviews:@[ self.history, box ]];
+  page.axis = UILayoutConstraintAxisVertical;
+  page.spacing = 8;
+  [self clearChat];
+  return page;
+}
+- (void)clearChat {
+  if (self.busy)
+    return;
+  self.messages = [NSMutableArray new];
+  self.prompt.text = @"";
+  self.history.attributedText =
+      [[NSAttributedString alloc] initWithString:@"\n✦  Horizon\nHôm nay mình làm gì?\n\n"
+                                      attributes:@{
+                                        NSFontAttributeName : [UIFont boldSystemFontOfSize:26],
+                                        NSForegroundColorAttributeName : UIColor.whiteColor
+                                      }];
+  [self line:@"Local: lưu, thống kê, build, actions.\nChọn Local ▾ để kết nối AI. Dùng + Skills để cài "
+             @"gói hoặc đính kèm code."
+        user:NO];
+  if (self.tabs.selectedSegmentIndex != 0) {
+    self.tabs.selectedSegmentIndex = 0;
+    [self switchTab];
+  }
+}
+- (void)line:(NSString *)text user:(BOOL)user {
+  NSMutableAttributedString *t = [self.history.attributedText mutableCopy];
+  [t appendAttributedString:[[NSAttributedString alloc]
+                                initWithString:user ? @"Bạn\n" : @"✦  Horizon\n"
+                                    attributes:@{
+                                      NSForegroundColorAttributeName : user ? UIColor.systemMintColor
+                                                                            : UIColor.systemCyanColor,
+                                      NSFontAttributeName : [UIFont boldSystemFontOfSize:14]
+                                    }]];
+  [t appendAttributedString:[[NSAttributedString alloc]
+                                initWithString:[text stringByAppendingString:@"\n\n"]
+                                    attributes:@{
+                                      NSForegroundColorAttributeName : UIColor.labelColor,
+                                      NSFontAttributeName : [UIFont systemFontOfSize:16]
+                                    }]];
+  self.history.attributedText = t;
+  [self.history scrollRangeToVisible:NSMakeRange(t.length - 1, 1)];
+}
+- (void)configure {
+  if (self.busy)
+    return;
+  UIAlertController *a =
+      [UIAlertController alertControllerWithTitle:@"AI · Chat Completions"
+                                          message:@"Tin nhắn gửi tới API đã chọn, có thể tính phí. Khóa "
+                                                  @"chỉ giữ trong RAM. Chat sẽ được đặt lại."
+                                   preferredStyle:1];
+  for (NSString *v in @[ @"https://api.openai.com/v1/chat/completions", @"Model ID", @"API key" ])
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+      f.placeholder = v;
+      f.autocapitalizationType = 0;
+      f.autocorrectionType = UITextAutocorrectionTypeNo;
+      f.secureTextEntry = [v isEqual:@"API key"];
+      if ([v hasPrefix:@"https"])
+        f.text = self.endpoint ?: v;
+    }];
+  [a addAction:[UIAlertAction actionWithTitle:@"Local"
+                                        style:0
+                                      handler:^(UIAlertAction *x) {
+                                        self.engine = nil;
+                                        self.key = nil;
+                                        [self.model setTitle:@"Local ▾" forState:0];
+                                        [self clearChat];
+                                      }]];
+  [a addAction:[UIAlertAction
+                   actionWithTitle:@"Kết nối"
+                             style:0
+                           handler:^(UIAlertAction *x) {
+                             NSURL *u = [NSURL URLWithString:a.textFields[0].text];
+                             if (![u.scheme.lowercaseString isEqual:@"https"] || !u.host.length ||
+                                 u.user || u.password || u.query || !a.textFields[1].text.length ||
+                                 !a.textFields[2].text.length) {
+                               [self notice:@"Cần URL HTTPS đầy đủ, model và API key."];
+                               return;
+                             }
+                             self.endpoint = u.absoluteString;
+                             self.engine = a.textFields[1].text;
+                             self.key = a.textFields[2].text;
+                             [self.model setTitle:@"AI ▾" forState:0];
+                             [self clearChat];
+                             [self line:[NSString stringWithFormat:@"%@ · %@", u.host, self.engine]
+                                   user:NO];
+                           }]];
+  [self display:a];
+}
+- (void)display:(UIAlertController *)a {
+  [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+  a.popoverPresentationController.sourceView = self.view;
+  [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)submit {
+  NSString *s =
+      [self.prompt.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (!s.length || self.busy)
+    return;
+  self.prompt.text = @"";
+  [self line:s user:YES];
+  if (self.engine) {
+    [self ask:s];
+    return;
+  }
+  NSString *q = s.lowercaseString;
+  if ([q isEqual:@"build"] || [q isEqual:@"build ipa"]) {
+    [self buildIPA];
+    return;
+  }
+  if ([q isEqual:@"actions"]) {
+    [self actions];
+    return;
+  }
+  if ([q isEqual:@"lưu"]) {
+    [self saveCode];
+    return;
+  }
+  if ([q isEqual:@"thống kê"]) {
+    [self line:[NSString
+                   stringWithFormat:@"main.m · %lu dòng · %lu byte",
+                                    (unsigned long)[self.editor.text componentsSeparatedByString:@"\n"]
+                                        .count,
+                                    (unsigned long)[self.editor.text
+                                        lengthOfBytesUsingEncoding:NSUTF8StringEncoding]]
+          user:NO];
+    return;
+  }
+  [self line:@"Local chỉ nhận: lưu, build, actions, thống kê. Chọn AI để chat tự do." user:NO];
+}
+// Never forward bearer credentials through redirects.
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))completionHandler {
+  completionHandler(nil);
+}
+- (void)post:(NSString *)url
+       token:(NSString *)token
+        body:(NSDictionary *)body
+        done:(void (^)(NSInteger, NSData *, NSString *))done {
+  NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+  r.HTTPMethod = @"POST";
+  r.timeoutInterval = 90;
+  [r setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
+  [r setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+  r.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+  NSURLSession *session =
+      [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                    delegate:self
+                               delegateQueue:NSOperationQueue.mainQueue];
+  [[session dataTaskWithRequest:r
+              completionHandler:^(NSData *d, NSURLResponse *response, NSError *e) {
+                done([(NSHTTPURLResponse *)response statusCode], d, e.localizedDescription);
+              }] resume];
+  [session finishTasksAndInvalidate];
+}
+- (void)ask:(NSString *)s {
+  self.busy = YES;
+  self.send.enabled = NO;
+  [self.send setTitle:@"…" forState:0];
+  NSDictionary *msg = @{@"role" : @"user", @"content" : s};
+  [self post:self.endpoint
+       token:self.key
+        body:@{@"model" : self.engine, @"messages" : [self.messages arrayByAddingObject:msg]}
+        done:^(NSInteger status, NSData *d, NSString *error) {
+          self.busy = NO;
+          self.send.enabled = YES;
+          [self.send setTitle:@"↑" forState:0];
+          id json = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+          id choices = [json isKindOfClass:NSDictionary.class] ? json[@"choices"] : nil;
+          id first = [choices isKindOfClass:NSArray.class] ? [choices firstObject] : nil;
+          id message = [first isKindOfClass:NSDictionary.class] ? first[@"message"] : nil;
+          id result = [message isKindOfClass:NSDictionary.class] ? message[@"content"] : nil;
+          if (status != 200 || ![result isKindOfClass:NSString.class] || ![result length]) {
+            [self line:error
+                           ?: [NSString stringWithFormat:
+                                            @"HTTP %ld · kiểm tra endpoint, model, quyền và hạn mức.",
+                                            (long)status]
+                  user:NO];
+            return;
+          }
+          [self.messages addObjectsFromArray:@[ msg, @{@"role" : @"assistant", @"content" : result} ]];
+          if (self.messages.count > 12)
+            [self.messages removeObjectsInRange:NSMakeRange(0, 2)];
+          [self line:result user:NO];
+        }];
+}
+- (void)showSkills {
+  UIAlertController *a =
+      [UIAlertController alertControllerWithTitle:@"Skills & Plugins"
+                                          message:@"Gói JSON chỉ thêm prompt, không chạy script."
+                                   preferredStyle:0];
+  NSDictionary *base = @{
+    @"Review" : @"Review code Objective-C dưới đây, chỉ ra lỗi và cách sửa.",
+    @"Debug" : @"Phân tích log build iOS sau và đề xuất bản sửa."
+  };
+  NSMutableDictionary *all = [self.skills mutableCopy];
+  [all addEntriesFromDictionary:base];
+  for (NSString *name in [all.allKeys sortedArrayUsingSelector:@selector(compare:)])
+    [a addAction:[UIAlertAction actionWithTitle:name
+                                          style:0
+                                        handler:^(UIAlertAction *x) {
+                                          self.tabs.selectedSegmentIndex = 0;
+                                          [self switchTab];
+                                          self.prompt.text = all[name];
+                                          [self.prompt becomeFirstResponder];
+                                        }]];
+  for (NSString *item in @[ @"main.m", @"Log" ])
+    [a addAction:
+            [UIAlertAction
+                actionWithTitle:[@"Đính kèm " stringByAppendingString:item]
+                          style:0
+                        handler:^(UIAlertAction *x) {
+                          if (!self.engine) {
+                            [self notice:@"Chọn AI trước khi đính kèm."];
+                            return;
+                          }
+                          NSString *text = [item isEqual:@"Log"] ? self.console.text : self.editor.text;
+                          UIAlertController *b = [UIAlertController
+                              alertControllerWithTitle:@"Thêm vào bản nháp?"
+                                               message:[NSString
+                                                           stringWithFormat:
+                                                               @"Khi bấm ↑, %@ sẽ nhận nội dung này và "
+                                                               @"có thể nhận lại trong lịch sử chat. "
+                                                               @"Kiểm tra bí mật trước khi gửi.",
+                                                               [NSURL URLWithString:self.endpoint].host]
+                                        preferredStyle:1];
+                          [b addAction:[UIAlertAction actionWithTitle:@"Thêm"
+                                                                style:0
+                                                              handler:^(UIAlertAction *y) {
+                                                                self.tabs.selectedSegmentIndex = 0;
+                                                                [self switchTab];
+                                                                self.prompt.text = [NSString
+                                                                    stringWithFormat:@"%@\n%@:\n%@",
+                                                                                     self.prompt.text,
+                                                                                     item, text];
+                                                              }]];
+                          [self display:b];
+                        }]];
+  [a addAction:[UIAlertAction actionWithTitle:@"Cài JSON từ clipboard"
+                                        style:0
+                                      handler:^(UIAlertAction *x) {
+                                        [self install];
+                                      }]];
+  if (self.skills.count)
+    [a addAction:[UIAlertAction actionWithTitle:@"Gỡ toàn bộ gói đã cài"
+                                          style:UIAlertActionStyleDestructive
+                                        handler:^(UIAlertAction *x) {
+                                          [self.skills removeAllObjects];
+                                          [NSUserDefaults.standardUserDefaults
+                                              removeObjectForKey:@"skills"];
+                                        }]];
+  [self display:a];
+}
+- (void)install {
+  NSData *d = [UIPasteboard.generalPasteboard.string dataUsingEncoding:NSUTF8StringEncoding];
+  id pack = d.length && d.length < 32768 ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil]
+                                         : nil;
+  if (![pack isKindOfClass:NSDictionary.class] || ![pack count]) {
+    [self notice:@"Cần JSON: {\"Tên skill\":\"Prompt\"} dưới 32 KB"];
+    return;
+  }
+  NSMutableDictionary *next = [self.skills mutableCopy];
+  for (NSString *k in pack) {
+    if (!k.length || k.length > 32 || [@[ @"Review", @"Debug" ] containsObject:k] ||
+        ![pack[k] isKindOfClass:NSString.class] || ![pack[k] length] || [pack[k] length] > 2000) {
+      [self notice:@"Tên hoặc prompt không hợp lệ."];
+      return;
+    }
+    next[k] = pack[k];
+  }
+  if (next.count > 20) {
+    [self notice:@"Tối đa 20 skill."];
+    return;
+  }
+  self.skills = next;
+  [NSUserDefaults.standardUserDefaults setObject:next forKey:@"skills"];
+  [self notice:@"Đã cài vào + Skills."];
+}
+- (void)actions {
+  UIAlertController *a = [UIAlertController
+      alertControllerWithTitle:@"GitHub Actions"
+                       message:@"Chạy workflow_dispatch trên code đã push. Không gửi main.m. Có thể tốn "
+                               @"phút CI. Token Actions: write chỉ dùng một lần."
+                preferredStyle:1];
+  for (NSString *v in @[ @"owner/repo", @"build.yml", @"branch hoặc tag", @"GitHub token" ])
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+      f.placeholder = v;
+      f.secureTextEntry = [v hasSuffix:@"token"];
+      f.autocapitalizationType = 0;
+      f.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+  [a addAction:
+          [UIAlertAction
+              actionWithTitle:@"Xem trước"
+                        style:0
+                      handler:^(UIAlertAction *x) {
+                        NSString *repo = a.textFields[0].text, *file = a.textFields[1].text,
+                                 *ref = a.textFields[2].text, *token = a.textFields[3].text;
+                        if (![[NSPredicate
+                                predicateWithFormat:@"SELF MATCHES %@",
+                                                    @"[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*"]
+                                evaluateWithObject:repo] ||
+                            ![[NSPredicate
+                                predicateWithFormat:@"SELF MATCHES %@", @"[A-Za-z0-9_.-]+[.]ya?ml"]
+                                evaluateWithObject:file] ||
+                            !ref.length || !token.length) {
+                          [self notice:@"Thiếu repo, workflow YAML, ref hoặc token."];
+                          return;
+                        }
+                        NSString *path =
+                            [NSString stringWithFormat:@"%@/actions/workflows/%@", repo, file];
+                        UIAlertController *b = [UIAlertController
+                            alertControllerWithTitle:@"Chạy trên GitHub?"
+                                             message:[NSString
+                                                         stringWithFormat:
+                                                             @"%@\nRef: %@ · inputs mặc định", path, ref]
+                                      preferredStyle:1];
+                        [b addAction:
+                                [UIAlertAction
+                                    actionWithTitle:@"Chạy"
+                                              style:0
+                                            handler:^(UIAlertAction *y) {
+                                              [self
+                                                   post:[NSString
+                                                            stringWithFormat:@"https://api.github.com/"
+                                                                             @"repos/%@/dispatches",
+                                                                             path]
+                                                  token:token
+                                                   body:@{@"ref" : ref}
+                                                   done:^(NSInteger status, NSData *d, NSString *e) {
+                                                     if (status < 200 || status >= 300) {
+                                                       [self
+                                                           notice:e
+                                                                      ?: [NSString
+                                                                             stringWithFormat:
+                                                                                 @"GitHub HTTP %ld · "
+                                                                                 @"kiểm tra quyền, ref "
+                                                                                 @"và inputs bắt buộc.",
+                                                                                 (long)status]];
+                                                       return;
+                                                     }
+                                                     [self notice:@"Đã gửi yêu cầu. Xem kết quả trong "
+                                                                  @"GitHub Actions."];
+                                                     [UIApplication.sharedApplication
+                                                                   openURL:
+                                                                       [NSURL
+                                                                           URLWithString:
+                                                                               [@"https://github.com/"
+                                                                                   stringByAppendingString:
+                                                                                       path]]
+                                                                   options:@{}
+                                                         completionHandler:nil];
+                                                   }];
+                                            }]];
+                        [self display:b];
+                      }]];
+  [self display:a];
 }
 @end

@@ -42,7 +42,7 @@ def build(work, sdks, icons=None):
         plist = dict(CFBundleExecutable=exe.name, CFBundleIdentifier='vn.starling.pocketdemo', CFBundleName=exe.name, CFBundleDisplayName='Pocket Demo', CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0', MinimumOSVersion='16.0', UIDeviceFamily=[1], UILaunchScreen={}, LSRequiresIPhoneOS=True, CFBundleSupportedPlatforms=['iPhoneOS'])
         if icons:
             plist.update(CFBundleIdentifier='vn.starling.horizonstudio', CFBundleDisplayName='Horizon Studio',
-                         CFBundleShortVersionString='0.2.0', CFBundleIcons={'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon60']}})
+                         CFBundleShortVersionString='0.3.0', CFBundleIcons={'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon60']}})
             for scale, data in icons.items():
                 (app/f'Icon60@{scale}x.png').write_bytes(data)
         (app/'Info.plist').write_bytes(plistlib.dumps(plist))
