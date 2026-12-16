@@ -8,9 +8,12 @@
 #import <sys/wait.h>
 #import <unistd.h>
 
-@interface RootViewController () <NSURLSessionTaskDelegate, UITextViewDelegate>
+@interface RootViewController () <NSURLSessionTaskDelegate, UITextViewDelegate, UITableViewDataSource>
 @property(nonatomic, strong) UIView *chat, *tools;
-@property(nonatomic, strong) UITextView *history;
+@property(nonatomic, strong) UITableView *history;
+@property(nonatomic, strong) NSMutableArray *lines;
+@property(nonatomic, strong) UILabel *hint;
+@property(nonatomic, strong) NSLayoutConstraint *promptHeight;
 @property(nonatomic, strong) UITextView *prompt;
 @property(nonatomic, strong) UISegmentedControl *tabs;
 @property(nonatomic, strong) UIButton *model, *send;
@@ -37,8 +40,9 @@
   [super viewDidLoad];
   self.title = @"Horizon Studio";
   self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-  self.view.backgroundColor = [UIColor colorWithRed:0.035 green:0.055 blue:0.13 alpha:1];
-  self.view.tintColor = UIColor.systemCyanColor;
+  self.view.backgroundColor = [UIColor colorWithRed:0.051 green:0.051 blue:0.066 alpha:1];
+  self.view.tintColor = [UIColor colorWithRed:.73 green:.69 blue:1 alpha:1];
+  self.navigationController.navigationBar.tintColor = UIColor.labelColor;
   self.work = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/vn.starling.studio"];
   NSError *error = nil;
   [[NSFileManager defaultManager] createDirectoryAtPath:self.work
@@ -49,7 +53,7 @@
   self.console = [UITextView new];
   for (UITextView *v in @[ self.editor, self.console ]) {
     v.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
-    v.backgroundColor = [UIColor colorWithRed:0.07 green:0.095 blue:0.17 alpha:1];
+    v.backgroundColor = [UIColor colorWithRed:0.095 green:0.095 blue:0.12 alpha:1];
     v.textContainerInset = UIEdgeInsetsMake(12, 10, 12, 10);
     v.autocorrectionType = UITextAutocorrectionTypeNo;
     v.autocapitalizationType = UITextAutocapitalizationTypeNone;
@@ -79,6 +83,11 @@
   self.console.layer.cornerRadius = 14;
   self.editor.textColor = UIColor.labelColor;
   self.tabs = [[UISegmentedControl alloc] initWithItems:@[ @"Chat", @"main.m", @"Build" ]];
+  self.tabs.selectedSegmentTintColor = [UIColor colorWithRed:.24 green:.22 blue:.35 alpha:1];
+  [self.tabs setTitleTextAttributes:@{NSForegroundColorAttributeName : UIColor.secondaryLabelColor}
+                           forState:UIControlStateNormal];
+  [self.tabs setTitleTextAttributes:@{NSForegroundColorAttributeName : UIColor.whiteColor}
+                           forState:UIControlStateSelected];
   [self.tabs addTarget:self action:@selector(switchTab) forControlEvents:UIControlEventValueChanged];
   self.tabs.selectedSegmentIndex = 0;
   self.navigationItem.leftBarButtonItem =
@@ -198,7 +207,17 @@
   [self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)textViewDidChange:(UITextView *)v {
+  if (v == self.prompt) {
+    [self resizeDraft];
+    return;
+  }
   self.shareButton.enabled = NO;
+}
+- (void)resizeDraft {
+  self.hint.hidden = self.prompt.text.length > 0;
+  CGFloat width = self.prompt.bounds.size.width;
+  CGFloat h = width > 0 ? [self.prompt sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height : 38;
+  self.promptHeight.constant = MIN(104, MAX(38, h));
 }
 - (void)switchTab {
   [self hideKeys];
@@ -228,15 +247,28 @@
 - (UIView *)makeChat {
   self.skills = [NSMutableDictionary
       dictionaryWithDictionary:[NSUserDefaults.standardUserDefaults dictionaryForKey:@"skills"] ?: @{}];
-  self.history = [UITextView new];
-  self.history.editable = NO;
+  self.history = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+  self.history.dataSource = self;
+  self.history.separatorStyle = UITableViewCellSeparatorStyleNone;
+  self.history.rowHeight = UITableViewAutomaticDimension;
+  self.history.estimatedRowHeight = 84;
+  self.history.allowsSelection = NO;
+  self.history.backgroundView = [self welcome];
   self.history.backgroundColor = UIColor.clearColor;
   self.history.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
   self.prompt = [UITextView new];
   self.prompt.backgroundColor = UIColor.clearColor;
   self.prompt.font = [UIFont systemFontOfSize:16];
   self.prompt.accessibilityLabel = @"Nhắn Horizon";
-  NSLayoutConstraint *height = [self.prompt.heightAnchor constraintEqualToConstant:72];
+  NSLayoutConstraint *height = [self.prompt.heightAnchor constraintEqualToConstant:38];
+  self.promptHeight = height;
+  self.prompt.delegate = self;
+  self.hint = [UILabel new];
+  self.hint.text = @"Nhắn Horizon…";
+  self.hint.font = self.prompt.font;
+  self.hint.textColor = UIColor.secondaryLabelColor;
+  self.hint.frame = CGRectMake(5, 8, 190, 20);
+  [self.prompt addSubview:self.hint];
   height.priority = 999;
   height.active = YES;
   self.prompt.smartQuotesType = UITextSmartQuotesTypeNo;
@@ -244,7 +276,7 @@
   self.model = [self button:@"Local ▾" action:@selector(configure)];
   self.send = [self button:@"↑" action:@selector(submit)];
   self.send.titleLabel.font = [UIFont boldSystemFontOfSize:22];
-  self.send.backgroundColor = UIColor.systemCyanColor;
+  self.send.backgroundColor = self.view.tintColor;
   self.send.tintColor = UIColor.blackColor;
   self.send.layer.cornerRadius = 17;
   UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[
@@ -254,11 +286,13 @@
   row.spacing = 14;
   UIStackView *box = [[UIStackView alloc] initWithArrangedSubviews:@[ self.prompt, row ]];
   box.axis = UILayoutConstraintAxisVertical;
-  box.spacing = 12;
+  box.spacing = 6;
+  box.layer.borderWidth = 1;
+  box.layer.borderColor = [UIColor colorWithWhite:1 alpha:.12].CGColor;
   box.backgroundColor = [UIColor colorWithWhite:1 alpha:.085];
   box.layer.cornerRadius = 22;
   box.layoutMarginsRelativeArrangement = YES;
-  box.layoutMargins = UIEdgeInsetsMake(16, 16, 12, 12);
+  box.layoutMargins = UIEdgeInsetsMake(7, 12, 10, 10);
   [self.send.widthAnchor constraintEqualToConstant:36].active = YES;
   UIStackView *page = [[UIStackView alloc] initWithArrangedSubviews:@[ self.history, box ]];
   page.axis = UILayoutConstraintAxisVertical;
@@ -271,37 +305,121 @@
     return;
   self.messages = [NSMutableArray new];
   self.prompt.text = @"";
-  self.history.attributedText =
-      [[NSAttributedString alloc] initWithString:@"\n✦  Horizon\nHôm nay mình làm gì?\n\n"
-                                      attributes:@{
-                                        NSFontAttributeName : [UIFont boldSystemFontOfSize:26],
-                                        NSForegroundColorAttributeName : UIColor.whiteColor
-                                      }];
-  [self line:@"Local: lưu, thống kê, build, actions.\nChọn Local ▾ để kết nối AI. Dùng + Skills để cài "
-             @"gói hoặc đính kèm code."
-        user:NO];
+  [self resizeDraft];
+  self.lines = [NSMutableArray new];
+  self.history.backgroundView.hidden = NO;
+  [self.history reloadData];
   if (self.tabs.selectedSegmentIndex != 0) {
     self.tabs.selectedSegmentIndex = 0;
     [self switchTab];
   }
 }
+- (UIView *)welcome {
+  UIView *bg = [UIView new];
+  UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon60"]];
+  logo.layer.cornerRadius = 15;
+  logo.clipsToBounds = YES;
+  [logo.widthAnchor constraintEqualToConstant:54].active = YES;
+  [logo.heightAnchor constraintEqualToConstant:54].active = YES;
+  UILabel *title = [UILabel new];
+  title.text = @"Hôm nay mình làm gì?";
+  title.font = [UIFont boldSystemFontOfSize:24];
+  UIStackView *items = [[UIStackView alloc] initWithArrangedSubviews:@[ logo, title ]];
+  items.axis = UILayoutConstraintAxisVertical;
+  items.alignment = UIStackViewAlignmentCenter;
+  items.spacing = 15;
+  for (NSString *name in @[ @"Mở trình soạn thảo", @"Khám phá Skills", @"Kết nối AI" ]) {
+    UIButton *button = [self button:name action:@selector(shortcut:)];
+    button.tag = items.arrangedSubviews.count;
+    UIButtonConfiguration *config = [UIButtonConfiguration tintedButtonConfiguration];
+    config.title = name;
+    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    config.image =
+        [UIImage systemImageNamed:@[ @"chevron.left.forwardslash.chevron.right", @"sparkles",
+                                     @"bolt" ][button.tag - 2]];
+    config.imagePadding = 9;
+    button.configuration = config;
+    [items addArrangedSubview:button];
+  }
+  [bg addSubview:items];
+  items.translatesAutoresizingMaskIntoConstraints = NO;
+  [NSLayoutConstraint activateConstraints:@[
+    [items.centerXAnchor constraintEqualToAnchor:bg.centerXAnchor],
+    [items.centerYAnchor constraintEqualToAnchor:bg.centerYAnchor]
+  ]];
+  return bg;
+}
+- (void)shortcut:(UIButton *)button {
+  if (button.tag == 2) {
+    self.tabs.selectedSegmentIndex = 1;
+    [self switchTab];
+  } else if (button.tag == 3)
+    [self showSkills];
+  else
+    [self configure];
+}
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+  return self.lines.count;
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
+  NSArray *entry = self.lines[index.row];
+  BOOL user = [entry[1] boolValue];
+  NSString *key = user ? @"mine" : @"reply";
+  UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:key];
+  if (!cell) {
+    cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:key];
+    cell.backgroundColor = UIColor.clearColor;
+    UITextView *body = [UITextView new];
+    body.tag = 101;
+    body.editable = NO;
+    body.scrollEnabled = NO;
+    body.backgroundColor =
+        user ? [UIColor colorWithRed:.22 green:.2 blue:.33 alpha:1] : UIColor.clearColor;
+    body.layer.cornerRadius = 18;
+    body.textContainerInset = user ? UIEdgeInsetsMake(10, 10, 10, 10) : UIEdgeInsetsMake(3, 0, 3, 0);
+    body.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *v = cell.contentView;
+    [v addSubview:body];
+    [NSLayoutConstraint activateConstraints:@[
+      [body.topAnchor constraintEqualToAnchor:v.topAnchor constant:9],
+      [body.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-9],
+      [body.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-3]
+    ]];
+    if (user) {
+      [body.widthAnchor constraintLessThanOrEqualToAnchor:v.widthAnchor multiplier:.86].active = YES;
+    } else
+      [body.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:2].active = YES;
+  }
+  UITextView *body = (UITextView *)[cell.contentView viewWithTag:101];
+  NSMutableAttributedString *msg = [NSMutableAttributedString new];
+  if (!user)
+    [msg appendAttributedString:[[NSAttributedString alloc]
+                                    initWithString:@"✦  Horizon\n"
+                                        attributes:@{
+                                          NSFontAttributeName : [UIFont boldSystemFontOfSize:14],
+                                          NSForegroundColorAttributeName : self.view.tintColor
+                                        }]];
+  NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+  style.lineSpacing = 4;
+  style.paragraphSpacingBefore = 5;
+  [msg appendAttributedString:[[NSAttributedString alloc]
+                                  initWithString:entry[0]
+                                      attributes:@{
+                                        NSParagraphStyleAttributeName : style,
+                                        NSForegroundColorAttributeName : UIColor.labelColor,
+                                        NSFontAttributeName : [UIFont systemFontOfSize:16]
+                                      }]];
+  body.attributedText = msg;
+  return cell;
+}
 - (void)line:(NSString *)text user:(BOOL)user {
-  NSMutableAttributedString *t = [self.history.attributedText mutableCopy];
-  [t appendAttributedString:[[NSAttributedString alloc]
-                                initWithString:user ? @"Bạn\n" : @"✦  Horizon\n"
-                                    attributes:@{
-                                      NSForegroundColorAttributeName : user ? UIColor.systemMintColor
-                                                                            : UIColor.systemCyanColor,
-                                      NSFontAttributeName : [UIFont boldSystemFontOfSize:14]
-                                    }]];
-  [t appendAttributedString:[[NSAttributedString alloc]
-                                initWithString:[text stringByAppendingString:@"\n\n"]
-                                    attributes:@{
-                                      NSForegroundColorAttributeName : UIColor.labelColor,
-                                      NSFontAttributeName : [UIFont systemFontOfSize:16]
-                                    }]];
-  self.history.attributedText = t;
-  [self.history scrollRangeToVisible:NSMakeRange(t.length - 1, 1)];
+  self.history.backgroundView.hidden = YES;
+  [self.lines addObject:@[ text, @(user) ]];
+  NSIndexPath *path = [NSIndexPath indexPathForRow:self.lines.count - 1 inSection:0];
+  [self.history insertRowsAtIndexPaths:@[ path ] withRowAnimation:UITableViewRowAnimationFade];
+  [self.history scrollToRowAtIndexPath:path
+                      atScrollPosition:UITableViewScrollPositionBottom
+                              animated:YES];
 }
 - (void)configure {
   if (self.busy)
@@ -361,12 +479,19 @@
   if (!s.length || self.busy)
     return;
   self.prompt.text = @"";
+  [self resizeDraft];
   [self line:s user:YES];
   if (self.engine) {
     [self ask:s];
     return;
   }
   NSString *q = s.lowercaseString;
+  if ([@[ @"hi", @"hello", @"chào", @"xin chào" ] containsObject:q]) {
+    [self line:@"Chào mày! Đang ở chế độ Local. Gõ “thống kê” để xem main.m hoặc chọn Local ▾ để kết "
+               @"nối AI."
+          user:NO];
+    return;
+  }
   if ([q isEqual:@"build"] || [q isEqual:@"build ipa"]) {
     [self buildIPA];
     return;
@@ -468,6 +593,7 @@
                                           self.tabs.selectedSegmentIndex = 0;
                                           [self switchTab];
                                           self.prompt.text = all[name];
+                                          [self resizeDraft];
                                           [self.prompt becomeFirstResponder];
                                         }]];
   for (NSString *item in @[ @"main.m", @"Log" ])
@@ -499,6 +625,7 @@
                                                                     stringWithFormat:@"%@\n%@:\n%@",
                                                                                      self.prompt.text,
                                                                                      item, text];
+                                                                [self resizeDraft];
                                                               }]];
                           [self display:b];
                         }]];
