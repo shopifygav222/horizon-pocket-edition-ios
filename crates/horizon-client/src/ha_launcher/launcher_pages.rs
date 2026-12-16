@@ -44,6 +44,7 @@ fn live_colors(light: bool) -> Option<(u32, u32)> {
 #[cfg(target_os = "ios")]
 struct LiveUi {
     colors: [(u32, u32); 2],
+    responsive: Option<horizon_mod_package::live_layout::Margin>,
     radius: Option<u8>,
     margin: Option<u8>,
     slide: Option<u8>,
@@ -64,6 +65,7 @@ fn live_ui() -> Option<&'static LiveUi> {
     #[serde(deny_unknown_fields)]
     struct Theme {
         version: u8,
+        margin_wasm: Option<Vec<u8>>,
         light: Palette,
         dark: Palette,
         radius: Option<u8>,
@@ -98,6 +100,7 @@ fn live_ui() -> Option<&'static LiveUi> {
         }
         Some(LiveUi {
             colors: [pair(&theme.dark)?, pair(&theme.light)?],
+            responsive: theme.margin_wasm.as_deref().and_then(horizon_mod_package::live_layout::Margin::parse),
             backgrounds: [theme.dark.background.as_deref().and_then(rgb),
                           theme.light.background.as_deref().and_then(rgb)],
             radius: theme.radius,
@@ -1563,8 +1566,9 @@ impl Launcher {
         } else {
             let margin = 22.0;
             #[cfg(target_os = "ios")]
-            let margin = live_ui().and_then(|v| v.margin)
-                .map_or(margin, |m| f32::from(m.clamp(10, 22)));
+            let margin = live_ui().and_then(|v| {
+                v.responsive.as_ref().and_then(|p| p.run(w as i32)).or_else(|| v.margin.map(i32::from))
+            }).map_or(margin, |m| m.clamp(10, 22) as f32);
             (sidebar_w + margin, (w - sidebar_w - 2. * margin).max(160.))
         };
         let compact = content_w < 430.0;
