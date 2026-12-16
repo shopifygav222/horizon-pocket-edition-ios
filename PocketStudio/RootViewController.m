@@ -99,7 +99,7 @@
       [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"puzzlepiece.extension"]
                                        style:0
                                       target:self
-                                      action:@selector(showSkills)];
+                                      action:@selector(guide)];
   self.chat = [self makeChat];
   UIStackView *stack = [[UIStackView alloc]
       initWithArrangedSubviews:@[ self.tabs, self.chat, bar, self.editor, self.console ]];
@@ -233,7 +233,7 @@
                     self.navigationItem.rightBarButtonItem.image =
                         [UIImage systemImageNamed:i == 2 ? @"cloud" : @"puzzlepiece.extension"];
                     self.navigationItem.rightBarButtonItem.action =
-                        i == 2 ? @selector(actions) : @selector(showSkills);
+                        i == 2 ? @selector(actions) : @selector(guide);
                   }
                   completion:nil];
 }
@@ -280,7 +280,7 @@
   self.send.tintColor = UIColor.blackColor;
   self.send.layer.cornerRadius = 17;
   UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[
-    [self button:@"＋ Skills" action:@selector(showSkills)], self.model, [UIView new],
+    [self button:@"＋ Menu" action:@selector(guide)], self.model, [UIView new],
     [self button:@"⌄" action:@selector(hideKeys)], self.send
   ]];
   row.spacing = 14;
@@ -316,11 +316,11 @@
 }
 - (UIView *)welcome {
   UIView *bg = [UIView new];
-  UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Icon60"]];
-  logo.layer.cornerRadius = 15;
+  UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Guide.jpg"]];
+  logo.contentMode = UIViewContentModeScaleAspectFit;
   logo.clipsToBounds = YES;
-  [logo.widthAnchor constraintEqualToConstant:54].active = YES;
-  [logo.heightAnchor constraintEqualToConstant:54].active = YES;
+  [logo.widthAnchor constraintEqualToConstant:170].active = YES;
+  [logo.heightAnchor constraintEqualToConstant:92].active = YES;
   UILabel *title = [UILabel new];
   title.text = @"Hôm nay mình làm gì?";
   title.font = [UIFont boldSystemFontOfSize:24];
@@ -328,15 +328,13 @@
   items.axis = UILayoutConstraintAxisVertical;
   items.alignment = UIStackViewAlignmentCenter;
   items.spacing = 15;
-  for (NSString *name in @[ @"Mở trình soạn thảo", @"Khám phá Skills", @"Kết nối AI" ]) {
+  for (NSString *name in @[ @"Agent trên máy", @"Hướng dẫn & cài Skills", @"Kết nối AI" ]) {
     UIButton *button = [self button:name action:@selector(shortcut:)];
     button.tag = items.arrangedSubviews.count;
     UIButtonConfiguration *config = [UIButtonConfiguration tintedButtonConfiguration];
     config.title = name;
     config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    config.image =
-        [UIImage systemImageNamed:@[ @"chevron.left.forwardslash.chevron.right", @"sparkles",
-                                     @"bolt" ][button.tag - 2]];
+    config.image = [UIImage systemImageNamed:@[ @"cpu", @"sparkles", @"bolt" ][button.tag - 2]];
     config.imagePadding = 9;
     button.configuration = config;
     [items addArrangedSubview:button];
@@ -351,10 +349,9 @@
 }
 - (void)shortcut:(UIButton *)button {
   if (button.tag == 2) {
-    self.tabs.selectedSegmentIndex = 1;
-    [self switchTab];
+    [self agent];
   } else if (button.tag == 3)
-    [self showSkills];
+    [self guide];
   else
     [self configure];
 }
@@ -486,6 +483,22 @@
     return;
   }
   NSString *q = s.lowercaseString;
+  if ([q isEqual:@"agent"]) {
+    [self agent];
+    return;
+  }
+  if ([@[ @"kiểm tra", @"kiểm tra code", @"kiểm tra main.m" ] containsObject:q]) {
+    [self plan:10];
+    return;
+  }
+  if ([q isEqual:@"sao lưu"]) {
+    [self plan:11];
+    return;
+  }
+  if ([q isEqual:@"sao lưu và build"]) {
+    [self plan:12];
+    return;
+  }
   if ([@[ @"hi", @"hello", @"chào", @"xin chào" ] containsObject:q]) {
     [self line:@"Chào mày! Đang ở chế độ Local. Gõ “thống kê” để xem main.m hoặc chọn Local ▾ để kết "
                @"nối AI."
@@ -514,7 +527,7 @@
           user:NO];
     return;
   }
-  [self line:@"Local chỉ nhận: lưu, build, actions, thống kê. Chọn AI để chat tự do." user:NO];
+  [self line:@"Gõ “agent” để chọn tác vụ hoặc “kiểm tra code”. Chọn Local ▾ để chat bằng AI." user:NO];
 }
 // Never forward bearer credentials through redirects.
 - (void)URLSession:(NSURLSession *)session
@@ -575,6 +588,204 @@
           [self line:result user:NO];
         }];
 }
+- (void)guide {
+  [self cards:NO];
+}
+- (void)agent {
+  [self cards:YES];
+}
+- (void)cards:(BOOL)agent {
+  [self hideKeys];
+  UIViewController *sheet = [UIViewController new];
+  sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+  sheet.view.backgroundColor = self.view.backgroundColor;
+  sheet.sheetPresentationController.prefersGrabberVisible = YES;
+  UIScrollView *scroll = [UIScrollView new];
+  scroll.translatesAutoresizingMaskIntoConstraints = NO;
+  [sheet.view addSubview:scroll];
+  UIStackView *list = [UIStackView new];
+  list.axis = UILayoutConstraintAxisVertical;
+  list.spacing = 12;
+  list.translatesAutoresizingMaskIntoConstraints = NO;
+  [scroll addSubview:list];
+  UILayoutGuide *safe = sheet.view.safeAreaLayoutGuide, *content = scroll.contentLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[
+    [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+    [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+    [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+    [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+    [list.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32],
+    [list.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
+    [list.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16],
+    [list.topAnchor constraintEqualToAnchor:content.topAnchor constant:24],
+    [list.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-18]
+  ]];
+  UIImageView *art = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"Guide.jpg"]];
+  art.contentMode = UIViewContentModeScaleAspectFit;
+  [art.heightAnchor constraintEqualToConstant:118].active = YES;
+  [list addArrangedSubview:art];
+  UILabel *header = [UILabel new];
+  header.text = agent ? @"Agent trên máy" : @"Bắt đầu với Horizon";
+  header.font = [UIFont boldSystemFontOfSize:23];
+  header.textAlignment = NSTextAlignmentCenter;
+  [list addArrangedSubview:header];
+  NSArray *rows=agent?@[
+ @[@"doc.text.magnifyingglass",@"Kiểm tra main.m",@"Đếm dòng, tìm TODO và kiểm tra điểm vào. Không gửi mạng."],
+ @[@"externaldrive.badge.plus",@"Sao lưu bản nháp",@"Tạo bản .m riêng, không ghi đè main.m."],
+ @[@"hammer.fill",@"Sao lưu → Lưu → Build IPA",@"Xem kế hoạch trước khi chạy Python và Clang."],
+ @[@"square.and.arrow.up",@"Chia sẻ bản sao",@"Chọn nơi lưu file .m, không cần compiler."]]:@[
+ @[@"cpu",@"Agent · miễn phí",@"Chọn kiểm tra, sao lưu hoặc build trên máy. Không cần API."],
+ @[@"shippingbox.fill",@"Cài gói Developer",@"Một chạm thêm 3 mẫu: UIKit, RAM và Kiểm thử. Không cần JSON."],
+ @[@"puzzlepiece.extension.fill",@"Dùng Skills",@"Chọn mẫu → đính kèm main.m hoặc Log → xem lại → gửi bằng AI."],
+ @[@"doc.on.clipboard",@"Nhập gói từ clipboard",@"Copy JSON dạng {\"Tên\":\"Prompt\"} rồi bấm đây. Trùng tên sẽ thay thế."],
+ @[@"sparkles",@"Kết nối AI",@"Nhập URL Chat Completions, model và khóa của nhà cung cấp. Có thể tính phí."],
+ @[@"icloud.and.arrow.up",@"GitHub Actions",@"Chọn repo, workflow và nhánh đã push. Xem lại trước khi chạy CI."]];
+  NSInteger n = 0;
+  for (NSArray *row in rows) {
+    UIButton *b = [self button:row[1] action:@selector(pickCard:)];
+    b.tag = (agent ? 10 : 0) + n++;
+    UIButtonConfiguration *c = [UIButtonConfiguration tintedButtonConfiguration];
+    c.title = row[1];
+    c.subtitle = row[2];
+    c.titleAlignment = UIButtonConfigurationTitleAlignmentLeading;
+    c.subtitleLineBreakMode = NSLineBreakByWordWrapping;
+    c.titlePadding = 5;
+    c.image = [UIImage systemImageNamed:row[0]
+                      withConfiguration:[UIImageSymbolConfiguration
+                                            configurationWithPointSize:23
+                                                                weight:UIImageSymbolWeightMedium]];
+    c.imagePadding = 15;
+    c.contentInsets = NSDirectionalEdgeInsetsMake(15, 14, 15, 14);
+    c.baseForegroundColor = @[
+      self.view.tintColor, UIColor.systemMintColor, UIColor.systemCyanColor, UIColor.systemOrangeColor
+    ][b.tag % 4];
+    b.configuration = c;
+    b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    [list addArrangedSubview:b];
+  }
+  UIButton *close = [self button:@"Đóng" action:@selector(pickCard:)];
+  close.tag = 99;
+  [list addArrangedSubview:close];
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)pickCard:(UIButton *)button {
+  NSInteger choice = button.tag;
+  [self
+      dismissViewControllerAnimated:YES
+                         completion:^{
+                           switch (choice) {
+                           case 0:
+                             [self agent];
+                             break;
+                           case 1: {
+                             NSMutableDictionary *pack = [@{
+                               @"UIKit" : @"Kiểm tra Auto Layout và Dynamic Type của code sau.",
+                               @"RAM" : @"Tìm retain cycle và điểm cấp phát bộ nhớ lớn trong code sau.",
+                               @"Kiểm thử" : @"Viết các bước kiểm thử cho chức năng sau trên iOS 16."
+                             } mutableCopy];
+                             for (NSString *name in self.skills)
+                               [pack removeObjectForKey:name];
+                             if (pack.count)
+                               [self addPack:pack];
+                             else
+                               [self notice:@"Các tên skill đã có. Chọn Dùng Skills."];
+                             break;
+                           }
+                           case 2:
+                             [self showSkills];
+                             break;
+                           case 3:
+                             [self install];
+                             break;
+                           case 4:
+                             [self configure];
+                             break;
+                           case 5:
+                             [self actions];
+                             break;
+                           case 10:
+                           case 11:
+                           case 12:
+                           case 13:
+                             [self plan:choice];
+                             break;
+                           default:
+                             break;
+                           }
+                         }];
+}
+- (void)plan:(NSInteger)choice {
+  if (!self.buildButton.enabled) {
+    [self notice:@"Đợi build kết thúc."];
+    return;
+  }
+  NSString *source = self.editor.text;
+  self.tabs.selectedSegmentIndex = 0;
+  [self switchTab];
+  if (choice == 10) {
+    NSUInteger lines = [source componentsSeparatedByString:@"\n"].count,
+               todo = [source componentsSeparatedByString:@"TODO"].count - 1;
+    [self line:[NSString
+                   stringWithFormat:
+                       @"Kiểm tra nhanh · %lu dòng · %lu TODO\n%@\n%@\nChỉ dò văn bản, chưa compile.",
+                       (unsigned long)lines, (unsigned long)todo,
+                       [source containsString:@"UIApplicationMain"] ? @"✓ Có UIApplicationMain"
+                                                                    : @"Không thấy UIApplicationMain",
+                       [source containsString:@"UIKit/"] ? @"✓ Có UIKit" : @"Không thấy UIKit/"]
+          user:NO];
+    return;
+  }
+  BOOL build = choice == 12;
+  UIAlertController *a = [UIAlertController
+      alertControllerWithTitle:@"Kế hoạch · Local"
+                       message:
+                           build ? @"1. Sao lưu bản nháp và main.m cũ.\n2. Ghi bản nháp vào main.m.\n3. "
+                                   @"Build PocketDemo.ipa trên máy. Nếu lỗi, bản sao vẫn còn."
+                                 : (choice == 13 ? @"Tạo bản sao .m trong Documents rồi mở bảng chia sẻ."
+                                                 : @"Lưu bản nháp thành file .m mới trong Documents. "
+                                                   @"Không sửa main.m.")
+                preferredStyle:1];
+  [a addAction:[UIAlertAction
+                   actionWithTitle:@"Thực hiện"
+                             style:0
+                           handler:^(UIAlertAction *x) {
+                             NSString *name =
+                                 [NSString stringWithFormat:@"Draft-%@.m", NSUUID.UUID.UUIDString];
+                             NSString *path = [self path:name];
+                             NSError *error = nil;
+                             if (![source writeToFile:path
+                                           atomically:YES
+                                             encoding:NSUTF8StringEncoding
+                                                error:&error]) {
+                               [self line:error.localizedDescription ?: @"Không thể sao lưu" user:NO];
+                               return;
+                             }
+                             [self line:[@"✓ Đã lưu " stringByAppendingString:name] user:NO];
+                             if (build) {
+                               NSFileManager *fm = NSFileManager.defaultManager;
+                               NSString *old = [self path:@"main.m"];
+                               if ([fm fileExistsAtPath:old] &&
+                                   ![fm copyItemAtPath:old
+                                                toPath:[self path:[@"Before-"
+                                                                      stringByAppendingString:name]]
+                                                 error:&error]) {
+                                 [self line:error.localizedDescription ?: @"Không sao lưu được main.m"
+                                       user:NO];
+                                 return;
+                               }
+                               [self buildIPA];
+                             }
+                             if (choice == 13) {
+                               UIActivityViewController *share = [[UIActivityViewController alloc]
+                                   initWithActivityItems:@[ [NSURL fileURLWithPath:path] ]
+                                   applicationActivities:nil];
+                               share.popoverPresentationController.sourceView = self.view;
+                               [self presentViewController:share animated:YES completion:nil];
+                             }
+                           }]];
+  [self display:a];
+}
+
 - (void)showSkills {
   UIAlertController *a =
       [UIAlertController alertControllerWithTitle:@"Skills & Plugins"
@@ -648,6 +859,9 @@
   NSData *d = [UIPasteboard.generalPasteboard.string dataUsingEncoding:NSUTF8StringEncoding];
   id pack = d.length && d.length < 32768 ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil]
                                          : nil;
+  [self addPack:pack];
+}
+- (void)addPack:(id)pack {
   if (![pack isKindOfClass:NSDictionary.class] || ![pack count]) {
     [self notice:@"Cần JSON: {\"Tên skill\":\"Prompt\"} dưới 32 KB"];
     return;
@@ -667,7 +881,7 @@
   }
   self.skills = next;
   [NSUserDefaults.standardUserDefaults setObject:next forKey:@"skills"];
-  [self notice:@"Đã cài vào + Skills."];
+  [self notice:@"Đã cài! Mở ＋ Menu → Dùng Skills."];
 }
 - (void)actions {
   UIAlertController *a = [UIAlertController

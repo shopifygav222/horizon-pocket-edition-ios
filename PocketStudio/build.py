@@ -2,7 +2,7 @@ import os, sys, shutil, subprocess, tempfile, plistlib, zipfile, struct
 from pathlib import Path
 
 
-def build(work, sdks, icons=None):
+def build(work, sdks, icons=None, guide=None):
     # Luros sets a project-specific PATH. Python may come from another toolchain.
     env = os.environ.copy()
     for key in ('CPATH','C_INCLUDE_PATH','CPLUS_INCLUDE_PATH','OBJC_INCLUDE_PATH','LIBRARY_PATH','DEVELOPER_DIR'):
@@ -41,8 +41,9 @@ def build(work, sdks, icons=None):
         exe = app/name
         plist = dict(CFBundleExecutable=exe.name, CFBundleIdentifier='vn.starling.pocketdemo', CFBundleName=exe.name, CFBundleDisplayName='Pocket Demo', CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0', MinimumOSVersion='16.0', UIDeviceFamily=[1], UILaunchScreen={}, LSRequiresIPhoneOS=True, CFBundleSupportedPlatforms=['iPhoneOS'])
         if icons:
+            if guide: (app/'Guide.jpg').write_bytes(guide)
             plist.update(CFBundleIdentifier='vn.starling.horizonstudio', CFBundleDisplayName='Horizon Studio',
-                         CFBundleShortVersionString='0.3.2', CFBundleIcons={'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon60']}})
+                         CFBundleShortVersionString='0.4.0', CFBundleIcons={'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon60']}})
             for scale, data in icons.items():
                 (app/f'Icon60@{scale}x.png').write_bytes(data)
         (app/'Info.plist').write_bytes(plistlib.dumps(plist))

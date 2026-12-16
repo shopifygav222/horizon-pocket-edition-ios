@@ -24,7 +24,7 @@ def main():
             constants = ''.join('static NSString *const '+key+' = @'+json.dumps(value,ensure_ascii=False)+';\n' for key,value in values.items())
             source = z.read('RootViewController.m').decode().replace('#import "RootViewController.h"', '#import <UIKit/UIKit.h>\n@interface RootViewController : UIViewController @end').replace('#import "StudioData.h"', constants)
             (work/'main.m').write_text(source+'\n'+z.read('Launch.txt').decode())
-            build.build(work,data/'SDKs',{2:z.read('Icon120.png'),3:z.read('Icon180.png')})
+            build.build(work,data/'SDKs',{2:z.read('Icon120.png'),3:z.read('Icon180.png')},z.read('Guide.jpg'))
             (work/'HorizonStudio.ipa').replace(project/'HorizonStudio.ipa')
             print(project/'HorizonStudio.ipa')
         return
