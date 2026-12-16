@@ -13,6 +13,8 @@
 
 @interface RootViewController () <NSURLSessionTaskDelegate, UITextViewDelegate, UITableViewDataSource,
                                   UISearchBarDelegate, UIDocumentPickerDelegate>
+@property(nonatomic, strong) UILabel *previewLabel;
+@property(nonatomic, strong) NSLayoutConstraint *previewHeight;
 @property(nonatomic, weak) UIStackView *commandList;
 @property(nonatomic, strong) CADisplayLink *link;
 @property(nonatomic) double startTime;
@@ -111,6 +113,8 @@
                                        style:0
                                       target:self
                                       action:@selector(guide)];
+  UIBarButtonItem *folder = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"] style:0 target:self action:@selector(projects)];
+  self.navigationItem.leftBarButtonItems = @[folder, self.navigationItem.leftBarButtonItem];
   self.chat = [self makeChat];
   // Pin the chrome independently. Hidden pages retain their geometry during transitions.
   UILayoutGuide *g = self.view.safeAreaLayoutGuide;
@@ -128,7 +132,7 @@
     [bar.topAnchor constraintEqualToAnchor:self.tabs.bottomAnchor constant:4],
     [bar.heightAnchor constraintEqualToConstant:44]
   ]];
-  for (UIView *page in @[ self.chat, self.editor, self.console ]) {
+  for (UIView *page in @[ self.chat, self.console ]) {
     NSLayoutYAxisAnchor *top = page == self.chat ? self.tabs.bottomAnchor : bar.bottomAnchor;
     NSLayoutConstraint *bottom =
         [page.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-4];
@@ -138,9 +142,105 @@
       [page.bottomAnchor constraintLessThanOrEqualToAnchor:g.bottomAnchor constant:-4]
     ]];
   }
+  self.previewLabel = [UILabel new];
+  self.previewLabel.textAlignment = NSTextAlignmentCenter;
+  self.previewLabel.numberOfLines = 3;
+  self.previewLabel.layer.cornerRadius = 14;
+  self.previewLabel.clipsToBounds = YES;
+  self.previewLabel.hidden = YES;
+  self.previewLabel.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.view addSubview:self.previewLabel];
+  self.previewHeight = [self.previewLabel.heightAnchor constraintEqualToConstant:0];
+  [NSLayoutConstraint activateConstraints:@[self.previewHeight,
+    [self.previewLabel.leadingAnchor constraintEqualToAnchor:self.editor.leadingAnchor],
+    [self.previewLabel.trailingAnchor constraintEqualToAnchor:self.editor.trailingAnchor],
+    [self.previewLabel.topAnchor constraintEqualToAnchor:bar.bottomAnchor constant:4]]];
+  NSLayoutConstraint *keyboard = [self.editor.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-4];
+  keyboard.priority = 999;
+  [NSLayoutConstraint activateConstraints:@[keyboard,
+    [self.editor.bottomAnchor constraintLessThanOrEqualToAnchor:g.bottomAnchor constant:-4],
+    [self.editor.topAnchor constraintEqualToAnchor:self.previewLabel.bottomAnchor constant:6]]];
   bar.hidden = YES;
   self.editor.hidden = YES;
   self.console.hidden = YES;
+}
+- (void)projects {
+  [self hideKeys];
+  if (!self.buildButton.enabled || ![self writeSource]) {
+    [self notice:@"Chờ build xong và kiểm tra main.m đã lưu."];
+    return;
+  }
+  NSString *base = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/vn.starling.studio"];
+  NSString *root = [base stringByAppendingPathComponent:@"Projects"];
+  NSFileManager *fm = NSFileManager.defaultManager;
+  UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Workspace"
+      message:@"Mỗi dự án có main.m riêng. App mẫu dùng chung ID PocketDemo."
+      preferredStyle:UIAlertControllerStyleActionSheet];
+  void (^open)(NSString *, NSString *) = ^(NSString *dir, NSString *title) {
+    NSError *error = nil;
+    NSString *code = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:@"main.m"]
+                                            encoding:NSUTF8StringEncoding error:&error];
+    if (!code) { [self notice:error.localizedDescription]; return; }
+    self.work = dir;
+    self.title = title;
+    self.editor.text = code;
+    [self.editor.undoManager removeAllActions];
+    self.console.text = @"main.m  ·  Objective-C / arm64";
+    self.shareButton.enabled = NO;
+    self.tabs.selectedSegmentIndex = 1;
+    [self switchTab];
+  };
+  [a addAction:[UIAlertAction actionWithTitle:@"＋ Tạo app UIKit" style:0 handler:^(UIAlertAction *action) {
+    UIAlertController *newApp = [UIAlertController alertControllerWithTitle:@"Dự án mới"
+        message:@"Tên 1–32 ký tự · chữ, số, dấu cách, - hoặc _" preferredStyle:1];
+    [newApp addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = @"My App"; }];
+    [newApp addAction:[UIAlertAction actionWithTitle:@"Tạo" style:0 handler:^(UIAlertAction *create) {
+      NSString *name = [newApp.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+      NSMutableCharacterSet *allowed = [NSCharacterSet.alphanumericCharacterSet mutableCopy];
+      [allowed addCharactersInString:@" -_"];
+      if (!name.length || name.length > 32 || [name rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) {
+        [self notice:@"Tên dự án không hợp lệ."]; return;
+      }
+      NSString *dir = [root stringByAppendingPathComponent:name];
+      NSError *err = nil;
+      if (![fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:&err] ||
+          ![fm createDirectoryAtPath:dir withIntermediateDirectories:NO attributes:nil error:&err] ||
+          ![StudioSample writeToFile:[dir stringByAppendingPathComponent:@"main.m"] atomically:YES encoding:NSUTF8StringEncoding error:&err]) {
+        [self notice:err.localizedDescription]; return;
+      }
+      open(dir, name);
+    }]];
+    [self display:newApp];
+  }]];
+  [a addAction:[UIAlertAction actionWithTitle:@"Dự án gốc" style:0 handler:^(UIAlertAction *action) { open(base, @"Studio"); }]];
+  for (NSString *name in [[fm contentsOfDirectoryAtPath:root error:nil] sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
+    NSString *dir = [root stringByAppendingPathComponent:name];
+    if ([fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"main.m"]])
+      [a addAction:[UIAlertAction actionWithTitle:name style:0 handler:^(UIAlertAction *action) { open(dir, name); }]];
+  }
+  [self display:a];
+}
+- (void)preview {
+  self.previewLabel.hidden = !self.previewLabel.hidden;
+  self.previewHeight.constant = self.previewLabel.hidden ? 0 : 88;
+  [self renderSample];
+  [UIView animateWithDuration:.2 animations:^{ [self.view layoutIfNeeded]; }];
+}
+- (void)renderSample {
+  if (self.previewLabel.hidden) return;
+  NSString *code = self.editor.text;
+  NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"label\\.text\\s*=\\s*@\"([^\"\\n]*)\"" options:0 error:nil];
+  NSTextCheckingResult *m = [re firstMatchInString:code options:0 range:NSMakeRange(0, code.length)];
+  self.previewLabel.text = m ? [code substringWithRange:[m rangeAtIndex:1]] : @"Preview mẫu UIKit · cần label.text = @\"Hello\";";
+  NSDictionary *colors = @{@"systemMintColor":UIColor.systemMintColor, @"systemBlueColor":UIColor.systemBlueColor,
+      @"systemPurpleColor":UIColor.systemPurpleColor, @"whiteColor":UIColor.whiteColor, @"blackColor":UIColor.blackColor,
+      @"systemOrangeColor":UIColor.systemOrangeColor, @"systemPinkColor":UIColor.systemPinkColor};
+  self.previewLabel.backgroundColor = UIColor.systemBackgroundColor;
+  self.previewLabel.textColor = UIColor.labelColor;
+  for (NSString *name in colors) {
+    if ([code containsString:[@"label.backgroundColor = UIColor." stringByAppendingString:name]]) self.previewLabel.backgroundColor = colors[name];
+    if ([code containsString:[@"label.textColor = UIColor." stringByAppendingString:name]]) self.previewLabel.textColor = colors[name];
+  }
 }
 - (void)hideKeys {
   [self.view endEditing:YES];
@@ -242,6 +342,7 @@
     return;
   }
   self.shareButton.enabled = NO;
+  [self renderSample];
 }
 - (void)resizeDraft {
   self.hint.hidden = self.prompt.text.length > 0;
@@ -252,6 +353,8 @@
 - (void)switchTab {
   [self hideKeys];
   NSInteger i = self.tabs.selectedSegmentIndex;
+  self.previewLabel.hidden = YES;
+  self.previewHeight.constant = 0;
   [UIView transitionWithView:self.view
                     duration:.18
                      options:UIViewAnimationOptionTransitionCrossDissolve
@@ -261,9 +364,9 @@
                     self.editor.hidden = i != 1;
                     self.console.hidden = i != 2;
                     self.navigationItem.rightBarButtonItem.image =
-                        [UIImage systemImageNamed:i == 2 ? @"cloud" : @"puzzlepiece.extension"];
+                        [UIImage systemImageNamed:i == 2 ? @"cloud" : i == 1 ? @"eye" : @"puzzlepiece.extension"];
                     self.navigationItem.rightBarButtonItem.action =
-                        i == 2 ? @selector(actions) : @selector(guide);
+                        i == 2 ? @selector(actions) : i == 1 ? @selector(preview) : @selector(guide);
                   }
                   completion:nil];
 }
@@ -1091,7 +1194,7 @@
         completionHandler:nil];
     break;
   case 23:
-    UIPasteboard.generalPasteboard.string = @"python3 -I Horizon052.zip starling";
+    UIPasteboard.generalPasteboard.string = @"python3 -I Horizon060.zip starling";
     [self line:@"Đã chép lệnh. Dán ở PocketStudio $ trong Luros. Cần ZIP horizon-pe-trollstore-312.zip "
                @"tại đó hoặc gh đã đăng nhập. Mở Starling-312.ipa bằng TrollStore."
           user:NO];
@@ -1235,13 +1338,13 @@
   for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
     [hex appendFormat:@"%02x", hash[i]];
   NSString *cmd = [NSString
-      stringWithFormat:@"STUDIO_CLANG=\"$(command -v clang)\" python3 -I Horizon052.zip bridge %@ '%@'",
+      stringWithFormat:@"STUDIO_CLANG=\"$(command -v clang)\" python3 -I Horizon060.zip bridge %@ '%@'",
                        hex, [d base64EncodedStringWithOptions:0]];
   UIAlertController *a = [UIAlertController
       alertControllerWithTitle:@"Build qua Luros Terminal"
                        message:[NSString stringWithFormat:
                                              @"1. Sao chép lệnh kèm main.m (%lu byte).\n2. Dán tại "
-                                             @"PocketStudio $ có Horizon052.zip và nhấn Enter.\n3. Xem "
+                                             @"PocketStudio $ có Horizon060.zip và nhấn Enter.\n3. Xem "
                                              @"log và IPA ở thư mục Bridge- mới.\n\nMã nguồn có thể lưu "
                                              @"trong lịch sử Terminal. Không dùng với dữ liệu bí mật.",
                                              (unsigned long)d.length]
