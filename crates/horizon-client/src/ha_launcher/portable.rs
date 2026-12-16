@@ -4,6 +4,61 @@ use std::{fs, io::Read, path::Path};
 
 use crate::extras::local;
 
+pub(crate) fn portable_mod(home: &std::path::Path, source: &std::path::Path) -> u8 {
+    use horizon_mod_package::Package;
+    use std::{fs, io::Read};
+    // The Files inbox and the launcher picker can run on separate workers.
+    static IMPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = IMPORT.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = home.join("horizon-mods");
+    let stage = dir.join(".portable-import.part");
+    if fs::create_dir_all(&dir).is_err() { return 4; }
+    let _ = fs::remove_file(&stage);
+    let install = || -> Option<u8> {
+        let mut file = fs::File::create_new(&stage).ok()?;
+        let mut input = fs::File::open(source).ok()?.take((32 << 20) + 1);
+        if std::io::copy(&mut input, &mut file).ok()? > 32 << 20 { return None; }
+        drop(file);
+        match diamond(&stage, home) {
+            Ok(true) => return Some(10),
+            Err(_) => return Some(6),
+            Ok(false) => {}
+        }
+        prepare(&stage).ok()?;
+        if let Ok(package) = Package::read(&stage)
+            && !package.is_native()
+        {
+            // The desktop wasm host is not linked by the iOS game.
+            if package.manifest.wasm.is_some() { return Some(9); }
+            let id = validate_content(&stage).ok()?;
+            let destination = dir.join(format!("{id}.hmod"));
+            if destination.parent() != Some(dir.as_path()) { return None; }
+            if destination.exists() || horizon_mod_package::find(&dir).iter().any(|other| {
+                Package::read(other).is_ok_and(|existing| existing.manifest.id == id)
+            }) { return Some(7); }
+            fs::rename(&stage, &destination).ok()?;
+            return Some(if enable_content(&destination).unwrap_or(false) {12} else {5});
+        }
+        // A native archive can select an exact signed-in implementation, never
+        // supply an executable. Do not enable an unrelated version by id alone.
+        match native_file(&stage,home) {
+            Ok(Some(status)) => return Some(status),
+            Err(_) => return Some(6),
+            Ok(None) => {}
+        }
+        if crate::mobs::punchy_motion::valid_archive(&stage) && import_motion(home,&stage,false) {
+            return Some(3);
+        }
+        if crate::mobs::spa::valid_archive(&stage) && import_motion(home,&stage,true) {
+            return Some(2);
+        }
+        Some(6)
+    };
+    let status = install().unwrap_or(4);
+    let _ = fs::remove_file(stage);
+    status
+}
+
 pub(super) const LOCAL_TOOLS: &[(u32,&str,&str)] = &[
     (local::COORDS_HUD,"Tọa độ XYZ","Coordinates"), (local::DAY_CLOCK,"Ngày và giờ trong game","Day clock"),
     (local::FPS_HUD,"Bộ đếm FPS","FPS counter"), (local::WAYMAP,"Bản đồ nhỏ","Minimap"),

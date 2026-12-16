@@ -14,7 +14,7 @@
   UIFileSharingEnabled and LSSupportsOpeningDocumentsInPlace put the game folder (the app's Documents:
   worlds, packs, mods, options, logs) in the Files app as "Starling iOS", where Android's shared storage has
   its Starling folder. The document types are what Starling's Android app opens: its own .starling files,
-  Horizon's mods (.hmod, .hnmod), Bedrock packs and worlds, zips (packs, worlds, prepared resources) and
+  Horizon's mods (.hmod, .hnmod, .dmod), Bedrock packs and worlds, zips (packs, worlds, prepared resources) and
   PNG skins; each goes to the import inbox (crates/horizon-client/src/import.rs).
 -->
 <plist version="1.0">
@@ -69,6 +69,7 @@
 				<string>io.github.juanluci.starling.content</string>
 				<string>dev.horizon.mod</string>
 				<string>dev.horizon.native-mod</string>
+				<string>dev.horizon.diamond-mod</string>
 				<string>com.mojang.minecraft.bedrock</string>
 			</array>
 		</dict>
@@ -140,6 +141,24 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>hnmod</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>dev.horizon.diamond-mod</string>
+			<key>UTTypeDescription</key>
+			<string>Diamond mod</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.zip-archive</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>dmod</string>
 				</array>
 			</dict>
 		</dict>

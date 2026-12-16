@@ -168,6 +168,24 @@ pub struct Installed {
 
 /// Put the file `name` (at `path`) where the game finds it.
 pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, String> {
+    #[cfg(target_os = "ios")]
+    if Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+        ["hmod", "hnmod", "dmod"].iter().any(|e| ext.eq_ignore_ascii_case(e))
+    }) {
+        let message = match crate::ha_launcher::portable::portable_mod(&places.game, path) {
+            2 | 3 => "Animation imported. Restart to apply.",
+            5 => "Content installed. Review permissions in Mods.",
+            8 => "Bundled mod enabled. Press Play.",
+            10 => "Mouse Tweaks enabled. Press Play.",
+            11 => "iOS equivalent enabled. Press Play.",
+            12 => "Content enabled. Press Play.",
+            7 => return Err(format!("{name}: already installed; remove the old version first")),
+            9 => return Err(format!("{name}: desktop WASM is unsupported on iOS")),
+            6 => return Err(format!("{name}: no compatible iOS implementation")),
+            _ => return Err(format!("{name}: invalid archive, read error or over 32 MiB")),
+        };
+        return Ok(Installed { kind: Kind::Mod, message: message.into(), path: None });
+    }
     let (kind, prefix) = classify(path);
     let stem = Path::new(name)
         .file_stem()
