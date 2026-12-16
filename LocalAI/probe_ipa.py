@@ -112,6 +112,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 }
 @end
 @interface Room : UIViewController <UITextFieldDelegate, NSURLSessionTaskDelegate, PHPickerViewControllerDelegate, AVSpeechSynthesizerDelegate>
+@property(strong) UIView *drawerCover;
 @property(strong) CAGradientLayer *backdrop;
 @property(nonatomic,strong) AVAudioEngine *audio;
 @property(nonatomic,strong) SFSpeechRecognizer *recognizer;
@@ -345,7 +346,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 - (void)reset {
     if (self.voice) [self endVoice];
     ++generation;self.lastTurn=nil; [self.task cancel]; self.task=nil;self.context=[NSMutableArray array]; self.feed.text=@"";
-    [self line:@"HORIZON · 0.9" body:@"Voice: nghe lại sau khi trả lời. Nói “dừng” hoặc bấm Dừng. Thử “ghi nhớ tao thích câu trả lời ngắn”. Bộ nhớ giữ 4 sở thích mới nhất và đếm lượt dùng công cụ trên máy. Không ghi bí mật. Gõ /help để xem thêm."];
+    [self line:@"HORIZON · 0.9.1" body:@"Voice: nghe lại sau khi trả lời. Nói “dừng” hoặc bấm Dừng. Thử “ghi nhớ tao thích câu trả lời ngắn”. Bộ nhớ giữ 4 sở thích mới nhất và đếm lượt dùng công cụ trên máy. Không ghi bí mật. Gõ /help để xem thêm."];
 }
 - (void)changed {
     self.input.placeholder=self.mode.selectedSegmentIndex==0 ? @"Agent · /help" : self.mode.selectedSegmentIndex==2 ? @"Local · Qwen GGUF" : @"Chat · gửi tới API đã chọn";
@@ -377,6 +378,61 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     nav.modalPresentationStyle=UIModalPresentationFullScreen;
     [self presentViewController:nav animated:YES completion:nil];
 }
+- (void)edge:(UIScreenEdgePanGestureRecognizer *)gesture {
+    if (gesture.state==UIGestureRecognizerStateRecognized && [gesture translationInView:self.view].x>40) [self drawer];
+}
+- (void)hideDrawer {
+    UIView *cover=self.drawerCover;
+    if (!cover) return;
+    UIView *panel=cover.subviews.lastObject;
+    [UIView animateWithDuration:.2 animations:^{
+        panel.transform=CGAffineTransformMakeTranslation(-panel.bounds.size.width,0);cover.alpha=0;
+    } completion:^(BOOL finished){ [cover removeFromSuperview];self.drawerCover=nil; }];
+}
+- (void)drawerItem:(UIButton *)button {
+    [self hideDrawer];
+    switch (button.tag) {
+        case 0:[self reset];break;
+        case 1:[self memoryPanel];break;
+        case 2:[self help];break;
+        case 3:[self configure];break;
+        case 4:[self device];break;
+        case 5:[self settings];break;
+    }
+}
+- (void)drawer {
+    if (self.drawerCover || self.presentedViewController) return;
+    [self.view endEditing:YES];if (self.voice) [self endVoice];
+    UIView *cover=[[UIView alloc] initWithFrame:self.view.bounds];self.drawerCover=cover;
+    cover.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    cover.accessibilityViewIsModal=YES;
+    UIButton *shade=[self button:@"" action:@selector(hideDrawer)];shade.frame=cover.bounds;
+    shade.autoresizingMask=cover.autoresizingMask;shade.backgroundColor=[UIColor colorWithWhite:0 alpha:.56];shade.accessibilityLabel=@"Đóng menu";
+    [cover addSubview:shade];[self.view addSubview:cover];
+    UIScrollView *panel=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,MIN(326,cover.bounds.size.width*.82),cover.bounds.size.height)];
+    panel.backgroundColor=[UIColor colorWithRed:.115 green:.11 blue:.135 alpha:1];panel.autoresizingMask=UIViewAutoresizingFlexibleHeight;
+    [cover addSubview:panel];
+    UISwipeGestureRecognizer *swipe=[[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(hideDrawer)];swipe.direction=UISwipeGestureRecognizerDirectionLeft;[panel addGestureRecognizer:swipe];
+    UILabel *title=[UILabel new];title.text=@"Horizon AI";title.font=[UIFont boldSystemFontOfSize:21];
+    UIStackView *header=[[UIStackView alloc] initWithArrangedSubviews:@[title,[self icon:@"xmark" label:@"Đóng" action:@selector(hideDrawer)]]];
+    UIStackView *list=[[UIStackView alloc] initWithArrangedSubviews:@[header]];list.axis=UILayoutConstraintAxisVertical;list.spacing=8;
+    NSArray *names=@[@"Cuộc trò chuyện mới",@"Ghi nhớ",@"Kỹ năng và lệnh",@"Nhà cung cấp API",@"Thông tin máy",@"Cài đặt"];
+    NSArray *icons=@[@"square.and.pencil",@"brain",@"bolt",@"network",@"iphone",@"gearshape"];
+    for (NSInteger i=0;i<6;i++) {
+        UIButton *b=[self button:[@"   " stringByAppendingString:names[i]] action:@selector(drawerItem:)];b.tag=i;
+        [b setImage:[UIImage systemImageNamed:icons[i]] forState:UIControlStateNormal];b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;
+        [b.heightAnchor constraintEqualToConstant:48].active=YES;[list addArrangedSubview:b];
+    }
+    UILabel *info=[UILabel new];info.numberOfLines=0;info.textColor=UIColor.secondaryLabelColor;info.font=[UIFont systemFontOfSize:13];
+    NSString *path=[NSBundle.mainBundle pathForResource:@"model" ofType:@"gguf"] ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/model.gguf"];
+    NSNumber *bytes=[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nullptr][NSFileSize];
+    info.text=[NSString stringWithFormat:@"%@\n\nGGUF · %@",[self profile],bytes ? [NSByteCountFormatter stringFromByteCount:bytes.longLongValue countStyle:NSByteCountFormatterCountStyleFile] : @"Chưa có model"];
+    [list addArrangedSubview:info];list.translatesAutoresizingMaskIntoConstraints=NO;[panel addSubview:list];
+    UILayoutGuide *g=panel.contentLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[[header.heightAnchor constraintEqualToConstant:48],[list.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:20],[list.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-20],[list.widthAnchor constraintEqualToAnchor:panel.frameLayoutGuide.widthAnchor constant:-40],[list.topAnchor constraintEqualToAnchor:g.topAnchor constant:16],[list.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-24]]];
+    panel.transform=CGAffineTransformMakeTranslation(-panel.bounds.size.width,0);cover.alpha=0;
+    [UIView animateWithDuration:.24 animations:^{panel.transform=CGAffineTransformIdentity;cover.alpha=1;}];
+}
 - (void)extras {
     if (self.voice) [self endVoice];
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Công cụ" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
@@ -405,7 +461,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     self.speaker=[AVSpeechSynthesizer new];self.speaker.delegate=self;
     self.mic=[self button:@"🎙 Voice" action:@selector(toggleVoice)];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background:) name:UIApplicationDidEnterBackgroundNotification object:nil];
-    UIStackView *top=[[UIStackView alloc] initWithArrangedSubviews:@[[self icon:@"line.3.horizontal" label:@"Công cụ" action:@selector(extras)],title,[self icon:@"gearshape" label:@"Cài đặt" action:@selector(settings)],[self icon:@"square.and.pencil" label:@"Chat mới" action:@selector(reset)]]];
+    UIStackView *top=[[UIStackView alloc] initWithArrangedSubviews:@[[self icon:@"line.3.horizontal" label:@"Menu" action:@selector(drawer)],title,[self icon:@"gearshape" label:@"Cài đặt" action:@selector(settings)],[self icon:@"square.and.pencil" label:@"Chat mới" action:@selector(reset)]]];
     self.status=[UILabel new];self.status.font=[UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightMedium];self.status.textColor=UIColor.systemMintColor;
     self.mode=[[UISegmentedControl alloc] initWithItems:@[@"Agent",@"API",@"Local"]];
     self.mode.selectedSegmentIndex=0;[self.mode addTarget:self action:@selector(changed) forControlEvents:UIControlEventValueChanged];
@@ -420,6 +476,8 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[top,self.status,self.feed,box]];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=4;stack.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:stack];
     UILayoutGuide *g=self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[[stack.topAnchor constraintEqualToAnchor:g.topAnchor],[stack.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:12],[stack.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],[stack.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8],[self.input.heightAnchor constraintEqualToConstant:44],[row.heightAnchor constraintEqualToConstant:44],[top.heightAnchor constraintEqualToConstant:44]]];
+    UIScreenEdgePanGestureRecognizer *edge=[[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(edge:)];
+    edge.edges=UIRectEdgeLeft;[self.view addGestureRecognizer:edge];
     [self changed];[self reset];
 }
 - (void)device {
@@ -848,7 +906,7 @@ def build():
         app.mkdir(parents=True)
         (work/'main.mm').write_text(SOURCE)
         shutil.copyfile(license,app/'llama-LICENSE.txt')
-        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,NSMicrophoneUsageDescription='Nghe lệnh Voice khi bạn bật micro.',NSSpeechRecognitionUsageDescription='Chuyển giọng nói tiếng Việt thành lệnh. Có thể cần máy chủ Apple.',CFBundleShortVersionString='0.9.0',CFBundleVersion='10',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
+        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,NSMicrophoneUsageDescription='Nghe lệnh Voice khi bạn bật micro.',NSSpeechRecognitionUsageDescription='Chuyển giọng nói tiếng Việt thành lệnh. Có thể cần máy chủ Apple.',CFBundleShortVersionString='0.9.1',CFBundleVersion='11',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
         result=subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks',*includes,'main.mm',*objs,'-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-framework','Speech','-framework','AVFoundation','-framework','AVFAudio','-framework','Vision','-framework','PhotosUI','-framework','ImageIO','-framework','CoreFoundation','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         Path('probe-build.log').write_bytes(result.stdout)
         if result.returncode:
