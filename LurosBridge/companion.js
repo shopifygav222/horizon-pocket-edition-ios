@@ -103,7 +103,7 @@
     "Chỉ đọc phiên bản từ GitHub · có mạng",
     "Lọc log đã chọn trong mục Starling",
     "Tạo bản sao Companion trên máy",
-    "Tìm công cụ lập trình trong PATH, không chạy chúng",
+    "Đọc PATH, gói dpkg và thư mục toolchain, không chạy compiler",
   ];
   const input = $("request"),
     start = $("start"),
@@ -311,7 +311,7 @@
       $("hint").textContent = "Lỗi gửi: " + String(e);
     }
   }
-  $("hint").textContent = "Local · 0.5.3";
+  $("hint").textContent = "Local · 0.5.4";
   function buildPlan() {
     if (busy) return;
     const text = input.value.trim();

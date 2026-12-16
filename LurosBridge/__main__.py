@@ -38,6 +38,51 @@ def extract(data, stage, version):
     check(manifest(stage)==version,'Sai phiên bản bên trong ZIP')
 
 
+def tools(root):
+    names = 'git curl tar clang clang-14 make ldid swift cargo rustc java gradle cmake ninja'.split()
+    print('Plugin Host · Python', platform.python_version())
+    found = {name: shutil.which(name) for name in names}
+    for name, path in found.items():
+        if path:
+            print(name, '·', re.sub(r'\.jbroot-[0-9a-fA-F]+', '.jbroot-…', path))
+    print('Ngoài PATH hoặc chưa có:', ', '.join(n for n in names if not found[n]) or '—')
+    print('\nGói đã cài · dpkg')
+    query = shutil.which('dpkg-query')
+    if query:
+        try:
+            result = subprocess.run([query, '-W', '-f=${Package}\t${Status}\t${Version}\n', *names, 'llvm-14', 'cmake-data', 'ninja-build'], capture_output=True, text=True, timeout=4)
+            rows = [row.split('\t') for row in result.stdout.splitlines()]
+            print('\n'.join(row[0]+' · '+row[2] for row in rows if len(row)==3 and row[1].endswith(' ok installed')) or 'Không đọc được gói phù hợp')
+        except (OSError, subprocess.SubprocessError) as exc:
+            print('Không đọc được dpkg:', exc)
+    else:
+        print('Không tìm thấy dpkg-query trong PATH')
+    print('\nLuros · tệp công cụ ngoài PATH')
+    prefixes = [parent for parent in root.parents if parent.name.startswith('.jbroot-')]
+    dirs = [(root/'Android','Android'), (root/'Toolchains','Luros')]
+    for prefix in prefixes + [Path('/var/jb'), Path('/')]:
+        dirs.append((prefix/'usr/lib/luros/toolchains','Toolchain'))
+        for folder in ['usr/bin','usr/local/bin','usr/lib/llvm-14/bin']:
+            for name in names:
+                file = prefix/folder/name
+                if not found[name] and file.is_file():
+                    dirs.append((file.parent,'Hệ thống '+folder))
+                    break
+    seen = set()
+    for base, label in dirs:
+        if not base.is_dir():
+            continue
+        for folder in [base] if label.startswith('Hệ thống') else [base, *base.glob('*/bin'), *base.glob('*/usr/bin'), *base.glob('*/*/bin'), *base.glob('*/*/*/bin'), base/'bin']:
+            if not folder.is_dir() or folder in seen:
+                continue
+            seen.add(folder)
+            for name in names:
+                file = folder/name
+                if not found[name] and file.is_file():
+                    print(label, '·', file.relative_to(base), '·', 'X' if os.access(file, os.X_OK) else 'chỉ thấy tệp')
+    print('X = có quyền thực thi. Chưa thử build hoặc chạy compiler.')
+
+
 def main(args):
     boot = sys.argv[0].endswith('.zip')
     target = Path('../../Plugins').resolve()/ID if boot else Path(__file__).absolute().parent
@@ -49,9 +94,7 @@ def main(args):
     store.mkdir(mode=0o700,exist_ok=True)
     action = args[0]
     if action=='tools':
-        print('PATH của Plugin Host · Python '+platform.python_version())
-        for tool in ['git','curl','tar','clang','make','swift','cargo','rustc','java','gradle','cmake','ninja']:
-            print(tool+': '+(shutil.which(tool) or 'Không thấy trong PATH'))
+        tools(root)
         return
     if action=='info':
         print(f'{platform.system()} {platform.release()} · {platform.machine()}\nPython {platform.python_version()} · Trống {shutil.disk_usage(root).free/2**30:.1f} GiB')
@@ -79,7 +122,7 @@ def main(args):
                     manifest(source);shutil.copytree(source,stage)
                 else:
                     if boot and action=='install':
-                        version='0.5.3';data=Path(sys.argv[0]).read_bytes()
+                        version='0.5.4';data=Path(sys.argv[0]).read_bytes()
                     else:
                         check(action=='update','Sai thao tác');version=args[1];data=download(version,args[2])
                     check(tuple(map(int,version.split('.')))>tuple(map(int,current.split('.'))),'Không phải bản mới')
