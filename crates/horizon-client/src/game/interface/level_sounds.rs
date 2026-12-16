@@ -150,6 +150,19 @@ impl Game<'_> {
         }
     }
 
+    // Keep platform attributes out of the Footsteps mixin target.
+    fn local_step_mix(&mut self, name: &str, volume: f32, pitch: f32) -> (f32, f32) {
+        #[cfg(target_os="ios")]
+        if name.ends_with(".step") && self.settings.extras.local_tools & horizon_client::extras::local::FOOTSTEPS != 0
+            && !(self.on("footsteps") && self.mods.native.built().iter().any(|m| m.id == "footsteps")) {
+            self.extras.right_step = !self.extras.right_step;
+            let beat = if self.extras.right_step {1.0} else {-1.0};
+            (volume * (1.0 + beat * 0.05),pitch * (1.0 - beat * 0.035))
+        } else { (volume, pitch) }
+        #[cfg(not(target_os = "ios"))]
+        { let _ = name; (volume, pitch) }
+    }
+
     /// `LocalPlayer.playSound`, including inherited step, fall and consume sounds.
     pub(super) fn play_client_player_sound(&mut self, name: &str, volume: f32, pitch: f32) {
         let Some(player) = self.player.as_ref() else {
@@ -159,15 +172,10 @@ impl Game<'_> {
         let Some(remote) = self.remote.as_ref() else {
             return;
         };
-        #[cfg(target_os="ios")]
-        let (volume,pitch) = if name.ends_with(".step") && self.settings.extras.local_tools & horizon_client::extras::local::FOOTSTEPS != 0
-            && !(self.on("footsteps") && self.mods.native.built().iter().any(|m| m.id == "footsteps")) {
-            self.extras.right_step = !self.extras.right_step;
-            let beat = if self.extras.right_step {1.0} else {-1.0};
-            (volume * (1.0 + beat * 0.05),pitch * (1.0 - beat * 0.035))
-        } else {(volume,pitch)};
+        let emitter = remote.entity_id as u32;
+        let (volume, pitch) = self.local_step_mix(name, volume, pitch);
         let mut sound = LevelSound::new(name, at, volume, pitch).in_source(SoundSource::Players);
-        sound.emitter = Some(remote.entity_id as u32);
+        sound.emitter = Some(emitter);
         self.play_client_local_sound(sound);
     }
 
