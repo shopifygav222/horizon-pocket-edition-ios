@@ -5,6 +5,8 @@ from pathlib import Path
 SOURCE = r'''#import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Vision/Vision.h>
+#import <Speech/Speech.h>
+#import <AVFoundation/AVFoundation.h>
 #import <PhotosUI/PhotosUI.h>
 #import <ImageIO/ImageIO.h>
 #include <thread>
@@ -76,7 +78,16 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     }
     return out;
 }
-@interface Room : UIViewController <UITextFieldDelegate, NSURLSessionTaskDelegate, PHPickerViewControllerDelegate>
+@interface Room : UIViewController <UITextFieldDelegate, NSURLSessionTaskDelegate, PHPickerViewControllerDelegate, AVSpeechSynthesizerDelegate>
+@property(nonatomic,strong) AVAudioEngine *audio;
+@property(nonatomic,strong) SFSpeechRecognizer *recognizer;
+@property(nonatomic,strong) SFSpeechAudioBufferRecognitionRequest *recording;
+@property(nonatomic,strong) SFSpeechRecognitionTask *speechTask;
+@property(nonatomic,strong) AVSpeechSynthesizer *speaker;
+@property(nonatomic,strong) AVSpeechUtterance *utterance;
+@property(nonatomic,strong) UIButton *mic;
+@property(nonatomic) BOOL voice,tapped;
+@property(nonatomic) NSUInteger turn,partial;
 @property(nonatomic) BOOL running;
 @property(nonatomic,copy) NSString *lastTurn;
 @property(nonatomic,strong) UILabel *status;
@@ -89,7 +100,119 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 @property(nonatomic,strong) NSURLSessionDataTask *task;
 @end
 @implementation Room
+- (void)closeMic {
+    if (!self.audio) return;
+    [self.audio stop];
+    if (self.tapped) [self.audio.inputNode removeTapOnBus:0];
+    self.tapped=NO; self.audio=nil;
+    [self.recording endAudio];
+    [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nullptr];
+}
+- (void)endVoice {
+    self.voice=NO;self.turn++;
+    [self closeMic];[self.speechTask cancel];self.speechTask=nil;self.recording=nil;
+    [self.speaker stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];self.utterance=nil;
+    self.mode.enabled=YES;self.input.enabled=YES;
+    [self.mic setTitle:@"🎙 Voice" forState:UIControlStateNormal];
+    self.input.placeholder=@"Agent · /help";
+}
+- (void)background:(NSNotification *)note { if (self.voice) [self endVoice]; }
+- (void)listen {
+    if (!self.voice || self.audio || self.speechTask) return;
+    if (UIApplication.sharedApplication.applicationState!=UIApplicationStateActive || self.presentedViewController || !self.recognizer.available) {
+        [self endVoice];[self line:@"VOICE" body:@"Tạm dừng. Kiểm tra mạng và quyền nhận dạng giọng nói."];return;
+    }
+    NSUInteger ticket=++self.turn;
+    AVAudioSession *session=AVAudioSession.sharedInstance;
+    NSError *err=nil;
+    self.audio=[AVAudioEngine new];
+    if (![session setCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault options:AVAudioSessionCategoryOptionDefaultToSpeaker error:&err] || ![session setActive:YES error:&err]) {
+        [self endVoice];[self line:@"VOICE" body:err.localizedDescription ?: @"Không bật được mic."];return;
+    }
+    AVAudioInputNode *node=self.audio.inputNode;
+    AVAudioFormat *format=[node outputFormatForBus:0];
+    if (!format.channelCount || !format.sampleRate) { [self endVoice];[self line:@"VOICE" body:@"Không thấy micro."];return; }
+    SFSpeechAudioBufferRecognitionRequest *req=[SFSpeechAudioBufferRecognitionRequest new];
+    req.shouldReportPartialResults=YES;req.requiresOnDeviceRecognition=self.recognizer.supportsOnDeviceRecognition;
+    req.contextualStrings=@[@"TikTok",@"YouTube",@"Starling",@"độ sáng",@"chạy phím tắt"];
+    self.recording=req;self.input.placeholder=@"Đang nghe tiếng Việt…";
+    [self.mic setTitle:@"■ Dừng" forState:UIControlStateNormal];
+    self.speechTask=[self.recognizer recognitionTaskWithRequest:req resultHandler:^(SFSpeechRecognitionResult *result,NSError *error){
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ticket!=self.turn || !self.voice) return;
+            NSString *heard=result.bestTranscription.formattedString;
+            if (heard.length) self.input.placeholder=heard;
+            if (result.isFinal && heard.length) {
+                self.turn++;[self closeMic]; self.speechTask=nil;self.recording=nil;
+                NSString *t=[heard stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" .?!,。"]];
+                if (!t.length || [@[@"dừng",@"dừng lại",@"ngừng nghe"] containsObject:t.lowercaseString]) { [self endVoice];return; }
+                self.input.placeholder=@"Đang xử lý…";
+                [self.mic setTitle:@"■ Dừng" forState:UIControlStateNormal];
+                self.input.text=t;[self sendMessage];
+                if (self.presentedViewController || (!self.running && !self.task && !self.utterance)) [self endVoice];
+            } else if (error || result.isFinal) {
+                [self endVoice];[self line:@"VOICE" body:error.localizedDescription ?: @"Chưa nghe rõ."];
+            } else if (heard.length && self.audio) {
+                NSUInteger mark=++self.partial;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+                    if (ticket==self.turn && mark==self.partial && self.audio) [self closeMic];
+                });
+            }
+        });
+    }];
+    [node installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buffer,AVAudioTime *when){ [req appendAudioPCMBuffer:buffer]; }];
+    self.tapped=YES;
+    if (![self.audio startAndReturnError:&err]) { [self endVoice];[self line:@"VOICE" body:err.localizedDescription ?: @"Không ghi được âm thanh."];return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+        if (ticket==self.turn) { [self endVoice];[self line:@"VOICE" body:@"Đã ngừng nghe sau 25 giây."]; }
+    });
+}
+- (void)startVoice {
+    if (self.input.text.length || self.task || self.running) return;
+    self.mode.selectedSegmentIndex=0;
+    self.voice=YES;self.mode.enabled=NO;self.input.enabled=NO;
+    [self.mic setTitle:@"■ Dừng" forState:UIControlStateNormal];
+    NSUInteger token=++self.turn;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(), ^{
+        if (token==self.turn) [self listen];
+    });
+}
+- (void)toggleVoice {
+    if (self.voice) { [self endVoice];return; }
+    if (self.running || self.task || self.input.text.length) { [self line:@"VOICE" body:@"Chờ tác vụ kết thúc và gửi hoặc xóa bản nháp trước nhé."];return; }
+    [self.view endEditing:YES];self.mode.selectedSegmentIndex=0;[self changed];
+    self.recognizer=[[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"vi-VN"]];
+    if (!self.recognizer) { [self line:@"VOICE" body:@"Thiết bị chưa hỗ trợ nhận dạng tiếng Việt."];return; }
+    self.mic.enabled=NO;
+    [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus auth){
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (auth!=SFSpeechRecognizerAuthorizationStatusAuthorized) { self.mic.enabled=YES;[self line:@"VOICE" body:@"Bật Nhận dạng giọng nói trong Cài đặt."];return; }
+            [AVAudioSession.sharedInstance requestRecordPermission:^(BOOL ok){
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    self.mic.enabled=YES;
+                    if (!ok) { [self line:@"VOICE" body:@"Cần quyền micro trong Cài đặt."];return; }
+                    if (self.recognizer.supportsOnDeviceRecognition) { [self startVoice];return; }
+                    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Voice tiếng Việt" message:@"Máy không hỗ trợ nhận dạng tiếng Việt offline. Âm thanh có thể được gửi đến Apple. Agent sẽ nghe lại sau mỗi câu trả lời cho tới khi bấm Dừng." preferredStyle:UIAlertControllerStyleAlert];
+                    [a addAction:[UIAlertAction actionWithTitle:@"Đồng ý phiên này" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){ [self startVoice]; }]];
+                    [a addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
+                });
+            }];
+        });
+    }];
+}
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)s didFinishSpeechUtterance:(AVSpeechUtterance *)u {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.voice && self.utterance==u) { self.utterance=nil;[self listen]; }
+    });
+}
 - (void)line:(NSString *)who body:(NSString *)body {
+    if (self.voice && !self.audio && !self.speechTask && !self.utterance && body.length &&
+        ![who isEqual:@"BẠN"] && ![who isEqual:@"LOCAL · CPU"] && (![who isEqual:@"STARLING"] || [body hasPrefix:@"Không"] || [body hasPrefix:@"Ví dụ"]) && ![who isEqual:@"AGENT · LOCAL"]) {
+        self.input.placeholder=@"Đang trả lời…";
+        self.utterance=[AVSpeechUtterance speechUtteranceWithString:[body substringToIndex:MIN(body.length,(NSUInteger)600)]];
+        self.utterance.voice=[AVSpeechSynthesisVoice voiceWithLanguage:@"vi-VN"];
+        [self.speaker speakUtterance:self.utterance];
+    }
     NSTextStorage *s=self.feed.textStorage;
     UIColor *color=[who isEqual:@"BẠN"] ? UIColor.systemMintColor : [UIColor colorWithRed:.74 green:.70 blue:1 alpha:1];
     [s appendAttributedString:[[NSAttributedString alloc] initWithString:[who stringByAppendingString:@"\n"] attributes:@{NSForegroundColorAttributeName:color,NSFontAttributeName:[UIFont boldSystemFontOfSize:12]}]];
@@ -102,8 +225,9 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return b;
 }
 - (void)reset {
+    if (self.voice) [self endVoice];
     ++generation;self.lastTurn=nil; [self.task cancel]; self.task=nil;self.context=[NSMutableArray array]; self.feed.text=@"";
-    [self line:@"HORIZON · 0.5" body:@"Thử: độ sáng 40% · kiểm tra pin · chạy phím tắt Tên · đọc ảnh. Gõ /help để xem thêm."];
+    [self line:@"HORIZON · 0.6" body:@"Voice: nghe lại sau khi trả lời. Nói “dừng” hoặc bấm Dừng. Thử: độ sáng 40% · kiểm tra pin · chạy phím tắt Tên · đọc ảnh. Gõ /help để xem thêm."];
 }
 - (void)changed {
     self.input.placeholder=self.mode.selectedSegmentIndex==0 ? @"Agent · /help" : self.mode.selectedSegmentIndex==2 ? @"Local · Qwen GGUF" : @"Chat · gửi tới API đã chọn";
@@ -112,7 +236,10 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     [super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
     self.view.backgroundColor=[UIColor colorWithRed:.05 green:.055 blue:.085 alpha:1];self.view.tintColor=UIColor.systemMintColor;
     UILabel *title=[UILabel new];title.text=@"Horizon AI";title.font=[UIFont boldSystemFontOfSize:25];
-    UIStackView *top=[[UIStackView alloc] initWithArrangedSubviews:@[title,[self button:@"API" action:@selector(configure)],[self button:@"Mới" action:@selector(reset)]]];top.spacing=16;
+    self.speaker=[AVSpeechSynthesizer new];self.speaker.delegate=self;
+    self.mic=[self button:@"🎙 Voice" action:@selector(toggleVoice)];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    UIStackView *top=[[UIStackView alloc] initWithArrangedSubviews:@[title,self.mic,[self button:@"API" action:@selector(configure)],[self button:@"Mới" action:@selector(reset)]]];top.spacing=16;
     self.status=[UILabel new];self.status.text=@"Khởi động…";self.status.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightMedium];self.status.textColor=UIColor.systemMintColor;
     self.mode=[[UISegmentedControl alloc] initWithItems:@[@"Agent",@"API",@"Local"]];self.mode.selectedSegmentIndex=0;
     [self.mode addTarget:self action:@selector(changed) forControlEvents:UIControlEventValueChanged];
@@ -136,6 +263,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 - (void)notes { [self line:@"AGENT · GHI CHÚ" body:[NSUserDefaults.standardUserDefaults stringForKey:@"note"] ?: @"Gõ /note nội dung để lưu một ghi chú trên máy. Không lưu bí mật."]; }
 - (void)help { [self line:@"AGENT · LỆNH" body:@"/scan · chọn ảnh để đọc và phân tích offline\n/bright 40 · độ sáng\n/pin · pin và sạc\n/shortcut Tên · chạy phím tắt sau xác nhận\nMở TikTok, YouTube, Facebook, Telegram, Spotify, GitHub hoặc cài đặt app. Có thể mở web thay thế.\n/search từ khóa · Google\n/ui từ khóa · tra source Starling\n/build · sao chép lệnh Luros\n/check câu hỏi · phân tích máy bằng AI local\n/device · thông tin máy\n/server · trạng thái probe\n/note nội dung · thay ghi chú\n/note · đọc lại\n/forget · xóa ghi chú\n/time · giờ địa phương\nMới xóa chat, giữ ghi chú. API → Ngắt để xóa khóa trong phiên."]; }
 - (void)configure {
+    if (self.voice) [self endVoice];
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Chat Completions" message:@"Chỉ dùng máy chủ HTTPS tin cậy. Chat gửi tin nhắn và tối đa 4 lượt trước tới máy chủ này, có thể mất phí. Không nhập cookie hay token đăng nhập Luros." preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"https://…/v1/chat/completions"; f.text=self.endpoint.absoluteString; f.keyboardType=UIKeyboardTypeURL;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f){f.placeholder=@"Model ID";f.text=self.model;f.autocapitalizationType=UITextAutocapitalizationTypeNone;}];
@@ -246,6 +374,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     }];current=self.task;[self.task resume];
 }
 - (void)scanScreen {
+    if (self.voice) [self endVoice];
     if (self.running || self.task) { [self line:@"AGENT" body:@"Chờ tác vụ đang chạy xong nhé."]; return; }
     [self.view endEditing:YES];
     PHPickerConfiguration *cfg=[[PHPickerConfiguration alloc] init];
@@ -337,6 +466,11 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     NSString *q=[text.lowercaseString stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" .!?,:)"]];
     q=[q stringByReplacingOccurrencesOfString:@"đ" withString:@"d"];
     q=[q stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:[NSLocale localeWithLocaleIdentifier:@"vi_VN"]];
+    if ([q hasPrefix:@"chinh do sang "] || [q hasPrefix:@"tang do sang "] || [q hasPrefix:@"giam do sang "]) q=[q substringFromIndex:[q rangeOfString:@"do sang"].location];
+    if ([q hasPrefix:@"do sang "]) {
+        q=[q stringByReplacingOccurrencesOfString:@"phan tram" withString:@"%"];
+        q=[q stringByReplacingOccurrencesOfString:@"do sang len " withString:@"do sang "];
+    }
     if ([self phoneAction:q original:text]) return YES;
     if ([q hasPrefix:@"/ui "]) { [self inspectUI:[text substringFromIndex:4]];return YES; }
     if ([q isEqual:@"/ui"] || [q isEqual:@"fix giao dien starling"]) { [self inspectUI:@"sidebar_w"];return YES; }
@@ -372,6 +506,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     return NO;
 }
 - (void)sendMessage {
+    if (self.voice && (self.audio || self.speechTask || self.utterance)) return;
     NSString *t=[self.input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!t.length) return;
     if (t.length>4096) { [self line:@"HORIZON" body:@"Tối đa 4096 ký tự."]; return; }
@@ -509,8 +644,8 @@ def build():
         app.mkdir(parents=True)
         (work/'main.mm').write_text(SOURCE)
         shutil.copyfile(license,app/'llama-LICENSE.txt')
-        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,CFBundleShortVersionString='0.5.0',CFBundleVersion='6',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
-        result=subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks',*includes,'main.mm',*objs,'-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-framework','Vision','-framework','PhotosUI','-framework','ImageIO','-framework','CoreFoundation','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,NSMicrophoneUsageDescription='Nghe lệnh Voice khi bạn bật micro.',NSSpeechRecognitionUsageDescription='Chuyển giọng nói tiếng Việt thành lệnh. Có thể cần máy chủ Apple.',CFBundleShortVersionString='0.6.0',CFBundleVersion='7',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
+        result=subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks',*includes,'main.mm',*objs,'-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-framework','Speech','-framework','AVFoundation','-framework','AVFAudio','-framework','Vision','-framework','PhotosUI','-framework','ImageIO','-framework','CoreFoundation','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         Path('probe-build.log').write_bytes(result.stdout)
         if result.returncode:
             lines=result.stdout.decode(errors='replace').splitlines()
