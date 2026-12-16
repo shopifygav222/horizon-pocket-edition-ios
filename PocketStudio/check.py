@@ -46,8 +46,9 @@ def fetch(path, raw=False):
         '--max-filesize', '33554432', '-H', 'Accept: '+accept, API+path])
 
 
-def live(dest, selected=None):
-    rows = json.loads(fetch('/contents/mods/horizon?ref='+BRANCH))
+def live(dest, selected=None, rows=None):
+    if rows is None:
+        rows = json.loads(fetch('/contents/mods/horizon?ref='+BRANCH))
     if not isinstance(rows, list):
         raise ValueError('Không đọc được danh mục GitHub')
     for row in rows:
@@ -78,9 +79,46 @@ def live(dest, selected=None):
                             raise ValueError('Gói lỗi hoặc quá lớn')
                     file.replace(target)
             print('Nhập thủ công vào Starling:',target)
-            return
+            return target
     if selected is not None:
         raise ValueError('Không tìm thấy HMOD: '+selected)
+
+
+def update(dest, restore=False):
+    current = Path('StarlingLive.zip')
+    backup = Path('StarlingPrevious.zip')
+    if current.is_symlink() or backup.is_symlink():
+        raise ValueError('Không dùng liên kết cho bản cập nhật')
+    with tempfile.TemporaryDirectory(dir='.') as tmp:
+        pending = Path(tmp)/'next.zip'
+        if restore:
+            with zipfile.ZipFile(backup) as z:
+                if z.testzip() or 'StarlingUI.json' not in z.namelist():
+                    raise ValueError('Backup lỗi')
+            shutil.copyfile(backup, pending)
+        else:
+            rev = json.loads(fetch('/commits/'+BRANCH))['sha']
+            if not re.fullmatch('[a-f0-9]{40}', rev):
+                raise ValueError('Sai commit')
+            theme = fetch('/contents/PocketStudio/StarlingUI.json?ref='+rev, True)
+            if len(theme)>4096 or json.loads(theme)['version'] != 1:
+                raise ValueError('Sai Live UI')
+            rows = json.loads(fetch('/contents/mods/horizon?ref='+rev))
+            selected = sorted({p.name for p in dest.glob('*/*.hmod') if p.is_file() and not p.parent.is_symlink()})
+            with zipfile.ZipFile(pending,'w') as z:
+                z.writestr(zipfile.ZipInfo('StarlingUI.json'), theme)
+                for name in selected:
+                    path = live(dest, name, rows)
+                    z.writestr(zipfile.ZipInfo(name), path.read_bytes())
+        if current.exists():
+            if current.read_bytes() == pending.read_bytes():
+                print('Không có thay đổi')
+                return
+            old = Path(tmp)/'old.zip'
+            shutil.copyfile(current, old)
+            old.replace(backup)
+        pending.replace(current)
+    print('Giải nén StarlingLive.zip trong Files, nhập HMOD thủ công. UI cần IPA hỗ trợ.')
 
 
 def smoke():
@@ -104,12 +142,14 @@ if __name__=='__main__':
             check()
         elif args==['smoke']:
             smoke()
-        elif args==['stage'] or (args[0]=='live' and len(args)<=2):
+        elif args in (['stage'], ['update'], ['restore']) or (args[0]=='live' and len(args)<=2):
             dest=Path('StarlingInbox')
             if dest.is_symlink():
                 sys.exit('StarlingInbox không được là liên kết')
             dest.mkdir(exist_ok=True)
-            if args[0]=='live':
+            if args[0] in ('update','restore'):
+                update(dest, args[0]=='restore')
+            elif args[0]=='live':
                 live(dest,*args[1:])
             else:
                 repo=Path('../horizon-pocket-edition-ios')
@@ -117,6 +157,6 @@ if __name__=='__main__':
                     sys.exit('Thiếu mods/horizon cạnh PocketStudio')
                 stage(repo,dest)
         else:
-            sys.exit('check.py [live [tên.hmod] | stage | smoke]')
-    except (ValueError,OSError,subprocess.SubprocessError,zipfile.BadZipFile) as exc:
+            sys.exit('check.py [live [tên.hmod] | update | restore | stage | smoke]')
+    except (KeyError,TypeError,ValueError,OSError,subprocess.SubprocessError,zipfile.BadZipFile) as exc:
         sys.exit(str(exc))

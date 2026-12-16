@@ -38,12 +38,27 @@ use crate::ha_launcher::portable::import_motion;
 // Read once per launch, outside the game UI. Removing the file restores defaults.
 #[cfg(target_os = "ios")]
 fn live_colors(light: bool) -> Option<(u32, u32)> {
+    live_ui().map(|ui| ui.colors[usize::from(light)])
+}
+
+#[cfg(target_os = "ios")]
+struct LiveUi {
+    colors: [(u32, u32); 2],
+    radius: Option<u8>,
+    margin: Option<u8>,
+    slide: Option<u8>,
+    backgrounds: [Option<u32>; 2],
+}
+
+#[cfg(target_os = "ios")]
+fn live_ui() -> Option<&'static LiveUi> {
     use std::io::Read;
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Palette {
         accent: String,
         on_accent: String,
+        background: Option<String>,
     }
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -51,6 +66,9 @@ fn live_colors(light: bool) -> Option<(u32, u32)> {
         version: u8,
         light: Palette,
         dark: Palette,
+        radius: Option<u8>,
+        margin: Option<u8>,
+        slide: Option<u8>,
     }
     fn rgb(text: &str) -> Option<u32> {
         let digits = text.strip_prefix('#')?;
@@ -59,11 +77,10 @@ fn live_colors(light: bool) -> Option<(u32, u32)> {
         }
         Some(color::hex(u32::from_str_radix(digits, 16).ok()?, 255))
     }
-    fn pair(p: Palette) -> Option<(u32, u32)> {
+    fn pair(p: &Palette) -> Option<(u32, u32)> {
         Some((rgb(&p.accent)?, rgb(&p.on_accent)?))
     }
-    type Colors = [(u32, u32); 2];
-    static COLORS: std::sync::OnceLock<Option<Colors>> = std::sync::OnceLock::new();
+    static COLORS: std::sync::OnceLock<Option<LiveUi>> = std::sync::OnceLock::new();
     COLORS.get_or_init(|| {
         let path = std::path::PathBuf::from(std::env::var_os("HOME")?)
             .join("Documents/StarlingUI.json");
@@ -79,8 +96,15 @@ fn live_colors(light: bool) -> Option<(u32, u32)> {
         if theme.version != 1 {
             return None;
         }
-        Some([pair(theme.dark)?, pair(theme.light)?])
-    }).as_ref().map(|colors| colors[usize::from(light)])
+        Some(LiveUi {
+            colors: [pair(&theme.dark)?, pair(&theme.light)?],
+            backgrounds: [theme.dark.background.as_deref().and_then(rgb),
+                          theme.light.background.as_deref().and_then(rgb)],
+            radius: theme.radius,
+            margin: theme.margin,
+            slide: theme.slide,
+        })
+    }).as_ref()
 }
 
 /// Centralized dynamic theme accessors backed by `crate::ha_launcher::client::ui_theme::active_theme()`.
@@ -315,6 +339,10 @@ impl AnimState {
             self.pop_time = 0.;
             self.page_fade = 0.0;
             self.page_slide = 18.0;
+            #[cfg(target_os = "ios")]
+            if let Some(slide) = live_ui().and_then(|ui| ui.slide) {
+                self.page_slide = f32::from(slide.min(28));
+            }
         }
     }
 
@@ -592,6 +620,9 @@ pub(super) fn button(
     accent: bool,
 ) {
     let radius = (rect[3] * 0.42).clamp(10.0, 22.0);
+    #[cfg(target_os = "ios")]
+    let radius = live_ui().and_then(|v| v.radius)
+        .map_or(radius, |r| f32::from(r.min(22)).min(rect[3] * 0.5));
     button_rounded(ui, targets, rect, label, action, accent, radius);
 }
 
@@ -1346,6 +1377,15 @@ impl Launcher {
         });
         let glass_home = glass && self.catalog.page == Page::Play
             && !self.launching && self.worker.is_none() && !(self.catalog.downloading.is_some() && self.catalog.busy());
+        #[cfg(target_os = "ios")]
+        let active_th = {
+            let mut theme = active_th;
+            if let Some(bg) = live_ui().and_then(|v| v.backgrounds[usize::from(theme.is_light)]) {
+                theme.bg_solid = bg;
+                theme.is_gradient = false;
+            }
+            theme
+        };
         if !glass { ui.draw_theme_background(0.0, 0.0, w, h, &active_th); }
         let sidebar_w = if desktop { (w * 0.21).clamp(126., 206.) }
             else if w < 560.0 { 136.0 } else { 184.0 };
@@ -1521,7 +1561,11 @@ impl Launcher {
             desktop_home::shell(&mut ui, &mut self.targets, &account_name,
                 self.catalog.config.profile, self.catalog.page, &self.app_version)
         } else {
-            (sidebar_w + 22., (w - sidebar_w - 44.).max(160.))
+            let margin = 22.0;
+            #[cfg(target_os = "ios")]
+            let margin = live_ui().and_then(|v| v.margin)
+                .map_or(margin, |m| f32::from(m.clamp(10, 22)));
+            (sidebar_w + margin, (w - sidebar_w - 2. * margin).max(160.))
         };
         let compact = content_w < 430.0;
         let page = self.catalog.page;
