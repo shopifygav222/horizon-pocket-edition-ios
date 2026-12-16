@@ -23,6 +23,16 @@ def build(work, sdks):
     sdk = choices[0]
     print('SDK:',sdk.name,'· arm64 · iOS 16.0')
     work = work.absolute()
+    if not (work/'main.m').is_file():
+        raise ValueError('Python không thấy main.m trong '+str(work))
+    # RootHide Python returns /rootfs/...; Luros Apple tools see native paths.
+    # Pass source and build products relative to the inherited work directory.
+    native = '/luros/toolchains/' in clang
+    def toolpath(path):
+        raw = str(path)
+        return raw[7:] if native and raw.startswith('/rootfs/') else raw
+    sdkarg = toolpath(sdk.absolute())
+    print('SDKROOT:',sdkarg,flush=True)
     with tempfile.TemporaryDirectory(dir=work) as temp:
         root = Path(temp)
         app = root/'Payload'/'PocketDemo.app'
@@ -30,22 +40,23 @@ def build(work, sdks):
         exe = app/'PocketDemo'
         plist = dict(CFBundleExecutable=exe.name, CFBundleIdentifier='vn.starling.pocketdemo', CFBundleName=exe.name, CFBundleDisplayName='Pocket Demo', CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0', MinimumOSVersion='16.0', UIDeviceFamily=[1], UILaunchScreen={}, LSRequiresIPhoneOS=True, CFBundleSupportedPlatforms=['iPhoneOS'])
         (app/'Info.plist').write_bytes(plistlib.dumps(plist))
-        env['SDKROOT'] = str(sdk)
-        base = [clang,'-target','arm64-apple-ios16.0','-isysroot',str(sdk),
-                '-isystem',str(sdk/'usr/include'),'-F',str(sdk/'System/Library/Frameworks'),
+        env['SDKROOT'] = sdkarg
+        env['TMPDIR'] = toolpath(root)
+        env['PWD'] = toolpath(work)
+        base = [clang,'-target','arm64-apple-ios16.0','-isysroot',sdkarg,
                 '-fobjc-arc','-fblocks','-ferror-limit=4']
         obj = root/'main.o'
         print('1/2 · Compile main.m',flush=True)
-        compile_cmd = base+['-c',str(work/'main.m'),'-o',str(obj)]
-        if subprocess.run(compile_cmd,env=env,timeout=90).returncode:
+        compile_cmd = base+['-c','main.m','-o',str(obj.relative_to(work))]
+        if subprocess.run(compile_cmd,cwd=work,env=env,timeout=90).returncode:
             headers = sdk/'System/Library/Frameworks'
             for name in ['CoreVideo.framework/Headers/CVDisplayLink.h','Foundation.framework/Headers/NSObjCRuntime.h']:
                 print(name, 'có' if (headers/name).is_file() else 'không thấy')
             raise ValueError('Lỗi compile. Chưa chạy linker.')
         print('2/2 · Link arm64',flush=True)
-        link = [clang,'-B'+str(tools),'-target','arm64-apple-ios16.0','-isysroot',str(sdk),
-                str(obj),'-fobjc-arc','-framework','UIKit','-framework','Foundation','-lobjc','-o',str(exe)]
-        if subprocess.run(link,env=env,timeout=90).returncode:
+        link = [clang,'-B'+str(tools),'-target','arm64-apple-ios16.0','-isysroot',sdkarg,
+                str(obj.relative_to(work)),'-fobjc-arc','-framework','UIKit','-framework','Foundation','-lobjc','-o',str(exe.relative_to(work))]
+        if subprocess.run(link,cwd=work,env=env,timeout=90).returncode:
             raise ValueError('Lỗi linker. Chưa tạo IPA.')
         if struct.unpack('<4I',exe.read_bytes()[:16])[0:2] != (0xfeedfacf,0x100000c) or struct.unpack_from('<I',exe.read_bytes(),12)[0]!=2:
             raise ValueError('Đầu ra không phải executable Mach-O arm64')
