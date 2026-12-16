@@ -18,9 +18,11 @@ def check():
     flags = {name for name, _ in bits}
     ui = launcher.split('const LOCAL_TOOLS:')[1].split('];')[0]
     toggles = re.findall(r'local::(\w+)', ui)
-    assert set(toggles) == flags and len(toggles) == len(flags)
+    hud = launcher.split('const BUILTIN_HUD:')[1].split('];')[0]
+    builtin = re.findall(r'local::(\w+)', hud)
+    assert set(toggles + builtin) == flags and len(toggles + builtin) == len(flags)
     table = launcher.split('const ADAPTERS:')[1].split('];')[0]
-    assert set(re.findall(r'local::(\w+)', table)) == flags
+    assert set(re.findall(r'local::(\w+)', table)) == set(toggles)
     consumers = set()
     for path in (CLIENT / 'game').rglob('*.rs'):
         consumers.update(re.findall(r'(?:ios_tools|extras::local)::(\w+)', path.read_text()))

@@ -239,9 +239,37 @@ impl Game<'_> {
             extras_hud::draw_minimap(batch, atlas, &mut corners, &look);
         }
         #[cfg(target_os="ios")]
-        if let Some(player) = &self.player && !self.debug && self.settings.extras.local_tools & (ios_tools::COORDS_HUD | ios_tools::DAY_CLOCK | ios_tools::FPS_HUD | ios_tools::LOW_HEALTH_ALERT | ios_tools::DURABILITY_NOTIFIER | ios_tools::APPLESKIN | ios_tools::BLOCK_COUNTER | ios_tools::JADE | ios_tools::DEATH_COORDS | ios_tools::BIOMECOMPASS | ios_tools::LIGHT_OVERLAY) != 0 {
+        if let Some(player) = &self.player && !self.debug && self.settings.extras.local_tools & (ios_tools::COORDS_HUD | ios_tools::DAY_CLOCK | ios_tools::FPS_HUD | ios_tools::LOW_HEALTH_ALERT | ios_tools::DURABILITY_NOTIFIER | ios_tools::APPLESKIN | ios_tools::BLOCK_COUNTER | ios_tools::JADE | ios_tools::DEATH_COORDS | ios_tools::BIOMECOMPASS | ios_tools::LIGHT_OVERLAY | ios_tools::SPEEDOMETER | ios_tools::COMPASS_HUD | ios_tools::CHUNK_HUD | ios_tools::PORTAL_COORDS | ios_tools::HEALTH_HUD | ios_tools::MOON_CLOCK) != 0 {
             let flags = self.settings.extras.local_tools;
             let mut line = |text: String| extras_hud::draw_lines(batch,atlas,&mut corners,Corner::TopLeft,&[(&text,u32::MAX)]);
+            if flags & ios_tools::SPEEDOMETER != 0 {
+                let v = player.velocity;
+                line(format!("Speed ~{:.1} m/s", v.x.hypot(v.z) * 20.0));
+            }
+            if flags & ios_tools::HEALTH_HUD != 0 && !player.spectator {
+                line(format!("HP {:.1}", player.health.health()));
+            }
+            if flags & ios_tools::MOON_CLOCK != 0 {
+                let tick = self.view_day_time().rem_euclid(24000);
+                let (phase, left) = if tick < 12000 { ("Sunset", 12000 - tick) } else { ("Dawn", 24000 - tick) };
+                let secs = (left + 19) / 20;
+                line(format!("{phase} ~{}:{:02}", secs / 60, secs % 60));
+            }
+            if !self.reduced_debug_info() {
+                if flags & ios_tools::COMPASS_HUD != 0 {
+                    let index = ((player.yaw + 22.5).rem_euclid(360.0) / 45.0) as usize % 8;
+                    line(format!("Facing {}", ["S", "SW", "W", "NW", "N", "NE", "E", "SE"][index]));
+                }
+                let p = player.position;
+                if flags & ios_tools::CHUNK_HUD != 0 {
+                    let (x, z) = (p.x.floor() as i32, p.z.floor() as i32);
+                    line(format!("Chunk {} {} · {} {}", x >> 4, z >> 4, x & 15, z & 15));
+                }
+                if flags & ios_tools::PORTAL_COORDS != 0 {
+                    line(format!("XZ /8: {:.0} {:.0}", (p.x / 8.0).floor(), (p.z / 8.0).floor()));
+                    line(format!("XZ x8: {:.0} {:.0}", (p.x * 8.0).floor(), (p.z * 8.0).floor()));
+                }
+            }
             if flags & ios_tools::DEATH_COORDS != 0 && !self.reduced_debug_info()
                 && let Some((dimension,[x,y,z])) = &self.level.last_death {
                 let dim = dimension.strip_prefix("minecraft:").unwrap_or(dimension);

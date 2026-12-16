@@ -875,6 +875,14 @@ fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
                     });
                 }
             }
+            for &(id, mask, description) in crate::ha_launcher::portable::BUILTIN_HUD {
+                items.push(Local {
+                    file: String::new(), title: id.replace('_', " "),
+                    about: format!("Starling · {description}"),
+                    entry: None, mod_id: Some(id.to_owned()), native: false,
+                    enabled: bits & mask != 0,
+                });
+            }
             for (id,mask,description) in crate::ha_launcher::portable::switches() {
                 if (extras.installed_tools | bits) & mask == 0 { continue; }
                 items.push(Local {

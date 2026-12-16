@@ -83,6 +83,16 @@ pub(super) const LOCAL_TOOLS: &[(u32,&str,&str)] = &[
     (local::LIVELY,"Nhịp tay góc nhìn thứ nhất","First-person hand motion"),
 ];
 
+// First-party switches, independent of downloaded native manifests.
+pub(crate) const BUILTIN_HUD: &[(&str, u32, &str)] = &[
+    ("speedometer", local::SPEEDOMETER, "Tốc độ ngang ước tính"),
+    ("compass_hud", local::COMPASS_HUD, "La bàn 8 hướng"),
+    ("chunk_hud", local::CHUNK_HUD, "Chunk và ô trong chunk"),
+    ("portal_coords", local::PORTAL_COORDS, "Quy đổi tọa độ cổng hai chiều"),
+    ("health_hud", local::HEALTH_HUD, "Máu dạng số"),
+    ("moon_clock", local::MOON_CLOCK, "Thời gian đến mốc ngày hoặc đêm"),
+];
+
 pub(super) const ADAPTERS: &[(&str,&str,u32)] = &[
     ("smartf3","0.1.0",local::SMART_F3),
     ("coords_hud","2.0.0",local::COORDS_HUD),
@@ -120,7 +130,8 @@ pub(super) fn bundled() -> &'static [(String,String)] {
 
 pub(crate) fn fallback(id: &str) -> Option<u32> {
     if bundled().iter().any(|(key,_)| key == id) {return None;}
-    ADAPTERS.iter().find(|&&(key,_,_)|key == id).map(|row|row.2)
+    BUILTIN_HUD.iter().find(|row| row.0 == id).map(|row| row.1)
+        .or_else(|| ADAPTERS.iter().find(|&&(key,_,_)|key == id).map(|row|row.2))
 }
 
 pub(crate) fn description(id: &str, vi: bool) -> Option<&'static str> {
