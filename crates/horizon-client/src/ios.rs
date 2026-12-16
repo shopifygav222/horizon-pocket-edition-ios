@@ -238,8 +238,37 @@ pub fn game_ended() {
     horizon_hooks::engine::shutdown();
 }
 
+fn import_mod(home: &Path, path: &Path, name: &str) -> Result<&'static str, String> {
+    let message = match crate::ha_launcher::portable::portable_mod(home, path) {
+        2 | 3 => "Animation imported. Restart to apply.",
+        5 => "Content installed. Review permissions in Mods.",
+        8 => "Bundled mod enabled. Press Play.",
+        10 => "Mouse Tweaks enabled. Press Play.",
+        11 => "iOS equivalent enabled. Press Play.",
+        12 => "Content enabled. Press Play.",
+        7 => {
+            return Err(format!(
+                "{name}: already installed; remove the old version first"
+            ));
+        }
+        9 => return Err(format!("{name}: desktop WASM is unsupported on iOS")),
+        6 => return Err(format!("{name}: no compatible iOS implementation")),
+        _ => {
+            return Err(format!(
+                "{name}: invalid archive, read error or over 32 MiB"
+            ));
+        }
+    };
+    crate::ha_launcher::documents::imported(
+        message,
+        crate::ha_launcher::content_files::Kind::Mods,
+    );
+    Ok(message)
+}
+
 /// Registers the platform's hooks and probes, before the game starts.
 pub fn install() {
+    crate::import::set_mod_importer(import_mod);
     horizon_gamecontroller::pocket::install_cursor_import(crate::hud::custom_cursor::gallery_copy);
     crate::platform::set(crate::platform::Hooks {
         open_folder,

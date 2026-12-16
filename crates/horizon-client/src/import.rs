@@ -166,6 +166,17 @@ pub struct Installed {
     pub path: Option<PathBuf>,
 }
 
+// The launcher belongs to horizon-client, not this shared library.
+#[cfg(target_os = "ios")]
+pub type ModImporter = fn(&Path, &Path, &str) -> Result<&'static str, String>;
+#[cfg(target_os = "ios")]
+static MOD_IMPORTER: std::sync::OnceLock<ModImporter> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "ios")]
+pub fn set_mod_importer(importer: ModImporter) {
+    let _ = MOD_IMPORTER.set(importer);
+}
+
 /// Put the file `name` (at `path`) where the game finds it.
 pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, String> {
     #[cfg(target_os = "ios")]
@@ -178,30 +189,8 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
                 .any(|e| ext.eq_ignore_ascii_case(e))
         })
     {
-        let message = match crate::ha_launcher::portable::portable_mod(&places.game, path) {
-            2 | 3 => "Animation imported. Restart to apply.",
-            5 => "Content installed. Review permissions in Mods.",
-            8 => "Bundled mod enabled. Press Play.",
-            10 => "Mouse Tweaks enabled. Press Play.",
-            11 => "iOS equivalent enabled. Press Play.",
-            12 => "Content enabled. Press Play.",
-            7 => {
-                return Err(format!(
-                    "{name}: already installed; remove the old version first"
-                ));
-            }
-            9 => return Err(format!("{name}: desktop WASM is unsupported on iOS")),
-            6 => return Err(format!("{name}: no compatible iOS implementation")),
-            _ => {
-                return Err(format!(
-                    "{name}: invalid archive, read error or over 32 MiB"
-                ));
-            }
-        };
-        crate::ha_launcher::documents::imported(
-            message,
-            crate::ha_launcher::content_files::Kind::Mods,
-        );
+        let importer = MOD_IMPORTER.get().ok_or("iOS mod importer unavailable")?;
+        let message = importer(&places.game, path, name)?;
         return Ok(Installed {
             kind: Kind::Mod,
             message: message.into(),
