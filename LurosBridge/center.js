@@ -30,7 +30,7 @@
       if (op === "update") {
         const r = await window.luros.invoke("updates", {});
         if (!r.update) {
-          out.textContent = "Không thấy bản mới hơn v0.5.1";
+          out.textContent = "Không thấy bản mới hơn v0.5.2";
           return;
         }
         if (!/^[a-f0-9]{64}$/.test(code))

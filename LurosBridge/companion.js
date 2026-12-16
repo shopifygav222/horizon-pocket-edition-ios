@@ -71,7 +71,8 @@
       $("info").textContent = String(e);
     }
   };
-  invoke("read")
+  Promise.resolve()
+    .then(() => invoke("read"))
     .then((r) => {
       if (!$("note").value) $("note").value = r.note;
     })
@@ -198,13 +199,51 @@
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/đ/g, "d");
-  $("plan").onclick = () => {
+  const send = $("plan");
+  let touchedAt = 0;
+  send.addEventListener(
+    "touchend",
+    (e) => {
+      const t = e.changedTouches[0];
+      if (!t || document.elementFromPoint(t.clientX, t.clientY) !== send)
+        return;
+      e.preventDefault();
+      touchedAt = Date.now();
+      submit();
+    },
+    { passive: false },
+  );
+  send.onclick = (e) => {
+    if (!e.detail || Date.now() - touchedAt > 600) submit();
+  };
+  input.addEventListener("beforeinput", (e) => {
+    if (
+      e.inputType === "insertLineBreak" &&
+      !e.isComposing &&
+      !e.data &&
+      e.cancelable &&
+      input.value.trim()
+    ) {
+      e.preventDefault();
+      submit();
+    }
+  });
+  function submit() {
+    try {
+      buildPlan();
+    } catch (e) {
+      $("hint").textContent = "Lỗi gửi: " + String(e);
+    }
+  }
+  $("hint").textContent = "0.5.2 · Sẵn sàng";
+  function buildPlan() {
     if (busy) return;
     const text = input.value.trim();
     if (!text || text === "/") {
       skills.hidden = false;
       return;
     }
+    input.blur();
     reset();
     $("welcome").hidden = true;
     skills.hidden = true;
@@ -270,7 +309,8 @@
     start.textContent = "Xác nhận chạy · " + ids.length + " bước";
     start.disabled = false;
     bottom();
-  };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(bottom);
+  }
   halt.onclick = () => {
     stop = true;
     halt.disabled = true;

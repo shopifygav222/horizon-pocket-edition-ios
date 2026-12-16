@@ -79,7 +79,7 @@ def main(args):
                     manifest(source);shutil.copytree(source,stage)
                 else:
                     if boot and action=='install':
-                        version='0.5.1';data=Path(sys.argv[0]).read_bytes()
+                        version='0.5.2';data=Path(sys.argv[0]).read_bytes()
                     else:
                         check(action=='update','Sai thao tác');version=args[1];data=download(version,args[2])
                     check(tuple(map(int,version.split('.')))>tuple(map(int,current.split('.'))),'Không phải bản mới')

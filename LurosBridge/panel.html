@@ -370,6 +370,31 @@
       color: var(--green);
     }
   </style>
+  <style>
+    #request {
+      flex: 1;
+      min-width: 0;
+    }
+    #plan {
+      width: 64px;
+      height: 46px;
+      border-radius: 16px;
+      font-size: 16px;
+      font-weight: 600;
+      position: relative;
+      z-index: 1;
+      touch-action: manipulation;
+    }
+    #dock {
+      flex: none;
+    }
+    #feed {
+      scroll-behavior: auto;
+    }
+    button {
+      cursor: pointer;
+    }
+  </style>
   <header>
     <button id="menu" aria-label="Lịch sử và công cụ">☰</button
     ><strong>Arena Companion</strong
@@ -377,7 +402,7 @@
   </header>
   <main id="feed" aria-live="polite">
     <section id="welcome">
-      <div class="badge">✳ LOCAL / 0.5.1</div>
+      <div class="badge">✳ LOCAL / 0.5.2</div>
       <h1>Giao việc gì hôm nay?</h1>
       <p>Chọn lệnh hoặc nhập một chuỗi tác vụ. Xem kế hoạch trước khi chạy.</p>
       <button>↗ Kiểm tra máy</button
@@ -389,16 +414,17 @@
   <section id="dock">
     <div id="skills" hidden></div>
     <div id="statusbar">
-      <b>●</b> Luros　 /　 <span id="hint">Trên máy · Không dùng AI</span>
+      <b>●</b> Luros　 /　 <span id="hint">Đang tải 0.5.2…</span>
     </div>
     <button id="start" disabled>Xác nhận chạy</button>
     <footer>
       <textarea
         rows="1"
         id="request"
+        enterkeyhint="send"
         placeholder="Giao việc hoặc gõ / để mở lệnh…"
       ></textarea
-      ><button id="plan" aria-label="Gửi">↑</button
+      ><button type="button" id="plan" aria-label="Gửi">Gửi</button
       ><button id="halt" hidden aria-label="Dừng sau bước này">■</button>
     </footer>
     <div class="bar">
@@ -545,6 +571,12 @@
       </script>
     </details>
   </aside>
+  <script>
+    window.addEventListener("error", function (e) {
+      document.getElementById("hint").textContent =
+        "Lỗi giao diện: " + (e.message || "tải script");
+    });
+  </script>
   <script src="companion.js"></script>
   <script src="center.js"></script>
 </html>
