@@ -100,7 +100,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 }
 - (void)reset {
     ++generation;self.lastTurn=nil; [self.task cancel]; self.task=nil;self.context=[NSMutableArray array]; self.feed.text=@"";
-    [self line:@"HORIZON · 0.3" body:@"Agent: /help để xem lệnh. Local: chat bằng model.gguf trên máy. API: chat qua HTTPS."];
+    [self line:@"HORIZON · 0.3.1" body:@"Agent: /help để xem lệnh. Local: chat bằng model.gguf trên máy. API: chat qua HTTPS."];
 }
 - (void)changed {
     self.input.placeholder=self.mode.selectedSegmentIndex==0 ? @"Agent · /help" : self.mode.selectedSegmentIndex==2 ? @"Local · Qwen GGUF" : @"Chat · gửi tới API đã chọn";
@@ -171,7 +171,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field { [self sendMessage];return NO; }
 - (void)localChat:(NSString *)text {
-    NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/model.gguf"];
+    NSString *path=[[NSBundle mainBundle] pathForResource:@"model" ofType:@"gguf"] ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/model.gguf"];
     NSDictionary *attrs=[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nullptr];
     if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || attrs.fileSize < 1024*1024 || attrs.fileSize > 650ULL*1024*1024) {
         [self line:@"LOCAL" body:@"Trong Tệp → Trên iPhone → Horizon AI, đặt Qwen2.5-Coder 0.5B Instruct Q4_K_M tên model.gguf (tối đa 650 MiB). Chỉ dùng nguồn tin cậy."];return;
@@ -288,6 +288,38 @@ def engine(clang,root,env):
     return objs,['-I../'+str(src/p) for p in ('include','ggml/include')],src/'LICENSE'
 
 
+def qwen():
+    import re, json, hashlib
+    repo='Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF'
+    curl=['curl','-q','-fL','--proto','=https','--retry','2']
+    print('Qwen 0.5B · kiểm tra bản Q4_K_M từ Hugging Face',flush=True)
+    meta=json.loads(subprocess.check_output(curl+['-sS','--max-time','60','--max-filesize','4194304',
+        'https://huggingface.co/api/models/'+repo+'?blobs=true']))
+    rev=meta['sha']
+    if not re.fullmatch('[a-f0-9]{40}',rev): sys.exit('Sai phiên bản model')
+    candidates=[r for r in meta['siblings'] if re.fullmatch(r'[a-zA-Z0-9._-]+q4_k_m\.gguf',r['rfilename'],re.I)]
+    if len(candidates)!=1: sys.exit('Không thấy đúng một file Q4_K_M trên repo Qwen')
+    row=candidates[0]; lfs=row['lfs']; sha=lfs['sha256']; size=int(lfs['size'])
+    if not re.fullmatch('[a-f0-9]{64}',sha) or not 100*1024**2<size<650*1024**2: sys.exit('Sai metadata GGUF')
+    cache=Path('HorizonCPU-b5046'); target=cache/(sha+'.gguf'); part=target.with_suffix('.part')
+    if target.is_symlink() or part.is_symlink(): sys.exit('Không dùng symlink model')
+    if not target.exists():
+        url='https://huggingface.co/'+repo+'/resolve/'+rev+'/'+row['rfilename']
+        print('Tải model · %.1f MiB'%(size/1024**2),flush=True)
+        if not part.exists() or part.stat().st_size<size:
+            subprocess.run(curl+['-#','--max-time','1800','--max-filesize',str(size),'-C','-','-o',str(part),url],check=True)
+    file=target if target.exists() else part
+    digest=hashlib.sha256()
+    with file.open('rb') as f:
+        magic=f.read(4);f.seek(0)
+        for block in iter(lambda:f.read(524288),b''): digest.update(block)
+    if magic!=b'GGUF' or file.stat().st_size!=size or digest.hexdigest()!=sha:
+        file.unlink();sys.exit('Model sai SHA256 hoặc định dạng. Đã dừng.')
+    if file==part: part.replace(target)
+    print('GGUF SHA256 OK · đóng gói IPA',flush=True)
+    return target
+
+
 def build():
     clang = os.getenv('STUDIO_CLANG') or shutil.which('clang')
     sdk = sorted(p for p in Path.cwd().parent.parent.joinpath('SDKs').glob('iphoneos*') if (p/'usr/include/c++/v1/vector').is_file())
@@ -305,7 +337,7 @@ def build():
         app.mkdir(parents=True)
         (work/'main.mm').write_text(SOURCE)
         shutil.copyfile(license,app/'llama-LICENSE.txt')
-        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,CFBundleShortVersionString='0.3',CFBundleVersion='3',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
+        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,CFBundleShortVersionString='0.3.1',CFBundleVersion='4',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
         result=subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks',*includes,'main.mm',*objs,'-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         Path('probe-build.log').write_bytes(result.stdout)
         if result.returncode:
@@ -313,9 +345,13 @@ def build():
             errors=[line for line in lines if 'error:' in line or 'undefined symbol' in line.lower()]
             print('\n'.join(errors[:8] or lines[-12:]))
             raise SystemExit('Build lỗi · gửi các dòng trên. Chi tiết: probe-build.log')
+        model=qwen()
         ipa=work/'HorizonProbe.ipa'
         with zipfile.ZipFile(ipa,'w',zipfile.ZIP_DEFLATED) as z:
             for f in app.iterdir(): z.write(f,f.relative_to(work))
+            z.write(model,'Payload/HorizonProbe.app/model.gguf',compress_type=zipfile.ZIP_STORED)
+        with zipfile.ZipFile(ipa) as z:
+            if z.testzip(): sys.exit('Lỗi CRC IPA')
         ipa.replace('HorizonProbe.ipa')
     print('HorizonProbe.ipa · mở bằng TrollStore')
 
