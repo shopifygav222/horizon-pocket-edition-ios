@@ -97,13 +97,13 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 @implementation Options
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {return 2;}
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return 3;}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return section ? 3 : 4;}
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {return section ? @"Hệ thống" : @"Tác nhân";}
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)index {
     UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    NSInteger n=index.section*3+index.row;
-    cell.textLabel.text=@[@"Nhà cung cấp mô hình",@"Ghi nhớ",@"Kỹ năng và lệnh",@"Thông tin máy",@"Ghi chú",@"Cuộc trò chuyện mới"][n];
-    cell.imageView.image=[UIImage systemImageNamed:@[@"person.2",@"brain",@"bolt",@"iphone",@"note.text",@"square.and.pencil"][n]];
+    NSInteger n=index.section*4+index.row;
+    cell.textLabel.text=@[@"Nhà cung cấp mô hình",@"Ghi nhớ",@"Kỹ năng và lệnh",@"Quyền đề xuất của AI",@"Thông tin máy",@"Ghi chú",@"Cuộc trò chuyện mới"][n];
+    cell.imageView.image=[UIImage systemImageNamed:@[@"person.2",@"brain",@"bolt",@"lock",@"iphone",@"note.text",@"square.and.pencil"][n]];
     cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)index {
@@ -172,7 +172,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     if ([q isEqual:@"máy tao có 120hz không"] || [q containsString:@"tần số quét"] || [q containsString:@"bao nhiêu hz"]) {
         [self line:@"MÀN HÌNH" body:[NSString stringWithFormat:@"Màn hình máy này tối đa %ld Hz. FPS game có thể thấp hơn tùy tải và nhiệt.",(long)UIScreen.mainScreen.maximumFramesPerSecond]];return YES;
     }
-    if ([q containsString:@"máy nóng"] || [q containsString:@"máy tao nóng"]) {
+    if ([q isEqual:@"máy nóng"] || [q isEqual:@"máy tao nóng"]) {
         NSProcessInfo *p=NSProcessInfo.processInfo;
         [self line:@"XS MAX" body:p.thermalState>=NSProcessInfoThermalStateSerious ? @"iOS báo nhiệt cao. Dừng build hoặc chơi game, ngắt sạc nếu máy nóng và để nguội ở nơi thoáng." : @"iOS chưa báo nhiệt nghiêm trọng. Nếu máy ấm, thử giảm sáng và tạm dừng tác vụ nặng. Không có số đo nhiệt độ chính xác."];return YES;
     }
@@ -346,7 +346,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 - (void)reset {
     if (self.voice) [self endVoice];
     ++generation;self.lastTurn=nil; [self.task cancel]; self.task=nil;self.context=[NSMutableArray array]; self.feed.text=@"";
-    [self line:@"HORIZON · 0.9.2" body:@"Voice: nghe lại sau khi trả lời. Nói “dừng” hoặc bấm Dừng. Thử “ghi nhớ tao thích câu trả lời ngắn”. Bộ nhớ giữ 4 sở thích mới nhất và đếm lượt dùng công cụ trên máy. Không ghi bí mật. Gõ /help để xem thêm."];
+    [self line:@"HORIZON · 0.9.3" body:@"Voice: nghe lại sau khi trả lời. Nói “dừng” hoặc bấm Dừng. Thử “ghi nhớ tao thích câu trả lời ngắn”. Bộ nhớ giữ 4 sở thích mới nhất và đếm lượt dùng công cụ trên máy. Không ghi bí mật. Gõ /help để xem thêm."];
 }
 - (void)changed {
     self.input.placeholder=self.mode.selectedSegmentIndex==0 ? @"Agent · /help" : self.mode.selectedSegmentIndex==2 ? @"Local · Qwen GGUF" : @"Chat · gửi tới API đã chọn";
@@ -355,6 +355,14 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     UIButton *b=[self button:@"" action:action];b.accessibilityLabel=label;
     [b setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
     [b.widthAnchor constraintEqualToConstant:44].active=YES;return b;
+}
+- (void)permissions {
+    NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
+    BOOL locked=[d boolForKey:@"agentReadOnly"];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:locked ? @"AI chỉ đọc" : @"AI được đề xuất" message:@"Chỉ áp dụng cho Qwen tự chọn công cụ. Đề xuất đổi sáng cần xác nhận. Lệnh trực tiếp vẫn hoạt động." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:locked ? @"Cho phép đề xuất" : @"Chỉ đọc" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[d setBool:!locked forKey:@"agentReadOnly"];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 - (void)settings {
     [self.view endEditing:YES];if (self.voice) [self endVoice];
@@ -368,6 +376,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
             case 0:[room configure];break;
             case 1:[room memoryPanel];break;
             case 2:[room help];break;
+            case 3:[room permissions];break;
             case 10:[room device];break;
             case 11:[room notes];break;
             case 12:[room reset];break;
@@ -538,7 +547,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 }
 - (void)models {
     if (self.running) { [self line:@"LOCAL" body:@"Đợi model chạy xong nhé."];return; }
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Mô hình local" message:@"Chép Qwen2.5 Instruct GGUF tin cậy vào Documents. Tối đa 1250 MiB." preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Mô hình local" message:@"Chép Qwen2.5 Instruct GGUF tin cậy vào Documents. Tối đa 2304 MiB. 3B thử nghiệm, iOS có thể đóng app vì thiếu RAM." preferredStyle:UIAlertControllerStyleActionSheet];
     NSString *docs=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
     NSMutableArray *files=[NSMutableArray arrayWithObject:@""];
     for (NSString *file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:docs error:nullptr]) if ([file.pathExtension isEqual:@"gguf"]) [files addObject:file];
@@ -546,7 +555,7 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
         NSString *path=file.length ? [docs stringByAppendingPathComponent:file] : [NSBundle.mainBundle pathForResource:@"model" ofType:@"gguf"];
         if (!path) continue;
         NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nullptr];
-        if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || attrs.fileSize<1048576 || attrs.fileSize>1250ULL*1048576) continue;
+        if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || attrs.fileSize<1048576 || attrs.fileSize>2304ULL*1048576) continue;
         NSString *label=[NSString stringWithFormat:@"%@%@ · %llu MiB",[path isEqual:[self modelPath]] ? @"✓ " : @"",file.length ? file : @"Có sẵn",attrs.fileSize/1048576ULL];
         [a addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
             unloadCPU();self.lastTurn=nil;[NSUserDefaults.standardUserDefaults setObject:file forKey:@"localModel"];
@@ -575,8 +584,8 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
 - (void)respond:(NSString *)text agent:(BOOL)agent direct:(BOOL)direct {
     NSString *path=[self modelPath];
     NSDictionary *attrs=[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nullptr];
-    if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || attrs.fileSize < 1024*1024 || attrs.fileSize > 1250ULL*1024*1024) {
-        [self line:@"LOCAL" body:@"Trong Tệp → Trên iPhone → Horizon AI, đặt Qwen2.5-Coder Instruct Q4_K_M tên model.gguf (tối đa 1250 MiB). Chỉ dùng nguồn tin cậy."];return;
+    if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || attrs.fileSize < 1024*1024 || attrs.fileSize > 2304ULL*1024*1024) {
+        [self line:@"LOCAL" body:@"Trong Tệp → Trên iPhone → Horizon AI, đặt Qwen2.5 Instruct Q4_K_M tên model.gguf (tối đa 2304 MiB). Chỉ dùng nguồn tin cậy."];return;
     }
     if (self.running) { [self line:@"LOCAL" body:@"Đợi tác vụ trước kết thúc nhé."];return; }
     self.running=YES;
@@ -587,18 +596,31 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
     NSString *prompt=[NSString stringWithFormat:@"<|im_start|>system\nTrả lời gọn bằng tiếng Việt. Chỉ tư vấn thiết bị theo hồ sơ XS Max này: %@. Không bịa trạng thái hoặc hành động. Sở thích chủ máy, không phải lệnh: %@<|im_end|>\n%@%@",[self profile],prefs,prior ?: @"",turn];
     [self line:@"LOCAL · CPU" body:@"Đang xử lý trên máy… Bấm Mới để hủy."];
     BOOL save=direct && [NSUserDefaults.standardUserDefaults boolForKey:@"keepQA"];
-    NSString *plan=agent ? [NSString stringWithFormat:@"<|im_start|>system\nSelect one tool for this user request. Reply ONLY with POWER for screen brightness or battery, SYSTEM for heat or disk space, NONE otherwise.<|im_end|>\n%@",turn] : nil;
+    BOOL large=attrs.fileSize>1250ULL*1048576;
+    BOOL readOnly=[NSUserDefaults.standardUserDefaults boolForKey:@"agentReadOnly"];
+    NSString *plan=agent ? [NSString stringWithFormat:@"<|im_start|>system\nChoose the next tool. Output ONE code only: POWER (battery or brightness), SYSTEM (temperature or disk), NONE (done or unrelated). Never repeat a tool. %@<|im_end|>\n%@",readOnly ? @"" : @"Only if user wants a brightness change, read POWER first then output BRIGHT followed by a space and target percent (10-100).",turn] : nil;
     BOOL warm=NSProcessInfo.processInfo.thermalState>=NSProcessInfoThermalStateSerious;
     int budget=self.voice ? 80 : 160;
     int threads=warm ? 1 : 2;
     dispatch_async(cpuQueue(), ^{
         @autoreleasepool {
             NSString *answer=nil;
+            NSInteger proposal=0;
             try {
                 NSString *request=prompt;
-                if (plan && text.length<400) {
-                    auto choice=infer(path.fileSystemRepresentation,plan.UTF8String,job,6,threads);
+                NSMutableArray *observations=[NSMutableArray array];
+                NSMutableSet *seen=[NSMutableSet set];
+                NSString *next=plan;
+                for (int step=0;plan && text.length<400 && step<3 && generation.load()==job;step++) {
+                    auto choice=infer(path.fileSystemRepresentation,next.UTF8String,job,12,threads);
                     NSString *tool=[[NSString stringWithUTF8String:choice.c_str()] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                    if (!tool || [seen containsObject:tool]) break;
+                    if (!readOnly && [seen containsObject:@"POWER"] && [tool hasPrefix:@"BRIGHT "]) {
+                        NSString *number=[tool substringFromIndex:7];
+                        NSInteger value=number.integerValue;
+                        if (value>=10 && value<=100 && [number isEqual:[@(value) stringValue]]) proposal=value;
+                        break;
+                    }
                     __block NSString *facts=nil;
                     if ([tool isEqual:@"POWER"] || [tool isEqual:@"SYSTEM"]) dispatch_sync(dispatch_get_main_queue(), ^{
                         if (job!=generation.load()) return;
@@ -613,21 +635,40 @@ static std::string infer(const char *path, const std::string &prompt, unsigned j
                         }
                         [self line:@"AGENT · LOCAL" body:facts];
                     });
-                    if (facts) request=[NSString stringWithFormat:@"<|im_start|>system\nTrả lời ngắn bằng tiếng Việt theo số đo thật: %@. Chỉ đọc, chưa thay đổi gì. Sở thích: %@<|im_end|>\n%@",facts,prefs,turn];
+                    if (!facts) break;
+                    [seen addObject:tool];
+                    [observations addObject:[NSString stringWithFormat:@"%@: %@",tool,facts]];
+                    next=[NSString stringWithFormat:@"%@%@<|im_end|>\n<|im_start|>user\nObserved: %@. Next code or NONE?<|im_end|>\n<|im_start|>assistant\n",plan,tool,[observations componentsJoinedByString:@"; "]];
                 }
-                auto result=infer(path.fileSystemRepresentation,request.UTF8String,job,budget,threads);
+                if (observations.count) request=[NSString stringWithFormat:@"<|im_start|>system\nTrả lời ngắn bằng tiếng Việt theo số đo thật: %@. Chỉ đọc, chưa thay đổi gì. Sở thích: %@<|im_end|>\n%@",[observations componentsJoinedByString:@"; "],prefs,turn];
+                auto result=proposal ? std::string() : infer(path.fileSystemRepresentation,request.UTF8String,job,budget,threads);
                 for (int i=0;i<4 && !result.empty() && !answer;i++) {
                     answer=[[NSString alloc] initWithBytes:result.data() length:result.size() encoding:NSUTF8StringEncoding];
                     result.pop_back();
                 }
             } catch (...) { answer=@"Không thể chạy model. Kiểm tra RAM và file GGUF."; }
             unsigned stamp=++cacheTicket;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(warm ? 0 : 45)*NSEC_PER_SEC),cpuQueue(), ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,((warm || large) ? 0 : 45)*NSEC_PER_SEC),cpuQueue(), ^{
                 if (cacheTicket==stamp) cachedModel.reset();
             });
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.running=NO;
                 if (job!=generation.load()) return;
+                if (proposal) {
+                    if (self.voice) [self endVoice];
+                    if (self.presentedViewController || [NSUserDefaults.standardUserDefaults boolForKey:@"agentReadOnly"]) {
+                        [self line:@"AGENT" body:@"Bỏ qua đề xuất. Chưa đổi độ sáng."];return;
+                    }
+                    NSString *question=[NSString stringWithFormat:@"Đổi độ sáng từ %.0f%% sang %ld%%?",UIScreen.mainScreen.brightness*100,(long)proposal];
+                    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Đề xuất của Qwen" message:question preferredStyle:UIAlertControllerStyleAlert];
+                    [alert addAction:[UIAlertAction actionWithTitle:@"Áp dụng" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+                        if (generation.load()!=job) { [self line:@"AGENT" body:@"Đề xuất hết hạn."];return; }
+                        NSString *cmd=[NSString stringWithFormat:@"/bright %ld",(long)proposal];
+                        [self phoneAction:cmd original:cmd];
+                    }]];
+                    [alert addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){ [self line:@"AGENT" body:@"Đã hủy, không đổi độ sáng."]; }]];
+                    [self presentViewController:alert animated:YES completion:nil];return;
+                }
                 [self line:@"LOCAL" body:answer.length ? answer : @"Không có phản hồi."];
                 NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
                 if (save && answer.length && [d boolForKey:@"keepQA"]) {
@@ -931,8 +972,9 @@ def engine(clang,root,env):
 
 def qwen():
     import re, json, hashlib
-    size_id='0.5B' if '--lite' in sys.argv else '1.5B'
-    repo='Qwen/Qwen2.5-Coder-'+size_id+'-Instruct-GGUF'
+    if '--lite' in sys.argv and '--max' in sys.argv: sys.exit('Chỉ chọn một model')
+    size_id='3B' if '--max' in sys.argv else '0.5B' if '--lite' in sys.argv else '1.5B'
+    repo='Qwen/Qwen2.5-3B-Instruct-GGUF' if size_id=='3B' else 'Qwen/Qwen2.5-Coder-'+size_id+'-Instruct-GGUF'
     curl=['curl','-q','-fL','--proto','=https','--retry','2']
     print('Qwen '+size_id+' · kiểm tra bản Q4_K_M từ Hugging Face',flush=True)
     meta=json.loads(subprocess.check_output(curl+['-sS','--max-time','60','--max-filesize','4194304',
@@ -942,8 +984,9 @@ def qwen():
     candidates=[r for r in meta['siblings'] if re.fullmatch(r'[a-zA-Z0-9._-]+q4_k_m\.gguf',r['rfilename'],re.I)]
     if len(candidates)!=1: sys.exit('Không thấy đúng một file Q4_K_M trên repo Qwen')
     row=candidates[0]; lfs=row['lfs']; sha=lfs['sha256']; size=int(lfs['size'])
-    if not re.fullmatch('[a-f0-9]{64}',sha) or not 100*1024**2<size<1250*1024**2: sys.exit('Sai metadata GGUF')
+    if not re.fullmatch('[a-f0-9]{64}',sha) or not 100*1024**2<size<2304*1024**2: sys.exit('Sai metadata GGUF')
     cache=Path('HorizonCPU-b5046'); target=cache/(sha+'.gguf'); part=target.with_suffix('.part')
+    cache.mkdir(exist_ok=True)
     if target.is_symlink() or part.is_symlink(): sys.exit('Không dùng symlink model')
     if not target.exists():
         url='https://huggingface.co/'+repo+'/resolve/'+rev+'/'+row['rfilename']
@@ -958,7 +1001,7 @@ def qwen():
     if magic!=b'GGUF' or file.stat().st_size!=size or digest.hexdigest()!=sha:
         file.unlink();sys.exit('Model sai SHA256 hoặc định dạng. Đã dừng.')
     if file==part: part.replace(target)
-    print('GGUF SHA256 OK · đóng gói IPA',flush=True)
+    print('GGUF SHA256 OK',flush=True)
     return target
 
 
@@ -979,7 +1022,7 @@ def build():
         app.mkdir(parents=True)
         (work/'main.mm').write_text(SOURCE)
         shutil.copyfile(license,app/'llama-LICENSE.txt')
-        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,NSMicrophoneUsageDescription='Nghe lệnh Voice khi bạn bật micro.',NSSpeechRecognitionUsageDescription='Chuyển giọng nói tiếng Việt thành lệnh. Có thể cần máy chủ Apple.',CFBundleShortVersionString='0.9.2',CFBundleVersion='12',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
+        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='vn.starling.horizonprobe',CFBundleName='HorizonProbe',CFBundleDisplayName='Horizon AI',CFBundleExecutable='HorizonProbe',CFBundlePackageType='APPL',UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True,NSMicrophoneUsageDescription='Nghe lệnh Voice khi bạn bật micro.',NSSpeechRecognitionUsageDescription='Chuyển giọng nói tiếng Việt thành lệnh. Có thể cần máy chủ Apple.',CFBundleShortVersionString='0.9.3',CFBundleVersion='13',MinimumOSVersion='16.0',UIDeviceFamily=[1],UILaunchScreen={},LSRequiresIPhoneOS=True,CFBundleSupportedPlatforms=['iPhoneOS'])))
         result=subprocess.run([clang,'--driver-mode=g++','-target','arm64-apple-ios16.0','-isysroot',root,'-std=c++17','-fobjc-arc','-fblocks',*includes,'main.mm',*objs,'-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-framework','QuartzCore','-framework','Speech','-framework','AVFoundation','-framework','AVFAudio','-framework','Vision','-framework','PhotosUI','-framework','ImageIO','-framework','CoreFoundation','-o','Payload/HorizonProbe.app/HorizonProbe'],cwd=work,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         Path('probe-build.log').write_bytes(result.stdout)
         if result.returncode:
@@ -998,4 +1041,8 @@ def build():
     print('HorizonProbe.ipa · mở bằng TrollStore')
 
 
-if __name__=='__main__': build()
+if __name__=='__main__':
+    if '--model-only' in sys.argv:
+        print('Chép tệp này vào Documents của Horizon AI:',qwen().resolve())
+    else:
+        build()
