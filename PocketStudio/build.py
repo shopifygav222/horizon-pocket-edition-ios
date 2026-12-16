@@ -42,7 +42,7 @@ def build(work, sdks, icons=None):
         plist = dict(CFBundleExecutable=exe.name, CFBundleIdentifier='vn.starling.pocketdemo', CFBundleName=exe.name, CFBundleDisplayName='Pocket Demo', CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0', MinimumOSVersion='16.0', UIDeviceFamily=[1], UILaunchScreen={}, LSRequiresIPhoneOS=True, CFBundleSupportedPlatforms=['iPhoneOS'])
         if icons:
             plist.update(CFBundleIdentifier='vn.starling.horizonstudio', CFBundleDisplayName='Horizon Studio',
-                         CFBundleShortVersionString='0.3.1', CFBundleIcons={'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon60']}})
+                         CFBundleShortVersionString='0.3.2', CFBundleIcons={'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon60']}})
             for scale, data in icons.items():
                 (app/f'Icon60@{scale}x.png').write_bytes(data)
         (app/'Info.plist').write_bytes(plistlib.dumps(plist))
@@ -61,7 +61,7 @@ def build(work, sdks, icons=None):
             raise ValueError('Lỗi compile. Chưa chạy linker.')
         print('2/2 · Link arm64',flush=True)
         link = [clang,'-B'+str(tools),'-target','arm64-apple-ios16.0','-isysroot',sdkarg,
-                str(obj.relative_to(work)),'-fobjc-arc','-framework','UIKit','-framework','Foundation','-lobjc','-o',str(exe.relative_to(work))]
+                str(obj.relative_to(work)),'-fobjc-arc','-framework','UIKit','-framework','Foundation','-framework','CoreGraphics','-o',str(exe.relative_to(work))]
         if subprocess.run(link,cwd=work,env=env,timeout=90).returncode:
             raise ValueError('Lỗi linker. Chưa tạo IPA.')
         if struct.unpack('<4I',exe.read_bytes()[:16])[0:2] != (0xfeedfacf,0x100000c) or struct.unpack_from('<I',exe.read_bytes(),12)[0]!=2:
