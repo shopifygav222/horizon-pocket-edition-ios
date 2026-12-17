@@ -132,6 +132,28 @@ text = text.replace('pos[1] as f32 * 0.13).rem_euclid(1.0) * 6.28;',
 text = text.replace('verts.chunks_exact_mut(4).zip(&flag)',
                     'verts.as_chunks_mut::<4>().0.iter_mut().zip(&flag)')
 path.write_text(text)
+
+# The Physics catalog archive is immutable. Apply compatibility changes only
+# to its generated helpers, not to player data or the distributed archive.
+client = path.parents[2] / 'horizon-client/src'
+for file in (client / 'client_lib.rs', client / 'mobs/render.rs'):
+    if not file.exists():
+        continue
+    text = file.read_text()
+    for old, new in [
+        ('fn horizon_physics_part(out: &Vec<Vertex>)', 'fn horizon_physics_part(out: &[Vertex])'),
+        ('((1.0 - t) / 0.4).min(1.0).max(0.3)', '((1.0 - t) / 0.4).clamp(0.3, 1.0)'),
+        ('hv.dot(n).max(0.0).min(6.0)', 'hv.dot(n).clamp(0.0, 6.0)'),
+        ('rest.len() % 4 != 0', ' !rest.len().is_multiple_of(4)'),
+        ('s.sim_speed as f32,', 's.sim_speed,'),
+        ('s.item_spin as f32,', 's.item_spin,'),
+        ('s.particle_life as f32,', 's.particle_life,'),
+    ]:
+        text = text.replace(old, new)
+    # Preserve the upstream quaternion and random-number API used by mixins.
+    for signature in ('pub fn mul(self, o: Quat) -> Quat', 'pub fn next(&mut self) -> f64'):
+        text = text.replace(signature, '#[allow(clippy::should_implement_trait)]\n    ' + signature)
+    file.write_text(text)
 PYFIX
 
 # horizon-android builds android_lib.rs again: the workspace is whole for Cargo.

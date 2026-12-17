@@ -353,6 +353,11 @@ jobs:
             || cp packaging/ios/registry/index.json "$RUNNER_TEMP/catalog-index.json"
           python3 tools/ios_native_sdk.py add "$RUNNER_TEMP/catalog-index.json" "$RUNNER_TEMP/catalog" ${CATALOG_MODS//,/ } \
             | tee "$RUNNER_TEMP/catalog-mods.json"
+      - name: Normalize machine-fixable mixin diagnostics before compiling
+        if: ${{ needs.stage.result == 'success' && !inputs.mods && !inputs.catalog_mods && !inputs.artifact }}
+        run: |
+          cargo clippy --fix --allow-dirty --allow-staged --target "$IOS_TARGET" \
+            -p horizon-ios-game -- -W clippy::collapsible_if
       # --keep-going: every crate that can be built is, so one run reports every error.
       - name: Build the game
         id: build

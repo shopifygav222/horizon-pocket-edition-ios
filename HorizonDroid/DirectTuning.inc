@@ -95,6 +95,7 @@ static void HDwatch(Launcher *owner) {
         NSURLCache *cache=NSURLCache.sharedURLCache;
         NSUInteger before=cache.currentMemoryUsage;
         cache.memoryCapacity=MIN(cache.memoryCapacity,1024*1024);
+        hdRequestTrim();
         HDdownloads.maxConcurrentOperationCount=2;
         if (host.warmRunning && !host.warmApp && !host.runningPkg && !host.preparing) aoi_android_warm_stop();
         [host append:[NSString stringWithFormat:@"[RAM] iOS báo thiếu bộ nhớ · cache trước %lu KiB · giới hạn tải đang chạy: 2",(unsigned long)(before/1024)]];
@@ -212,18 +213,46 @@ static void HDassets(Launcher *owner) {
     [super viewDidLoad]; self.title=@"Direct03 · Hiệu năng";
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Xong" style:UIBarButtonItemStyleDone target:self action:@selector(closePanel)];
 }
+- (void)hdOptimize {
+    Launcher *owner=self.owner;
+    AoiApp *app=[AoiApp withPackage:@"com.movtery.zalithlauncher.v2"];
+    NSString *state=app.compileState;
+    BOOL profile=[state isEqual:@"verify"];
+    NSString *blocked=nil;
+    if (!app) blocked=@"Chưa cài Zalith.";
+    else if (aoi_android_compiling()) blocked=@"Đang biên dịch. Xem tiến độ ở màn hình chính.";
+    else if (owner.runningPkg || owner.preparing || owner.warmRunning) blocked=@"Đóng phiên Android và tắt làm nóng trước khi tối ưu.";
+    else if (app.compiled && !profile) blocked=@"Đã có mã biên dịch cho bản APK này.";
+    NSString *message=blocked ?: (profile ? @"Dùng hồ sơ ART để biên dịch phần thường chạy. Nếu chưa có hồ sơ, hãy dùng Zalith thêm trước khi thử lại." : @"Tạo cache DEX cục bộ. APK lớn có thể chỉ được xác minh ở lượt đầu. Quá trình này tốn thời gian và pin, không cần làm mỗi lần mở.");
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Tối ưu Zalith" message:message preferredStyle:UIAlertControllerStyleAlert];
+    if (!blocked) [alert addAction:[UIAlertAction actionWithTitle:@"Bắt đầu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+        [self dismissViewControllerAnimated:YES completion:^{
+            if (!owner.runningPkg && !owner.preparing && !aoi_android_compiling()) [owner compile:app faster:profile];
+        }];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:blocked ? @"OK" : @"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
 - (void)closePanel { [self dismissViewControllerAnimated:YES completion:nil]; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return 3;}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 5; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return section==4 ? 1 : 3;}
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return @[@"Hiển thị",@"Tài nguyên máy",@"Minecraft Java 26.3",@"Nhập file từ iPhone"][section];
+    return @[@"Hiển thị",@"Tài nguyên máy",@"Minecraft Java 26.3",@"Nhập file từ iPhone",@"Khởi động và hiệu năng"][section];
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return @[@"Chạm để đổi. Xoay máy trước khi mở Zalith. Thay đổi độ phân giải khi khởi động Android mới, không đổi kích thước phiên đang chạy.",@"Tắt làm nóng để tiết kiệm RAM chờ. Chế độ CPU chỉ dùng khi lỗi hình ảnh. Thoát hẳn rồi mở lại sau khi đổi GPU.",@"Chỉ nạp assets chính thức vào .minecraft mặc định, có thể tốn nhiều dữ liệu. Dùng Wi-Fi. Không thay tải thư viện, cài game và đăng nhập trong Zalith.",@"Chỉ thư mục mặc định, không áp dụng bản cô lập. Chỉ nhập file tin cậy. Mod cần đúng loader, shader cần Iris hoặc tương đương. Chọn renderer trong Zalith."][section];
+    return @[@"Chạm để đổi. Xoay máy trước khi mở Zalith. Thay đổi độ phân giải khi khởi động Android mới, không đổi kích thước phiên đang chạy.",@"Tắt làm nóng để tiết kiệm RAM chờ. Chế độ CPU chỉ dùng khi lỗi hình ảnh. Thoát hẳn rồi mở lại sau khi đổi GPU.",@"Chỉ nạp assets chính thức vào .minecraft mặc định, có thể tốn nhiều dữ liệu. Dùng Wi-Fi. Không thay tải thư viện, cài game và đăng nhập trong Zalith.",@"Chỉ thư mục mặc định, không áp dụng bản cô lập. Chỉ nhập file tin cậy. Mod cần đúng loader, shader cần Iris hoặc tương đương. Chọn renderer trong Zalith.",@"verify: cache xác minh. speed-profile: mã thường dùng. Đổi APK có thể cần tạo lại cache và phiên lưu."][section];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     NSInteger i=ip.section*3+ip.row;
+    if (i==12) {
+        AoiApp *app=[AoiApp withPackage:@"com.movtery.zalithlauncher.v2"];
+        NSString *state=app.compileState;
+        cell.textLabel.text=@"Tối ưu DEX Zalith";
+        cell.detailTextLabel.text=aoi_android_compiling() ? @"Đang chạy" : (state.length ? state : @"Chưa tạo");
+        cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
     NSInteger fps=[HDPrefs integerForKey:@"hd.fps"];
     cell.textLabel.text=@[@"Độ phân giải",@"Giới hạn hiển thị",@"Khung Android",@"Làm nóng Android",@"GPU Metal",@"Tự mở Zalith",@"Luồng tải assets",@"Nạp assets 26.3",@"Chia sẻ log thoát",@"Mods",@"Resource packs",@"Shader packs"][i];
     cell.detailTextLabel.text=@[[NSString stringWithFormat:@"%ld%% · %ld dpi",lround(HDdpi()/3.2),(long)HDdpi()],fps ? [NSString stringWithFormat:@"%ld FPS",(long)fps] : @"Tự do",@[@"Theo máy",@"Ngang",@"Dọc"][[HDPrefs objectForKey:@"hd.layout"] ? [HDPrefs integerForKey:@"hd.layout"] : 1],[HDPrefs boolForKey:@"hd.warm"] ? @"Bật" : @"Tắt",[HDPrefs boolForKey:@"hd.cpu"] ? @"Tắt" : @"Ưu tiên",[HDPrefs boolForKey:@"hd.autoOpen"] ? @"Bật" : @"Tắt",[NSString stringWithFormat:@"%ld",(long)HDworkers()],@"Mojang",@".txt",@".jar",@".zip",@".zip"][i];
@@ -231,6 +260,7 @@ static void HDassets(Launcher *owner) {
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
     NSInteger i=ip.section*3+ip.row;
+    if (i==12) { [self hdOptimize]; return; }
     if (i==5) {
         [HDPrefs setBool:![HDPrefs boolForKey:@"hd.autoOpen"] forKey:@"hd.autoOpen"];
         [tableView reloadData]; return;

@@ -19,7 +19,7 @@ BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-141.ipa')
+OUT = Path('DroidDirect03-142.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'SafariServices UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -32,7 +32,7 @@ def modify(src):
         src = src.replace(old, new)
     edit('#define APP_NAME @"LiquidAPK"','#define APP_NAME @"DroidDirect 03"')
     edit('        [self resumeCompiles];', '''        // Install the verified APK once. Do not queue dex2oat on launch.
-        [self append:@"Direct03 build 141 · snapshot guard"];
+        [self append:@"Direct03 build 142 · snapshot guard"];
         if (![HDPrefs boolForKey:@"hd.modern137"] || ![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
             @autoreleasepool {
                 NSString *path = [NSBundle.mainBundle pathForResource:@"Zalith" ofType:@"apk"];
@@ -45,7 +45,7 @@ def modify(src):
             }
             [self reload];
         }
-        if ([HDPrefs boolForKey:@"hd.autoOpen"] && !self.presentedViewController) {
+        if ([HDPrefs boolForKey:@"hd.autoOpen"] && !aoi_android_compiling() && !self.presentedViewController) {
             AoiApp *last=[AoiApp withPackage:@"com.movtery.zalithlauncher.v2"];
             if (last && !self.runningPkg && !self.preparing) {
                 // Disarm until a live session survives startup, avoiding restart loops.
@@ -190,6 +190,8 @@ def modify(src):
     edit('CFDataRef d = CFDataCreate(NULL, px,', 'static CGColorSpaceRef rgb; static dispatch_once_t once; dispatch_once(&once, ^{ rgb=CGColorSpaceCreateDeviceRGB(); });\n        CFDataRef d = CFDataCreate(NULL, px,')
     edit('CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();\n        CGImageRef cg = CGImageCreate(w, h, 8, 32, w * 4,','CGColorSpaceRef cs = CGColorSpaceRetain(rgb);\n        CGImageRef cg = CGImageCreate(w, h, 8, 32, w * 4,')
     edit('@interface ScreenVC : UIViewController', '''extern unsigned hdTakeSurfacePeak(void);
+extern void hdSetPacing(int fps);
+extern void hdRequestTrim(void);
 @interface ScreenVC : UIViewController <UIDocumentPickerDelegate>
 @property(atomic) NSInteger hdFrameLimit;
 @property(nonatomic,strong) UILabel *hdHUD;
@@ -198,7 +200,9 @@ def modify(src):
 @property(nonatomic) unsigned hdImages;''')
     edit('    self.onScreen = YES;', '''    self.hdFrameLimit=[NSUserDefaults.standardUserDefaults integerForKey:@"hd.fps"];
     self.onScreen = YES;
+    hdSetPacing(0);
     if (![self.app.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"]) { aoi_android_redraw(); return; }
+    hdSetPacing(self.hdPressure ? 20 : (int)self.hdFrameLimit);
     if (!self.hdHUD) {
         UILabel *hud=[UILabel new];
         hud.userInteractionEnabled=NO;
@@ -281,6 +285,7 @@ def modify(src):
 - (void)hdChoice:(UISegmentedControl *)sender {
     NSArray *values=@[@0,@20,@30,@45,@60];
     self.hdFrameLimit=[values[sender.selectedSegmentIndex] integerValue];
+    hdSetPacing(self.hdPressure ? 20 : (int)self.hdFrameLimit);
     [NSUserDefaults.standardUserDefaults setObject:values[sender.selectedSegmentIndex] forKey:@"hd.fps"];
 }
 - (void)hdScale:(UISlider *)slider {
@@ -293,10 +298,10 @@ def modify(src):
     NSUInteger freeMB=os_proc_available_memory()/1048576;
     if (!freeMB) { self.hdMemory.text=@"Không đọc được ngân sách RAM"; return; }
     if (freeMB<256 && !self.hdPressure) {
-        self.hdPressure=YES;
+        self.hdPressure=YES; hdRequestTrim(); hdSetPacing(20);
         NSURLCache *cache=NSURLCache.sharedURLCache;
         cache.memoryCapacity=MIN(cache.memoryCapacity,1048576);
-    } else if (freeMB>448) self.hdPressure=NO;
+    } else if (freeMB>448 && self.hdPressure) { self.hdPressure=NO; hdSetPacing((int)self.hdFrameLimit); }
     self.hdMemory.text=[NSString stringWithFormat:@"RAM còn cho app: %lu MiB · %@",(unsigned long)freeMB,self.hdPressure ? @"Giảm tải 20 FPS" : @"Bình thường"];
 }
 - (void)hdSetup {
@@ -324,7 +329,7 @@ def modify(src):
     NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
     for (NSInteger i=0;i<2;i++) {
         UILabel *title=[UILabel new]; title.font=[UIFont boldSystemFontOfSize:14];
-        title.text=i ? @"FPS Bridge · áp dụng ngay" : @"Độ phân giải · lần mở Android sau";
+        title.text=i ? @"FPS · 20/30 giảm cả nhịp Android" : @"Độ phân giải · lần mở Android sau";
         [sheet addArrangedSubview:title];
         if (!i) {
             self.hdScaleLabel=title;
@@ -473,6 +478,28 @@ def tune_snapshot(src):
     }''')
 
 
+def tune_sf(src):
+    # Keep Android's physical display at 60 Hz. Pace one-shot requests on
+    # whole display ticks; continuous rate subscriptions keep their ABI.
+    marker='struct conn {'
+    request='if (!c->oneshot) { c->oneshot = 1; c->next = t + PERIOD_NS - t % PERIOD_NS; }'
+    if src.count(marker)!=1 or src.count(request)!=1:
+        raise ValueError('Unexpected SurfaceFlinger source')
+    return src.replace(marker, '''static unsigned hdDivisor = 1;
+void hdSetPacing(int fps) {
+    unsigned div = fps == 20 ? 3 : fps == 30 ? 2 : 1;
+    __atomic_store_n(&hdDivisor, div, __ATOMIC_RELAXED);
+}
+static int64_t hdNextTick(int64_t t) {
+    int64_t step = PERIOD_NS * __atomic_load_n(&hdDivisor, __ATOMIC_RELAXED);
+    return t + step - t % step;
+}
+''' + marker).replace(request, '''if (!c->oneshot) {
+            c->oneshot = 1;
+            c->next = c->rate > 0 ? t + PERIOD_NS - t % PERIOD_NS : hdNextTick(t);
+        }''')
+
+
 def tune_gpu(src):
     # Preserve Android composition and pixel order; skip the extra staging row
     # for RGBA/RGBX. Only converted formats need scratch memory.
@@ -481,11 +508,35 @@ def tune_gpu(src):
         if src.count(old) != 1:
             raise ValueError('Unexpected ANGLE bridge: '+old)
         src=src.replace(old,new)
+    # Single host GL worker; never retain an oversized scratch allocation.
+    edit('static struct surf surfs[MAXSURF];', '''static uint8_t *hdPixels;
+static size_t hdCapacity;
+static int hdTrim;
+void hdRequestTrim(void) { __atomic_store_n(&hdTrim, 1, __ATOMIC_RELAXED); }
+static void hdReleasePixels(void) {
+    free(hdPixels); hdPixels=NULL; hdCapacity=0;
+}
+static uint8_t *hdAcquirePixels(size_t bytes) {
+    if (__atomic_exchange_n(&hdTrim, 0, __ATOMIC_RELAXED)) hdReleasePixels();
+    if (bytes > 8u*1024*1024) return malloc(bytes);
+    if (bytes > hdCapacity) {
+        hdReleasePixels();
+        hdPixels=malloc(bytes);
+        if (hdPixels) hdCapacity=bytes;
+    }
+    return hdPixels;
+}
+static struct surf surfs[MAXSURF];''')
+    edit('    memset(surfs, 0, sizeof surfs);', '    hdReleasePixels();\n    memset(surfs, 0, sizeof surfs);')
+    edit('        first_log = 1;', '        first_log = getenv("AOI_GL_FIRST") != NULL;')
+    edit('    free(px); free(row);\n    return 1;', '''    if (px != hdPixels) free(px);
+    free(row);
+    return 1;''')
     edit('    uint8_t *px = malloc((size_t)w * (size_t)h * 4), *row = malloc((size_t)stride * 4);', '''    if (w <= 0 || h <= 0 || stride < w) return 0;
     int convert = format == 4 || format == 5;
-    uint8_t *px = malloc((size_t)w * (size_t)h * 4);
+    uint8_t *px = hdAcquirePixels((size_t)w * (size_t)h * 4);
     uint8_t *row = convert ? malloc((size_t)w * (size_t)bpp) : NULL;''')
-    edit('if (!px || !row)', 'if (!px || (convert && !row))')
+    edit('if (!px || !row) { free(px);', 'if (!px || (convert && !row)) { if (px != hdPixels) free(px);')
     edit('} else memcpy(row, s, (size_t)w * 4);', '}')
     edit('(uint64_t)bpp, row, (uint64_t)w', '(uint64_t)bpp, convert ? row : s, (uint64_t)w')
     edit('    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);', '''    static int reported;
@@ -587,7 +638,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='141',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='142',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
@@ -623,7 +674,9 @@ def main():
         for n in z.namelist():
             if n.startswith(('core/','gpu/','ios/','include/')): z.extract(n,work)
         android=work/'ios/androidtest.c'
-        android.write_text(android.read_text().replace('"apk %lld %lld odex', '"hd141 apk %lld %lld odex'))
+        android.write_text(android.read_text().replace('"apk %lld %lld odex', '"hd142 apk %lld %lld odex'))
+        sf=work/'core/sf.c'
+        sf.write_text(tune_sf(sf.read_text()))
         proc=work/'core/proc.c'
         proc.write_text(tune_exit(proc.read_text()))
         snap=work/'core/snap.c'
@@ -641,7 +694,7 @@ def main():
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-141.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-142.ipa bằng TrollStore')
 
 
 if __name__=='__main__':
