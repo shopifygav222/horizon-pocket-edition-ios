@@ -9,7 +9,11 @@ import zipfile
 
 
 def unpack(stream, root):
-    if tarfile.lzma is not None:
+    try:
+        import lzma
+    except ImportError:
+        lzma = None
+    if lzma is not None:
         return read_tar(stream, root, 'r|xz')
     if not shutil.which('xz'):
         raise ValueError('Thiếu lzma và xz trong Luros')
@@ -50,6 +54,13 @@ def read_tar(stream, root, mode):
         shutil.copyfile(real,dest)
 
 
+def check_arm64(file):
+    with file.open('rb') as stream:
+        header = stream.read(20)
+    if (header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\xb7\x00'):
+        raise ValueError(f'Không phải ELF ARM64: {file}')
+
+
 def stage(apk, folder):
     folder.mkdir(exist_ok=True)
     with zipfile.ZipFile(apk) as z:
@@ -69,4 +80,6 @@ def stage(apk, folder):
                 entry='lib/arm64-v8a/'+name
                 if name=='libjsound.so' and entry not in z.namelist(): continue
                 (lib/name).write_bytes(z.read(entry))
+            for file in [root/'bin/java', lib/'server/libjvm.so', lib/'libawt_xawt.so']:
+                check_arm64(file)
             (root/'version').write_bytes(z.read(base+'version'))

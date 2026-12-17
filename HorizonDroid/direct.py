@@ -19,7 +19,7 @@ BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-133.ipa')
+OUT = Path('DroidDirect03-134.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -79,19 +79,43 @@ def modify(src):
             for (NSString *name in @[@"Internal-17",@"Internal-21",@"Internal-25"]) {
                 NSString *src = [assets stringByAppendingPathComponent:name];
                 NSString *dest = [base stringByAppendingPathComponent:name];
-                if (![fm fileExistsAtPath:src]) continue;
-                if ([fm fileExistsAtPath:[dest stringByAppendingPathComponent:@"version"]]) continue;
+                if (![fm fileExistsAtPath:src]) {
+                    [notes addObject:[name stringByAppendingString:@": thiếu trong IPA"]]; continue;
+                }
+                NSString *sandbox = [[a.dir stringByResolvingSymlinksInPath] stringByAppendingString:@"/"];
+                if (![[dest stringByResolvingSymlinksInPath] hasPrefix:sandbox]) {
+                    [notes addObject:[name stringByAppendingString:@": đường dẫn không hợp lệ"]]; continue;
+                }
+                BOOL (^complete)(NSString *) = ^BOOL(NSString *folder) {
+                    for (NSString *part in @[@"version", @"release", @"lib/modules", @"bin/java", @"lib/server/libjvm.so", @"lib/libawt_xawt.so"]) {
+                        NSString *file = [folder stringByAppendingPathComponent:part];
+                        NSString *original = [src stringByAppendingPathComponent:part];
+                        if (![[file stringByResolvingSymlinksInPath] hasPrefix:sandbox]) return NO;
+                        NSDictionary *attrs = [fm attributesOfItemAtPath:file error:nil];
+                        if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || !attrs.fileSize ||
+                            attrs.fileSize != [fm attributesOfItemAtPath:original error:nil].fileSize) return NO;
+                        if (([part isEqual:@"version"] || [part isEqual:@"release"]) &&
+                            ![fm contentsEqualAtPath:file andPath:original]) return NO;
+                    }
+                    return YES;
+                };
+                if (complete(dest)) {
+                    [notes addObject:[name stringByAppendingString:@": đã kiểm tra, dùng lại"]]; continue;
+                }
                 NSString *tmp = [a.dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
                 NSError *err = nil;
                 BOOL ok = [fm createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:&err]
                     && [fm copyItemAtPath:src toPath:tmp error:&err];
+                if (ok) ok = complete(tmp);
                 NSString *backup = [tmp stringByAppendingString:@".partial"];
                 BOOL moved = NO;
                 if (ok && [fm fileExistsAtPath:dest]) {
                     moved = [fm moveItemAtPath:dest toPath:backup error:&err]; ok = moved;
                 }
                 if (ok) ok = [fm moveItemAtPath:tmp toPath:dest error:&err];
-                if (!ok && moved) [fm moveItemAtPath:backup toPath:dest error:nil];
+                if (!ok && moved && ![fm moveItemAtPath:backup toPath:dest error:nil])
+                    [notes addObject:[@"Bản cũ ở: " stringByAppendingString:backup]];
+                if (ok && moved) [fm removeItemAtPath:backup error:nil];
                 [fm removeItemAtPath:tmp error:nil];
                 [notes addObject:[NSString stringWithFormat:@"%@: %@",name,ok ? @"ready" : (err.localizedDescription ?: @"failed")]];
             }
@@ -127,17 +151,107 @@ def modify(src):
             double wait=fps ? MAX(0.0,vc.lastPresented+1.0/fps-CACurrentMediaTime()) : 0;
             if (!scheduled) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait*NSEC_PER_SEC)),dispatch_get_main_queue(), ^{''')
     edit('latest = vc.pendingFrame; vc.pendingFrame = nil;', 'latest = vc.pendingFrame; vc.pendingFrame = nil; vc.lastPresented=CACurrentMediaTime();')
+    edit('self.log = [NSMutableString string];','self.log = [NSMutableString string]; HDwatch(self);')
+    edit('NSLog(@"%@", line);','/* Keep diagnostics in the bounded app log only. */')
+    edit('self.log.length > 400000','self.log.length > 131072')
+    edit('CFDataRef d = CFDataCreate(NULL, px,', 'static CGColorSpaceRef rgb; static dispatch_once_t once; dispatch_once(&once, ^{ rgb=CGColorSpaceCreateDeviceRGB(); });\n        CFDataRef d = CFDataCreate(NULL, px,')
+    edit('CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();\n        CGImageRef cg = CGImageCreate(w, h, 8, 32, w * 4,','CGColorSpaceRef cs = CGColorSpaceRetain(rgb);\n        CGImageRef cg = CGImageCreate(w, h, 8, 32, w * 4,')
+    edit('@interface ScreenVC : UIViewController', '''extern unsigned hdTakeSurfacePeak(void);
+@interface ScreenVC : UIViewController
+@property(nonatomic,strong) UILabel *hdHUD;
+@property(nonatomic,strong) NSTimer *hdTimer;
+@property(nonatomic) CFTimeInterval hdStart;
+@property(nonatomic) unsigned hdImages;''')
+    edit('    self.onScreen = YES;', '''    self.onScreen = YES;
+    if (![self.app.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"]) { aoi_android_redraw(); return; }
+    if (!self.hdHUD) {
+        UILabel *hud=[UILabel new];
+        hud.userInteractionEnabled=NO;
+        hud.numberOfLines=2;
+        hud.font=[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold];
+        hud.textColor=[UIColor colorWithRed:0.54 green:1 blue:0.81 alpha:1];
+        hud.backgroundColor=[UIColor colorWithWhite:0 alpha:0.68];
+        hud.layer.cornerRadius=7; hud.clipsToBounds=YES;
+        hud.translatesAutoresizingMaskIntoConstraints=NO;
+        [self.view addSubview:hud]; self.hdHUD=hud;
+        UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [hud.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:6],
+            [hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:6],
+            [hud.widthAnchor constraintEqualToConstant:164],
+            [hud.heightAnchor constraintEqualToConstant:39]]];
+    }
+    self.hdHUD.text=@"  Zalith EGL  —\\n  Bridge  —";
+    self.hdImages=0; hdTakeSurfacePeak(); self.hdStart=CACurrentMediaTime();
+    [self.hdTimer invalidate];
+    __weak ScreenVC *weakVC=self;
+    self.hdTimer=[NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){
+        ScreenVC *vc=weakVC;
+        if (!vc || !vc.onScreen) { [timer invalidate]; return; }
+        CFTimeInterval now=CACurrentMediaTime(), dt=now-vc.hdStart;
+        unsigned guest=hdTakeSurfacePeak(), bridge=vc.hdImages;
+        vc.hdImages=0; vc.hdStart=now;
+        if (dt<=0 || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
+            vc.hdHUD.text=@"  —"; return;
+        }
+        NSString *egl=guest ? [NSString stringWithFormat:@"%.1f FPS",guest/dt] : @"—";
+        vc.hdHUD.text=[NSString stringWithFormat:@"  Zalith EGL  %@\\n  Bridge  %.1f FPS",egl,bridge/dt];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.hdTimer forMode:NSRunLoopCommonModes];''')
+    edit('    self.onScreen = NO;', '''    self.onScreen = NO;
+    [self.hdTimer invalidate]; self.hdTimer=nil;''')
+    edit('    self.screen.image = img;', '    self.screen.image = img; self.hdImages++;')
+    return src
+
+
+def tune_gpu(src):
+    # Preserve Android composition and pixel order; skip the extra staging row
+    # for RGBA/RGBX. Only converted formats need scratch memory.
+    def edit(old, new):
+        nonlocal src
+        if src.count(old) != 1:
+            raise ValueError('Unexpected ANGLE bridge: '+old)
+        src=src.replace(old,new)
+    edit('    uint8_t *px = malloc((size_t)w * (size_t)h * 4), *row = malloc((size_t)stride * 4);', '''    if (w <= 0 || h <= 0 || stride < w) return 0;
+    int convert = format == 4 || format == 5;
+    uint8_t *px = malloc((size_t)w * (size_t)h * 4);
+    uint8_t *row = convert ? malloc((size_t)w * (size_t)bpp) : NULL;''')
+    edit('if (!px || !row)', 'if (!px || (convert && !row))')
+    edit('} else memcpy(row, s, (size_t)w * 4);', '}')
+    edit('(uint64_t)bpp, row, (uint64_t)w', '(uint64_t)bpp, convert ? row : s, (uint64_t)w')
+    edit('    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);', '''    static int reported;
+    if (!__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED)) {
+        const GLubyte *renderer = glGetString(GL_RENDERER);
+        const GLubyte *version = glGetString(GL_VERSION);
+        say(p, "renderer=%s API=%s surface=%dx%d format=%d",
+            renderer ? (const char *)renderer : "?", version ? (const char *)version : "?", w, h, format);
+    }
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);''')
+    edit('static struct surf surfs[MAXSURF];', """static struct surf surfs[MAXSURF];
+static unsigned hdCounts[MAXSURF];
+// Count the busiest EGL surface, not the sum of overlapping windows.
+unsigned hdTakeSurfacePeak(void) {
+    unsigned peak=0;
+    for (int i=0;i<MAXSURF;i++) {
+        unsigned n=__atomic_exchange_n(&hdCounts[i],0,__ATOMIC_RELAXED);
+        if (n>peak) peak=n;
+    }
+    return peak;
+}""")
+    edit('        ok = readback(p, sf, s[1], (int)s[2], (int)s[3]);', """        ok = readback(p, sf, s[1], (int)s[2], (int)s[3]);
+        if (ok) __atomic_fetch_add(&hdCounts[sf-surfs],1,__ATOMIC_RELAXED);""")
     return src
 
 
 def angle(work):
     cache = Path('angle-7578.zip')
-    if not cache.exists():
+    if cache.is_symlink(): raise ValueError("Không dùng symlink ANGLE")
+    if not cache.exists() or cache.stat().st_size!=4087116 or hashlib.sha256(cache.read_bytes()).hexdigest()!=ANGLE_HASH:
         tmp = work/'angle.zip'
         subprocess.run(['curl','-q','-fsSL','--proto','=https','--retry','2','--max-filesize','5000000','-o',str(tmp),ANGLE],check=True)
         if hashlib.sha256(tmp.read_bytes()).hexdigest()!=ANGLE_HASH:
             raise ValueError('ANGLE checksum')
-        tmp.rename(cache)
+        tmp.replace(cache)
     if cache.stat().st_size!=4087116 or hashlib.sha256(cache.read_bytes()).hexdigest()!=ANGLE_HASH:
         raise ValueError('Sai angle-7578.zip')
     with zipfile.ZipFile(cache) as z:
@@ -178,7 +292,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='133',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='134',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
@@ -192,6 +306,13 @@ def package(work, dex):
         dst.write(zalith.NAME,BASE+'Zalith.apk',compress_type=zipfile.ZIP_STORED)
     with zipfile.ZipFile(temp) as z:
         if z.testzip() or z.read(ENTRY)!=dex or z.getinfo(BASE+'Zalith.apk').file_size!=zalith.SIZE: raise ValueError('IPA CRC')
+        if z.read(BASE+'ApkOnIphone') != (work/'ApkOnIphone').read_bytes():
+            raise ValueError('Sai executable')
+        for runtime in (work/'JRE').glob('Internal-*'):
+            for part in ('version','release','lib/modules','lib/server/libjvm.so','bin/java'):
+                name=BASE+'JRE/'+runtime.name+'/'+part
+                if z.getinfo(name).file_size != (runtime/part).stat().st_size:
+                    raise ValueError('Sai JRE: '+name)
     temp.rename(OUT)
 
 
@@ -204,6 +325,8 @@ def main():
         work=Path(d)
         for n in z.namelist():
             if n.startswith(('core/','gpu/','ios/','include/')): z.extract(n,work)
+        gpu=work/'gpu/host.c'
+        gpu.write_text(tune_gpu(gpu.read_text()))
         source=work/'ios/main.m'
         source.with_name('DirectTuning.inc').write_bytes(z.read('DirectTuning.inc'))
         source.write_text(modify(source.read_text()))
@@ -213,7 +336,7 @@ def main():
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-133.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-134.ipa bằng TrollStore')
 
 
 if __name__=='__main__':

@@ -37,6 +37,47 @@ static NSDictionary *HDmetadata(NSURLSession *session, NSDictionary *entry) {
     if (![entry isKindOfClass:NSDictionary.class] || !HDvalid(entry[@"sha1"])) return nil;
     return HDjson(HDread(session,entry[@"url"],entry[@"sha1"]));
 }
+// Only process closed host logs before Android starts. Keep the diagnostic tail.
+static void HDtrim(Launcher *owner) {
+    AoiApp *app=[AoiApp withPackage:@"com.movtery.zalithlauncher.v2"];
+    NSFileManager *fm=NSFileManager.defaultManager;
+    for (NSString *ext in @[@".log",@".log.1",@".dex2oat.log"]) {
+        if (!app.dir.length) return;
+        NSString *path=[app.dir stringByAppendingString:ext];
+        NSDictionary *attrs=[fm attributesOfItemAtPath:path error:nil];
+        if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || !attrs.fileSize) continue;
+        NSFileHandle *f=[NSFileHandle fileHandleForReadingAtPath:path];
+        NSData *tail=nil;
+        if ([f seekToOffset:attrs.fileSize-MIN(attrs.fileSize,524288ULL) error:nil]) tail=[f readDataUpToLength:524288 error:nil];
+        [f closeAndReturnError:nil];
+        if ([ext isEqual:@".log"] && tail.length) {
+            for (NSString *marker in @[@"OutOfMemoryError",@"UnsatisfiedLinkError",@"EGL_BAD",@"NoClassDefFoundError",@"FATAL EXCEPTION",@"SIGSEGV",@"ZipException"]) {
+                NSData *needle=[marker dataUsingEncoding:NSUTF8StringEncoding];
+                if ([tail rangeOfData:needle options:0 range:NSMakeRange(0,tail.length)].location!=NSNotFound)
+                    [owner append:[@"[Zalith · phiên trước] Dấu hiệu: " stringByAppendingString:marker]];
+            }
+        }
+        if (attrs.fileSize>2097152 && tail.length==524288 && [tail writeToFile:path atomically:YES])
+            [owner append:[NSString stringWithFormat:@"[RAM] Rút gọn %@ còn 512 KiB",ext]];
+    }
+}
+static __weak NSOperationQueue *HDdownloads;
+static void HDwatch(Launcher *owner) {
+    HDtrim(owner);
+    __weak Launcher *weakOwner=owner;
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+        Launcher *host=weakOwner;
+        if (!host) return;
+        ScreenVC *screen=host.screenVC;
+        @synchronized(screen) { screen.pendingFrame=nil; }
+        NSURLCache *cache=NSURLCache.sharedURLCache;
+        NSUInteger before=cache.currentMemoryUsage;
+        cache.memoryCapacity=MIN(cache.memoryCapacity,1024*1024);
+        HDdownloads.maxConcurrentOperationCount=2;
+        if (host.warmRunning && !host.warmApp && !host.runningPkg && !host.preparing) aoi_android_warm_stop();
+        [host append:[NSString stringWithFormat:@"[RAM] iOS báo thiếu bộ nhớ · cache trước %lu KiB · giới hạn tải đang chạy: 2",(unsigned long)(before/1024)]];
+    }];
+}
 static void HDassets(Launcher *owner) {
     AoiApp *app=[AoiApp withPackage:@"com.movtery.zalithlauncher.v2"];
     if (!app || owner.runningPkg || owner.preparing) {
@@ -51,7 +92,7 @@ static void HDassets(Launcher *owner) {
     NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     cfg.HTTPMaximumConnectionsPerHost=limit;cfg.timeoutIntervalForRequest=25;cfg.timeoutIntervalForResource=80;
     NSURLSession *session=[NSURLSession sessionWithConfiguration:cfg];
-    NSOperationQueue *queue=[NSOperationQueue new];queue.maxConcurrentOperationCount=limit;
+    NSOperationQueue *queue=[NSOperationQueue new];queue.maxConcurrentOperationCount=limit; HDdownloads=queue;
     NSProgress *progress=[NSProgress progressWithTotalUnitCount:1];
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Minecraft 26.3 · Assets" message:@"Kiểm tra phiên bản từ Mojang…" preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:@"Dừng" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){
@@ -102,33 +143,78 @@ static void HDassets(Launcher *owner) {
     }];
 }
 
-@interface HDPanel : UITableViewController
+@interface HDPanel : UITableViewController <UIDocumentPickerDelegate>
+@property(nonatomic) NSInteger kind;
 @property(nonatomic,weak) Launcher *owner;
 @end
 @implementation HDPanel
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    Launcher *host=self.owner;
+    AoiApp *app=[AoiApp withPackage:@"com.movtery.zalithlauncher.v2"];
+    if (!app.dir.length || host.runningPkg || host.preparing || !urls.count) return;
+    NSInteger kind=self.kind;
+    NSString *folder=@[@"mods",@"resourcepacks",@"shaderpacks"][kind];
+    NSString *dir=[[app.dir stringByAppendingPathComponent:@"media/0/Android/data/com.movtery.zalithlauncher.v2/files/.minecraft"] stringByAppendingPathComponent:folder];
+    NSString *prefix=[[app.dir stringByResolvingSymlinksInPath] stringByAppendingString:@"/"];
+    self.navigationController.view.userInteractionEnabled=NO;
+    dispatch_async(host.work, ^{
+        NSUInteger count=0;
+        NSFileManager *fm=NSFileManager.defaultManager;
+        for (NSURL *url in urls) { @autoreleasepool {
+            if (![[dir stringByResolvingSymlinksInPath] hasPrefix:prefix] || ![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]) break;
+            NSDictionary *attr=[fm attributesOfItemAtPath:url.path error:nil];
+            if (![attr[NSFileType] isEqual:NSFileTypeRegular] || ![url.pathExtension.lowercaseString isEqual:(kind ? @"zip" : @"jar")]) continue;
+            NSFileHandle *f=[NSFileHandle fileHandleForReadingFromURL:url error:nil];
+            NSData *header=[f readDataUpToLength:4 error:nil];
+            [f closeAndReturnError:nil];
+            if (header.length!=4 || memcmp(header.bytes,"PK\003\004",4)) continue;
+            NSString *tmp=[dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+            NSString *dest=[dir stringByAppendingPathComponent:url.lastPathComponent];
+            if ([fm copyItemAtPath:url.path toPath:tmp error:nil]) {
+                if ([fm moveItemAtPath:tmp toPath:dest error:nil]) count++;
+                else [fm removeItemAtPath:tmp error:nil];
+            }
+        }}
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.navigationController.view.userInteractionEnabled=YES;
+            NSString *msg=[NSString stringWithFormat:@"%@ · %lu/%lu file. Bỏ qua file trùng, sai định dạng hoặc lỗi sao chép.",folder,(unsigned long)count,(unsigned long)urls.count];
+            [host append:msg];
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Nhập vào .minecraft" message:msg preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        });
+    });
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title=@"Direct03 · Hiệu năng";
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Xong" style:UIBarButtonItemStyleDone target:self action:@selector(closePanel)];
 }
 - (void)closePanel { [self dismissViewControllerAnimated:YES completion:nil]; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return section==0 ? 3 : 2;}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return (section==0 || section==3) ? 3 : 2;}
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return @[@"Hiển thị",@"Tài nguyên máy",@"Minecraft Java 26.3"][section];
+    return @[@"Hiển thị",@"Tài nguyên máy",@"Minecraft Java 26.3",@"Nhập file từ iPhone"][section];
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return @[@"Chạm để đổi. Xoay máy trước khi mở Zalith. Thay đổi độ phân giải khi khởi động Android mới, không đổi kích thước phiên đang chạy.",@"Tắt làm nóng để tiết kiệm RAM chờ. Chế độ CPU chỉ dùng khi lỗi hình ảnh. Thoát hẳn rồi mở lại sau khi đổi GPU.",@"Chỉ nạp assets chính thức vào .minecraft mặc định, có thể tốn nhiều dữ liệu. Dùng Wi-Fi. Không thay tải thư viện, cài game và đăng nhập trong Zalith."][section];
+    return @[@"Chạm để đổi. Xoay máy trước khi mở Zalith. Thay đổi độ phân giải khi khởi động Android mới, không đổi kích thước phiên đang chạy.",@"Tắt làm nóng để tiết kiệm RAM chờ. Chế độ CPU chỉ dùng khi lỗi hình ảnh. Thoát hẳn rồi mở lại sau khi đổi GPU.",@"Chỉ nạp assets chính thức vào .minecraft mặc định, có thể tốn nhiều dữ liệu. Dùng Wi-Fi. Không thay tải thư viện, cài game và đăng nhập trong Zalith.",@"Chỉ thư mục mặc định, không áp dụng bản cô lập. Chỉ nhập file tin cậy. Mod cần đúng loader, shader cần Iris hoặc tương đương. Chọn renderer trong Zalith."][section];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     NSInteger i=ip.section*3+ip.row;
     NSInteger fps=[HDPrefs integerForKey:@"hd.fps"];
-    cell.textLabel.text=@[@"Độ phân giải",@"Giới hạn hiển thị",@"Khung Android",@"Làm nóng Android",@"GPU Metal",@"",@"Luồng tải assets",@"Nạp assets 26.3"][i];
-    cell.detailTextLabel.text=@[[NSString stringWithFormat:@"%ld%% · %ld dpi",(long)HDdpi()*100/320,(long)HDdpi()],fps ? [NSString stringWithFormat:@"%ld FPS",(long)fps] : @"Tự do",@[@"Theo máy",@"Ngang",@"Dọc"][[HDPrefs integerForKey:@"hd.layout"]],[HDPrefs boolForKey:@"hd.warm"] ? @"Bật" : @"Tắt",[HDPrefs boolForKey:@"hd.cpu"] ? @"Tắt" : @"Ưu tiên",@"",[NSString stringWithFormat:@"%ld",(long)HDworkers()],@"Mojang"][i];
+    cell.textLabel.text=@[@"Độ phân giải",@"Giới hạn hiển thị",@"Khung Android",@"Làm nóng Android",@"GPU Metal",@"",@"Luồng tải assets",@"Nạp assets 26.3",@"",@"Mods",@"Resource packs",@"Shader packs"][i];
+    cell.detailTextLabel.text=@[[NSString stringWithFormat:@"%ld%% · %ld dpi",(long)HDdpi()*100/320,(long)HDdpi()],fps ? [NSString stringWithFormat:@"%ld FPS",(long)fps] : @"Tự do",@[@"Theo máy",@"Ngang",@"Dọc"][[HDPrefs integerForKey:@"hd.layout"]],[HDPrefs boolForKey:@"hd.warm"] ? @"Bật" : @"Tắt",[HDPrefs boolForKey:@"hd.cpu"] ? @"Tắt" : @"Ưu tiên",@"",[NSString stringWithFormat:@"%ld",(long)HDworkers()],@"Mojang",@"",@".jar",@".zip",@".zip"][i];
     cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
     NSInteger i=ip.section*3+ip.row;
+    if (i>=9) {
+        self.kind=i-9;
+        UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeItem] asCopy:YES];
+        picker.allowsMultipleSelection=YES; picker.delegate=self;
+        [self presentViewController:picker animated:YES completion:nil];return;
+    }
     if (i==7) {
         Launcher *owner=self.owner;
         [self dismissViewControllerAnimated:YES completion:^{HDassets(owner);}];return;

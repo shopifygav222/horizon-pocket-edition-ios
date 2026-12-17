@@ -11,8 +11,18 @@ class DirectTest(unittest.TestCase):
     def test_direct(self):
         with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(Path(__file__).with_name('Direct03.zip')) as bundle:
             root = Path(tmp)
+            gpu=direct.tune_gpu(bundle.read('gpu/host.c').decode())
+            self.assertIn('convert ? row : s',gpu)
+            self.assertIn('glGetString(GL_RENDERER)',gpu)
+            self.assertIn('EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE',gpu)
             src = direct.modify(bundle.read('ios/main.m').decode())
             self.assertEqual(bundle.read('DirectTuning.inc'),Path(__file__).with_name('DirectTuning.inc').read_bytes())
+            self.assertIn('if (ok) __atomic_fetch_add(&hdCounts',gpu)
+            self.assertIn(r'%@\n  Bridge',src)
+            self.assertIn('self.screen.image = img; self.hdImages++;',src)
+            self.assertIn('HDwatch(self);',src)
+            self.assertIn('CGColorSpaceRetain(rgb)',src)
+            self.assertEqual(bundle.read('jre.py'),Path(direct.__file__).with_name('jre.py').read_bytes())
             self.assertIn('HDdpi()/160.0', src)
             self.assertIn('[display isEqual:self.warmDisplay]',src)
             self.assertIn('vc.pendingFrame = img;', src)
