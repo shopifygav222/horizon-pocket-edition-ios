@@ -13,13 +13,13 @@ import build
 import zalith
 import jre
 from patch_ipa import ENTRY, PLIST
-DEX_HASH = 'e0414642d7f6ad3238e020728be7aeeb88e8a3240380c83f9a920a009c92875f'
+DEX_HASH = '371573612044a4244d2907dc99a2f5793f16c5ee44cebb09c6785b555626cd54'
 
 BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-Update.ipa')
+OUT = Path('DroidDirect03-133.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -103,6 +103,30 @@ def modify(src):
         });
         return;
     }''')
+    edit('@implementation Launcher\n', '''#include "DirectTuning.inc"
+@implementation Launcher
+- (void)hdPanel {
+    HDPanel *panel=[[HDPanel alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    panel.owner=self;
+    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:panel] animated:YES completion:nil];
+}
+''')
+    edit('@[ head, self.list, self.empty ]', '@[ head, [self pill:@"Hiệu năng · 26.3" symbol:@"slider.horizontal.3" action:@selector(hdPanel)], self.list, self.empty ]')
+    edit('    [self startWarm];','    if ([HDPrefs boolForKey:@"hd.warm"]) [self startWarm];')
+    edit('    aoi_android_set_clipboard(clipboard_cb);','''    if ([HDPrefs boolForKey:@"hd.cpu"]) setenv("AOI_NO_GPU", "1", 1);
+    aoi_android_set_clipboard(clipboard_cb);''')
+    edit('if (!prev && !snap && self.warmRunning && !self.warmApp','if (!prev && !snap && self.warmRunning && !self.warmApp && [display isEqual:self.warmDisplay]')
+    edit('    long w = lround((s.width - in.left - in.right) * 1.5), h = lround((s.height - in.top - in.bottom) * 1.5);', '''    CGFloat ratio = HDdpi()/160.0;
+    long w=lround((s.width-in.left-in.right)*ratio), h=lround((s.height-in.top-in.bottom)*ratio);
+    NSInteger mode=[HDPrefs integerForKey:@"hd.layout"];
+    if ((mode==1 && w<h) || (mode==2 && w>h)) {long tmp=w;w=h;h=tmp;}''')
+    edit('@"%ld %ld 240", w & ~1L, h & ~1L', '@"%ld %ld %ld", w & ~1L, h & ~1L, (long)HDdpi()')
+    edit('· Java fast setup · 240 dpi','· Java fast setup')
+    edit('@property(nonatomic,strong) UIImage *pendingFrame;', '@property(nonatomic,strong) UIImage *pendingFrame;\n@property(nonatomic) CFTimeInterval lastPresented;')
+    edit('if (!scheduled) dispatch_async(dispatch_get_main_queue(), ^{','''NSInteger fps=[HDPrefs integerForKey:@"hd.fps"];
+            double wait=fps ? MAX(0.0,vc.lastPresented+1.0/fps-CACurrentMediaTime()) : 0;
+            if (!scheduled) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait*NSEC_PER_SEC)),dispatch_get_main_queue(), ^{''')
+    edit('latest = vc.pendingFrame; vc.pendingFrame = nil;', 'latest = vc.pendingFrame; vc.pendingFrame = nil; vc.lastPresented=CACurrentMediaTime();')
     return src
 
 
@@ -154,7 +178,8 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='132',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='133',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
                 dst.writestr(info,plistlib.dumps(data))
@@ -180,6 +205,7 @@ def main():
         for n in z.namelist():
             if n.startswith(('core/','gpu/','ios/','include/')): z.extract(n,work)
         source=work/'ios/main.m'
+        source.with_name('DirectTuning.inc').write_bytes(z.read('DirectTuning.inc'))
         source.write_text(modify(source.read_text()))
         angle(work)
         compile_host(work,clang,str(sdks[-1]).removeprefix('/rootfs'))
@@ -187,7 +213,7 @@ def main():
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-Update.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-133.ipa bằng TrollStore')
 
 
 if __name__=='__main__':

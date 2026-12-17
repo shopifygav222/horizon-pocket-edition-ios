@@ -12,6 +12,9 @@ class DirectTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(Path(__file__).with_name('Direct03.zip')) as bundle:
             root = Path(tmp)
             src = direct.modify(bundle.read('ios/main.m').decode())
+            self.assertEqual(bundle.read('DirectTuning.inc'),Path(__file__).with_name('DirectTuning.inc').read_bytes())
+            self.assertIn('HDdpi()/160.0', src)
+            self.assertIn('[display isEqual:self.warmDisplay]',src)
             self.assertIn('vc.pendingFrame = img;', src)
             self.assertNotIn('[self resumeCompiles];', src)
             self.assertIn('AoiApp install:apk', src)
@@ -30,4 +33,6 @@ class DirectTest(unittest.TestCase):
             with zipfile.ZipFile(out) as z:
                 self.assertEqual(z.read(direct.BASE+'Zalith.apk'),b'zip')
                 self.assertEqual(z.read(direct.BASE+'ApkOnIphone'),b'new')
-                self.assertEqual(plistlib.loads(z.read(direct.PLIST))['CFBundleIdentifier'],direct.ID)
+                info=plistlib.loads(z.read(direct.PLIST))
+                self.assertEqual(info['CFBundleIdentifier'],'vn.starling.droiddirect03')
+                self.assertIn('UIInterfaceOrientationLandscapeRight',info['UISupportedInterfaceOrientations'])
