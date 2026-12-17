@@ -35,7 +35,15 @@ class DirectTest(unittest.TestCase):
             ipa = root/'input.ipa'
             out = root/'out.ipa'
             (root/'ApkOnIphone').write_bytes(b'new')
-            apk = root/'test.apk'
+            with zipfile.ZipFile(root/'test.apk','w') as guest:
+                guest.writestr('classes.dex',b'dex')
+                guest.writestr('assets/runtimes/jre-8/bin-arm64.tar.xz',b'8')
+                guest.writestr('assets/runtimes/jre-25/bin-arm64.tar.xz',b'25')
+            direct.modern_copy(root/'test.apk',root/'guest.apk')
+            with zipfile.ZipFile(root/'guest.apk') as guest:
+                self.assertEqual(guest.read('assets/runtimes/jre-25/bin-arm64.tar.xz'),b'25')
+                self.assertNotIn('assets/runtimes/jre-8/bin-arm64.tar.xz',guest.namelist())
+            apk = root/'modern.apk'
             apk.write_bytes(b'zip')
             with zipfile.ZipFile(ipa,'w') as z:
                 z.writestr(direct.PLIST,plistlib.dumps({}))

@@ -19,7 +19,7 @@ BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-136.ipa')
+OUT = Path('DroidDirect03-137.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -32,8 +32,8 @@ def modify(src):
         src = src.replace(old, new)
     edit('#define APP_NAME @"LiquidAPK"','#define APP_NAME @"DroidDirect 03"')
     edit('        [self resumeCompiles];', '''        // Install the verified APK once. Do not queue dex2oat on launch.
-        [self append:@"Direct03 build 136 · snapshot guard"];
-        if (![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
+        [self append:@"Direct03 build 137 · snapshot guard"];
+        if (![HDPrefs boolForKey:@"hd.modern137"] || ![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
             @autoreleasepool {
                 NSString *path = [NSBundle.mainBundle pathForResource:@"Zalith" ofType:@"apk"];
                 NSError *error = nil;
@@ -41,7 +41,7 @@ def modify(src):
                 NSString *reason = nil;
                 AoiApp *installed = apk ? [AoiApp install:apk error:&reason] : nil;
                 if (!installed) [self tell:@"Zalith" what:reason ?: error.localizedDescription ?: @"Missing APK"];
-                else [self append:@"Zalith 2.9.3 · direct · no automatic dex2oat"];
+                else { [HDPrefs setBool:YES forKey:@"hd.modern137"]; [self append:@"Zalith 2.9.3 · Java 17/21/25"]; }
             }
             [self reload];
         }''')
@@ -55,6 +55,12 @@ def modify(src):
     edit('long w = lround((s.width - in.left - in.right) * 2), h = lround((s.height - in.top - in.bottom) * 2);',
          'long w = lround((s.width - in.left - in.right) * 1.5), h = lround((s.height - in.top - in.bottom) * 1.5);')
     edit('@"%ld %ld 320"','@"%ld %ld 240"')
+    edit('@interface AoiScreen : UIImageView <UIKeyInput>', '''@interface AoiScreen : UIImageView <UIKeyInput>
+@property(nonatomic) NSTimeInterval hdMoveTime;''')
+    edit('    UITouch *t = touches.anyObject;', '''    UITouch *t = touches.anyObject;
+    // Keep down, first move, release and cancel. Bound MOVE traffic to ~30 Hz.
+    if (action == 2 && self.hdMoveTime && t.timestamp-self.hdMoveTime < 0.031) return YES;
+    self.hdMoveTime = action == 2 ? t.timestamp : 0;''')
     edit('@property(atomic) BOOL onScreen;', '@property(nonatomic,strong) UIImage *pendingFrame;\n@property(atomic) BOOL onScreen;')
     edit('dispatch_async(dispatch_get_main_queue(), ^{ [vc showFrame:img]; });', """@synchronized(vc) {
             BOOL scheduled = vc.pendingFrame != nil;
@@ -323,6 +329,32 @@ def compile_host(work, clang, sdk):
         run(objects+['libEGL.a','libGLES.a','libANGLE.a']+[s for fw in FRAMEWORKS.split() for s in ('-framework',fw)]+['-lz','-lc++','-o','ApkOnIphone'])
 
 
+def modern_copy(apk, dest):
+    """Private guest copy only. Preserve alignment, not APK signing validity."""
+    import struct
+    old = b'assets/runtimes/jre-8/bin-arm64.tar.xz'
+    new = old.replace(b'bin-arm64', b'off-arm64')
+    shutil.copyfile(apk, dest)
+    with zipfile.ZipFile(dest) as z:
+        local = z.getinfo(old.decode()).header_offset
+        central = z.start_dir
+        for item in z.infolist():
+            if item.header_offset == local:
+                break
+            central += 46 + len(item.filename.encode()) + len(item.extra) + len(item.comment)
+    with dest.open('r+b') as f:
+        for offset, size, field in [(local,30,26),(central,46,28)]:
+            f.seek(offset)
+            header=f.read(size)
+            if struct.unpack_from('<H',header,field)[0]!=len(old) or f.read(len(old))!=old:
+                raise ValueError('Unexpected APK layout')
+            f.seek(offset+size)
+            f.write(new)
+    with zipfile.ZipFile(dest) as z:
+        if old.decode() in z.namelist() or new.decode() not in z.namelist() or z.testzip():
+            raise ValueError('Modern APK CRC')
+
+
 def package(work, dex):
     if hashlib.sha256(dex).hexdigest()!=DEX_HASH: raise ValueError('DEX checksum')
     temp=work/OUT.name
@@ -333,7 +365,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='136',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='137',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
@@ -346,7 +378,7 @@ def package(work, dex):
             if file.is_file(): dst.write(file,BASE+file.relative_to(work).as_posix(),compress_type=zipfile.ZIP_DEFLATED,compresslevel=3)
         for file in (work/'LWJGL').rglob('*'):
             if file.is_file(): dst.write(file,BASE+file.relative_to(work).as_posix())
-        dst.write(zalith.NAME,BASE+'Zalith.apk',compress_type=zipfile.ZIP_STORED)
+        dst.write(work/"modern.apk",BASE+'Zalith.apk',compress_type=zipfile.ZIP_STORED)
     with zipfile.ZipFile(temp) as z:
         if z.testzip() or z.read(ENTRY)!=dex or z.getinfo(BASE+'Zalith.apk').file_size!=zalith.SIZE: raise ValueError('IPA CRC')
         if z.read(BASE+'ApkOnIphone') != (work/'ApkOnIphone').read_bytes():
@@ -378,11 +410,12 @@ def main():
         angle(work)
         compile_host(work,clang,str(sdks[-1]).removeprefix('/rootfs'))
         build.fetch();zalith.main()
+        modern_copy(zalith.NAME,work/"modern.apk")
         jre.stage_lwjgl(zalith.NAME,work/'LWJGL')
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-136.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-137.ipa bằng TrollStore')
 
 
 if __name__=='__main__':
