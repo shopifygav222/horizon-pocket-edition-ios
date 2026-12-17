@@ -19,7 +19,7 @@ BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-138.ipa')
+OUT = Path('DroidDirect03-139.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -32,7 +32,7 @@ def modify(src):
         src = src.replace(old, new)
     edit('#define APP_NAME @"LiquidAPK"','#define APP_NAME @"DroidDirect 03"')
     edit('        [self resumeCompiles];', '''        // Install the verified APK once. Do not queue dex2oat on launch.
-        [self append:@"Direct03 build 138 · snapshot guard"];
+        [self append:@"Direct03 build 139 · snapshot guard"];
         if (![HDPrefs boolForKey:@"hd.modern137"] || ![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
             @autoreleasepool {
                 NSString *path = [NSBundle.mainBundle pathForResource:@"Zalith" ofType:@"apk"];
@@ -230,6 +230,74 @@ def modify(src):
     edit('    if (!((__bridge ScreenVC *)ctx).onScreen) return;', '''    ScreenVC *visible=(__bridge ScreenVC *)ctx;
     if (!visible.onScreen || !px || !w || !h) return;
 ''' )
+    edit('@implementation ScreenVC', '''#import <os/proc.h>
+@implementation ScreenVC
+- (void)hdClose { self.hdSheet.hidden=YES; }
+- (void)hdOpen {
+    self.hdSheet.hidden=NO;
+    [self.view bringSubviewToFront:self.hdSheet];
+    [self hdBudget];
+}
+- (void)hdChoice:(UISegmentedControl *)sender {
+    NSArray *values=sender.tag==1 ? @[@160,@192,@240,@320] : @[@0,@20,@30,@45,@60];
+    [NSUserDefaults.standardUserDefaults setObject:values[sender.selectedSegmentIndex] forKey:sender.tag==1 ? @"hd.dpi" : @"hd.fps"];
+}
+- (void)hdBudget {
+    NSUInteger freeMB=os_proc_available_memory()/1048576;
+    if (!freeMB) { self.hdMemory.text=@"Không đọc được ngân sách RAM"; return; }
+    if (freeMB<256 && !self.hdPressure) {
+        self.hdPressure=YES;
+        NSURLCache *cache=NSURLCache.sharedURLCache;
+        cache.memoryCapacity=MIN(cache.memoryCapacity,1048576);
+    } else if (freeMB>448) self.hdPressure=NO;
+    self.hdMemory.text=[NSString stringWithFormat:@"RAM còn cho app: %lu MiB · %@",(unsigned long)freeMB,self.hdPressure ? @"Giảm tải 20 FPS" : @"Bình thường"];
+}
+- (void)hdSetup {
+    UIButton *handle=[UIButton buttonWithType:UIButtonTypeSystem];
+    [handle setTitle:@"❯" forState:UIControlStateNormal];
+    handle.backgroundColor=[UIColor colorWithWhite:0 alpha:0.65]; handle.tintColor=UIColor.systemMintColor;
+    handle.layer.cornerRadius=9; handle.translatesAutoresizingMaskIntoConstraints=NO;
+    [handle addTarget:self action:@selector(hdOpen) forControlEvents:UIControlEventTouchUpInside];
+    UISwipeGestureRecognizer *swipe=[[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(hdOpen)];
+    swipe.direction=UISwipeGestureRecognizerDirectionRight; [handle addGestureRecognizer:swipe];
+    [self.view addSubview:handle];
+    UIStackView *sheet=[UIStackView new]; self.hdSheet=sheet;
+    sheet.axis=UILayoutConstraintAxisVertical; sheet.spacing=9; sheet.layoutMarginsRelativeArrangement=YES;
+    sheet.layoutMargins=UIEdgeInsetsMake(14,14,14,14); sheet.layer.cornerRadius=16;
+    sheet.backgroundColor=[UIColor colorWithRed:0.05 green:0.08 blue:0.11 alpha:1];
+    sheet.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    sheet.translatesAutoresizingMaskIntoConstraints=NO; sheet.hidden=YES; [self.view addSubview:sheet];
+    UILayoutGuide *g=self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [handle.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:4],
+        [handle.centerYAnchor constraintEqualToAnchor:g.centerYAnchor],
+        [handle.widthAnchor constraintEqualToConstant:26],[handle.heightAnchor constraintEqualToConstant:64],
+        [sheet.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:4],
+        [sheet.centerYAnchor constraintEqualToAnchor:g.centerYAnchor],[sheet.widthAnchor constraintEqualToConstant:308]]];
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    for (NSInteger i=0;i<2;i++) {
+        UILabel *title=[UILabel new]; title.font=[UIFont boldSystemFontOfSize:14];
+        title.text=i ? @"FPS Bridge · áp dụng ngay" : @"Độ phân giải · lần mở Android sau";
+        [sheet addArrangedSubview:title];
+        UISegmentedControl *bar=[[UISegmentedControl alloc] initWithItems:i ? @[@"Max",@"20",@"30",@"45",@"60"] : @[@"50%",@"60%",@"75%",@"100%"]];
+        bar.tag=i+1;
+        bar.selectedSegmentIndex=i ? [@[@0,@20,@30,@45,@60] indexOfObject:@([prefs integerForKey:@"hd.fps"])] : [@[@160,@192,@240,@320] indexOfObject:@([prefs integerForKey:@"hd.dpi"] ?: 160)];
+        [bar addTarget:self action:@selector(hdChoice:) forControlEvents:UIControlEventValueChanged];
+        [sheet addArrangedSubview:bar];
+    }
+    self.hdMemory=[UILabel new]; self.hdMemory.font=[UIFont systemFontOfSize:13]; self.hdMemory.numberOfLines=2;
+    [sheet addArrangedSubview:self.hdMemory];
+    UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem]; [close setTitle:@"Đóng" forState:UIControlStateNormal];
+    [close addTarget:self action:@selector(hdClose) forControlEvents:UIControlEventTouchUpInside]; [sheet addArrangedSubview:close];
+}
+''')
+    edit('@property(nonatomic) unsigned hdImages;', '''@property(nonatomic) unsigned hdImages;
+@property(nonatomic,strong) UIStackView *hdSheet;
+@property(nonatomic,strong) UILabel *hdMemory;
+@property(atomic) BOOL hdPressure;''')
+    edit('    self.hdImages=0; hdTakeSurfacePeak();','    if (!self.hdSheet) [self hdSetup];\n    self.hdImages=0; hdTakeSurfacePeak();')
+    edit('        unsigned guest=hdTakeSurfacePeak()', '        [vc hdBudget];\n        unsigned guest=hdTakeSurfacePeak()')
+    edit('            double wait=fps ?', '            if (vc.hdPressure && (!fps || fps>20)) fps=20;\n            double wait=fps ?')
     return src
 
 
@@ -384,7 +452,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='138',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='139',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
@@ -436,7 +504,7 @@ def main():
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-138.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-139.ipa bằng TrollStore')
 
 
 if __name__=='__main__':
