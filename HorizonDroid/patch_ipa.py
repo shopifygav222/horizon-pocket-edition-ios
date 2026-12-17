@@ -1,5 +1,6 @@
-"""LiquidAPK 0.74.131 local patch. Retain the original IPA and app identity."""
+"""LiquidAPK 0.74.131 local patch. Run in an independent container."""
 import hashlib
+import plistlib
 from pathlib import Path
 import shutil
 import sys
@@ -9,7 +10,11 @@ import zipfile
 from build import IPA, fetch
 
 ENTRY = 'Payload/ApkOnIphone.app/aroot/data/local/tmp/aoi.dex'
-DEX_HASH = 'ad58fd69ba90b25ca21f1fb88fd295d237e464f25b94d4ee31bb73b92039770a'
+DEX_HASH = 'ed0eb9d3373990122bb6d650c7823ba59530e7082644c9a60204f8232a1ffa29'
+
+
+PLIST = 'Payload/ApkOnIphone.app/Info.plist'
+BUNDLE = 'vn.starling.droidfix02'
 
 
 def patch(source, target, dex):
@@ -25,11 +30,16 @@ def patch(source, target, dex):
             for item in src.infolist():
                 if item.filename == ENTRY:
                     out.writestr(item, dex)
+                elif item.filename == PLIST:
+                    info = plistlib.loads(src.read(item))
+                    info.update(CFBundleIdentifier=BUNDLE, CFBundleDisplayName='DroidFix02', CFBundleName='DroidFix02')
+                    info.pop('CFBundleURLTypes', None)
+                    out.writestr(item, plistlib.dumps(info))
                 elif '/_CodeSignature/' not in item.filename:
                     with src.open(item) as inp, out.open(item,'w') as dest:
                         shutil.copyfileobj(inp,dest,524288)
         with zipfile.ZipFile(temp) as check:
-            if check.testzip() or check.read(ENTRY) != dex:
+            if plistlib.loads(check.read(PLIST))['CFBundleIdentifier'] != BUNDLE or check.testzip() or check.read(ENTRY) != dex:
                 raise ValueError('Lỗi kiểm tra IPA')
         temp.rename(target)
 
@@ -39,5 +49,5 @@ if __name__ == '__main__':
         dex = bundle.read('aoi.dex')
     fetch()
     print('Đang đóng gói, giữ lại IPA gốc…', flush=True)
-    patch(IPA, Path('LiquidAPK-ZalithFix.ipa'), dex)
-    print('LiquidAPK-ZalithFix.ipa · CRC OK · chưa cài')
+    patch(IPA, Path('DroidFix02.ipa'), dex)
+    print('DroidFix02.ipa · CRC OK · chưa cài')
