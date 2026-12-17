@@ -63,7 +63,7 @@ static void HDtrim(Launcher *owner) {
 }
 static __weak NSOperationQueue *HDdownloads;
 // Snapshot before the host overwrites log.txt or rotates the guest logs.
-static void HDpreviousLog(void) {
+static void HDcollect(NSString *reportName) {
     NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     NSString *pkg=@"apps/com.movtery.zalithlauncher.v2";
     NSMutableData *report=[NSMutableData data];
@@ -81,10 +81,10 @@ static void HDpreviousLog(void) {
         [report appendData:[[NSString stringWithFormat:@"\n--- %@ · %@ ---\n",name,a[NSFileModificationDate]] dataUsingEncoding:NSUTF8StringEncoding]];
         [report appendData:tail];
     }
-    if (report.length) [report writeToURL:[docs URLByAppendingPathComponent:@"Zalith-Previous.txt"] atomically:YES];
+    if (report.length) [report writeToURL:[docs URLByAppendingPathComponent:reportName] atomically:YES];
 }
 static void HDwatch(Launcher *owner) {
-    HDpreviousLog();
+    HDcollect(@"Zalith-Previous.txt");
     HDtrim(owner);
     __weak Launcher *weakOwner=owner;
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){

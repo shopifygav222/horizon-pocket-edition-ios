@@ -19,7 +19,7 @@ BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-137.ipa')
+OUT = Path('DroidDirect03-138.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -32,7 +32,7 @@ def modify(src):
         src = src.replace(old, new)
     edit('#define APP_NAME @"LiquidAPK"','#define APP_NAME @"DroidDirect 03"')
     edit('        [self resumeCompiles];', '''        // Install the verified APK once. Do not queue dex2oat on launch.
-        [self append:@"Direct03 build 137 · snapshot guard"];
+        [self append:@"Direct03 build 138 · snapshot guard"];
         if (![HDPrefs boolForKey:@"hd.modern137"] || ![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
             @autoreleasepool {
                 NSString *path = [NSBundle.mainBundle pathForResource:@"Zalith" ofType:@"apk"];
@@ -58,8 +58,8 @@ def modify(src):
     edit('@interface AoiScreen : UIImageView <UIKeyInput>', '''@interface AoiScreen : UIImageView <UIKeyInput>
 @property(nonatomic) NSTimeInterval hdMoveTime;''')
     edit('    UITouch *t = touches.anyObject;', '''    UITouch *t = touches.anyObject;
-    // Keep down, first move, release and cancel. Bound MOVE traffic to ~30 Hz.
-    if (action == 2 && self.hdMoveTime && t.timestamp-self.hdMoveTime < 0.031) return YES;
+    // Keep down, first move, release and cancel. Bound MOVE traffic to ~60 Hz.
+    if (action == 2 && self.hdMoveTime && t.timestamp-self.hdMoveTime < 0.015) return YES;
     self.hdMoveTime = action == 2 ? t.timestamp : 0;''')
     edit('@property(atomic) BOOL onScreen;', '@property(nonatomic,strong) UIImage *pendingFrame;\n@property(atomic) BOOL onScreen;')
     edit('dispatch_async(dispatch_get_main_queue(), ^{ [vc showFrame:img]; });', """@synchronized(vc) {
@@ -224,7 +224,26 @@ def modify(src):
     edit('    self.onScreen = NO;', '''    self.onScreen = NO;
     [self.hdTimer invalidate]; self.hdTimer=nil;''')
     edit('    self.screen.image = img;', '    self.screen.image = img; self.hdImages++;')
+    edit('dispatch_queue_create("aoi.app", DISPATCH_QUEUE_SERIAL)', 'dispatch_queue_create("aoi.app", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0))')
+    edit('        char why[300];', '''        if ([a.pkg isEqual:@"com.movtery.zalithlauncher.v2"]) HDcollect(@"Zalith-Exit.txt");
+        char why[300];''')
+    edit('    if (!((__bridge ScreenVC *)ctx).onScreen) return;', '''    ScreenVC *visible=(__bridge ScreenVC *)ctx;
+    if (!visible.onScreen || !px || !w || !h) return;
+''' )
     return src
+
+
+def tune_exit(src):
+    marker='        c->exit_code = (int)a0;'
+    if src.count(marker)!=1:
+        raise ValueError('Unexpected guest exit path')
+    return src.replace(marker, r'''        if (p->log && (a0 || nr == NR_exit_group)) {
+            fprintf(p->log, "HD guest %s status=%d thread=%d pc=%llx lr=%llx\n",
+                nr == NR_exit_group ? "exit_group" : "exit", (int)a0, (int)p->cur,
+                (unsigned long long)c->pc, (unsigned long long)c->x[30]);
+            fflush(p->log);
+        }
+''' + marker)
 
 
 def tune_snapshot(src):
@@ -365,7 +384,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='137',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='138',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
@@ -400,6 +419,8 @@ def main():
         work=Path(d)
         for n in z.namelist():
             if n.startswith(('core/','gpu/','ios/','include/')): z.extract(n,work)
+        proc=work/'core/proc.c'
+        proc.write_text(tune_exit(proc.read_text()))
         snap=work/'core/snap.c'
         snap.write_text(tune_snapshot(snap.read_text()))
         gpu=work/'gpu/host.c'
@@ -415,7 +436,7 @@ def main():
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-137.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-138.ipa bằng TrollStore')
 
 
 if __name__=='__main__':
