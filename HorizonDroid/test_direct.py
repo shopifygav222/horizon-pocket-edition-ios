@@ -11,6 +11,9 @@ class DirectTest(unittest.TestCase):
     def test_direct(self):
         with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(Path(__file__).with_name('Direct03.zip')) as bundle:
             root = Path(tmp)
+            snap=direct.tune_snapshot(bundle.read('core/snap.c').decode())
+            self.assertIn('save_tree(f, host, "", 0, scratch)',snap)
+            self.assertNotIn('65536]',snap.split('static int save_tree(')[1].split('static const char *save_data')[0])
             gpu=direct.tune_gpu(bundle.read('gpu/host.c').decode())
             self.assertIn('convert ? row : s',gpu)
             self.assertIn('glGetString(GL_RENDERER)',gpu)

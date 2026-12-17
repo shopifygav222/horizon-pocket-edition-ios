@@ -19,7 +19,7 @@ BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-134.ipa')
+OUT = Path('DroidDirect03-135.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -32,6 +32,7 @@ def modify(src):
         src = src.replace(old, new)
     edit('#define APP_NAME @"LiquidAPK"','#define APP_NAME @"DroidDirect 03"')
     edit('        [self resumeCompiles];', '''        // Install the verified APK once. Do not queue dex2oat on launch.
+        [self append:@"Direct03 build 135 · snapshot guard"];
         if (![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
             @autoreleasepool {
                 NSString *path = [NSBundle.mainBundle pathForResource:@"Zalith" ofType:@"apk"];
@@ -204,6 +205,30 @@ def modify(src):
     return src
 
 
+def tune_snapshot(src):
+    # One buffer per save, not per directory on the 544 KiB iOS worker stack.
+    start=src.index('static int save_tree(')
+    end=src.index('static const char *save_data',start)
+    body=src[start:end]
+    for old,new in [
+        ('const char *rel)', 'const char *rel, unsigned depth, char *buf)'),
+        ('    snprintf(hp, sizeof hp, "%s%s", host, rel);', '    if (depth >= 48) return -1;\n    snprintf(hp, sizeof hp, "%s%s", host, rel);'),
+        ('        snprintf(rp, sizeof rp, "%s/%s", rel, de->d_name);', '''        int len = snprintf(rp, sizeof rp, "%s/%s", rel, de->d_name);
+        if (len < 0 || (size_t)len >= sizeof rp) { closedir(d); return -1; }'''),
+        ('save_tree(f, host, rp)', 'save_tree(f, host, rp, depth + 1, buf)'),
+        ('            char buf[65536];\n',''),
+        ('size - done < sizeof buf ? (size_t)(size - done) : sizeof buf', 'size - done < 65536 ? (size_t)(size - done) : 65536')]:
+        if body.count(old)!=1: raise ValueError('Unexpected snapshot source: '+old)
+        body=body.replace(old,new)
+    return src[:start]+body+src[end:].replace('    if (host[0] && save_tree(f, host, "")) return "app data changed while saving";', '''    if (host[0]) {
+        char *scratch = malloc(65536);
+        if (!scratch) return "snapshot buffer allocation failed";
+        int failed = save_tree(f, host, "", 0, scratch);
+        free(scratch);
+        if (failed) return "snapshot failed: data changed or path too deep";
+    }''')
+
+
 def tune_gpu(src):
     # Preserve Android composition and pixel order; skip the extra staging row
     # for RGBA/RGBX. Only converted formats need scratch memory.
@@ -292,7 +317,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='134',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='135',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
@@ -302,7 +327,7 @@ def package(work, dex):
             elif '/_CodeSignature/' not in n:
                 with src.open(info) as a,dst.open(info,'w') as b: shutil.copyfileobj(a,b,524288)
         for file in (work/'JRE').rglob('*'):
-            if file.is_file(): dst.write(file,BASE+file.relative_to(work).as_posix(),compress_type=zipfile.ZIP_STORED)
+            if file.is_file(): dst.write(file,BASE+file.relative_to(work).as_posix(),compress_type=zipfile.ZIP_DEFLATED,compresslevel=3)
         dst.write(zalith.NAME,BASE+'Zalith.apk',compress_type=zipfile.ZIP_STORED)
     with zipfile.ZipFile(temp) as z:
         if z.testzip() or z.read(ENTRY)!=dex or z.getinfo(BASE+'Zalith.apk').file_size!=zalith.SIZE: raise ValueError('IPA CRC')
@@ -325,6 +350,8 @@ def main():
         work=Path(d)
         for n in z.namelist():
             if n.startswith(('core/','gpu/','ios/','include/')): z.extract(n,work)
+        snap=work/'core/snap.c'
+        snap.write_text(tune_snapshot(snap.read_text()))
         gpu=work/'gpu/host.c'
         gpu.write_text(tune_gpu(gpu.read_text()))
         source=work/'ios/main.m'
@@ -336,7 +363,7 @@ def main():
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-134.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-135.ipa bằng TrollStore')
 
 
 if __name__=='__main__':

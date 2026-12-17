@@ -62,7 +62,29 @@ static void HDtrim(Launcher *owner) {
     }
 }
 static __weak NSOperationQueue *HDdownloads;
+// Snapshot before the host overwrites log.txt or rotates the guest logs.
+static void HDpreviousLog(void) {
+    NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSString *pkg=@"apps/com.movtery.zalithlauncher.v2";
+    NSMutableData *report=[NSMutableData data];
+    for (NSString *name in @[@"log.txt",[pkg stringByAppendingString:@".log.1"],[pkg stringByAppendingString:@".log"],
+        [pkg stringByAppendingString:@"/media/0/Android/data/com.movtery.zalithlauncher.v2/files/logs/launcher_crash.log"]]) {
+        NSString *path=[docs.path stringByAppendingPathComponent:name];
+        if (![[path stringByResolvingSymlinksInPath] hasPrefix:[docs.path.stringByResolvingSymlinksInPath stringByAppendingString:@"/"]]) continue;
+        NSDictionary *a=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+        if (![a[NSFileType] isEqual:NSFileTypeRegular] || !a.fileSize) continue;
+        NSFileHandle *f=[NSFileHandle fileHandleForReadingAtPath:path];
+        BOOL ready=a.fileSize<=65536 || [f seekToOffset:a.fileSize-65536 error:nil];
+        NSData *tail=ready ? [f readDataUpToLength:65536 error:nil] : nil;
+        [f closeAndReturnError:nil];
+        if (!tail.length) continue;
+        [report appendData:[[NSString stringWithFormat:@"\n--- %@ · %@ ---\n",name,a[NSFileModificationDate]] dataUsingEncoding:NSUTF8StringEncoding]];
+        [report appendData:tail];
+    }
+    if (report.length) [report writeToURL:[docs URLByAppendingPathComponent:@"Zalith-Previous.txt"] atomically:YES];
+}
 static void HDwatch(Launcher *owner) {
+    HDpreviousLog();
     HDtrim(owner);
     __weak Launcher *weakOwner=owner;
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
