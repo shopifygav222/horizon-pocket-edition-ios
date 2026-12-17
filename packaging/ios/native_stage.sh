@@ -120,6 +120,20 @@ if ! "$tools/bin/horizon-mixins" apply --workspace "$work/source" --mods "$work/
 fi
 cat "$work/mixins.log"
 
+# Catalog bundles inject their own copy of the Physics flag animation.
+# Normalize only those expressions, without changing the downloaded archive.
+python3 - "$work/stage/crates/horizon-client-render/src/lib.rs" <<'PYFIX'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+text = text.replace('pos[1] as f32 * 0.13).rem_euclid(1.0) * 6.28;',
+                    'pos[1] as f32 * 0.13).rem_euclid(1.0) * std::f32::consts::TAU;')
+text = text.replace('verts.chunks_exact_mut(4).zip(&flag)',
+                    'verts.as_chunks_mut::<4>().0.iter_mut().zip(&flag)')
+path.write_text(text)
+PYFIX
+
 # horizon-android builds android_lib.rs again: the workspace is whole for Cargo.
 git -C "$source" show "HEAD:crates/horizon-android/Cargo.toml" > "$work/stage/crates/horizon-android/Cargo.toml"
 rm -f "$work/stage/crates/horizon-android/plan-stub.rs"

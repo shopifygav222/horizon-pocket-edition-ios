@@ -19,9 +19,9 @@ BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-140.ipa')
+OUT = Path('DroidDirect03-141.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
-FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
+FRAMEWORKS = 'SafariServices UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
 
 def modify(src):
@@ -32,7 +32,7 @@ def modify(src):
         src = src.replace(old, new)
     edit('#define APP_NAME @"LiquidAPK"','#define APP_NAME @"DroidDirect 03"')
     edit('        [self resumeCompiles];', '''        // Install the verified APK once. Do not queue dex2oat on launch.
-        [self append:@"Direct03 build 140 · snapshot guard"];
+        [self append:@"Direct03 build 141 · snapshot guard"];
         if (![HDPrefs boolForKey:@"hd.modern137"] || ![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
             @autoreleasepool {
                 NSString *path = [NSBundle.mainBundle pathForResource:@"Zalith" ofType:@"apk"];
@@ -44,7 +44,16 @@ def modify(src):
                 else { [HDPrefs setBool:YES forKey:@"hd.modern137"]; [self append:@"Zalith 2.9.3 · Java 17/21/25"]; }
             }
             [self reload];
-        }''')
+        }
+        if ([HDPrefs boolForKey:@"hd.autoOpen"] && !self.presentedViewController) {
+            AoiApp *last=[AoiApp withPackage:@"com.movtery.zalithlauncher.v2"];
+            if (last && !self.runningPkg && !self.preparing) {
+                // Disarm until a live session survives startup, avoiding restart loops.
+                [HDPrefs setBool:NO forKey:@"hd.autoOpen"];
+                [HDPrefs setBool:YES forKey:@"hd.rearmPending"];
+                [self openApp:last]; return;
+            }
+        } else [HDPrefs removeObjectForKey:@"hd.rearmPending"];''')
     edit('if (!a.compiled) {                                   /* once, now: the card shows how far it is */',
          'if (!a.compiled && ![a.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"]) {')
     edit('if ([a.pkg isEqualToString:self.runningPkg] || snap ||',
@@ -65,6 +74,7 @@ def modify(src):
     edit('dispatch_async(dispatch_get_main_queue(), ^{ [vc showFrame:img]; });', """@synchronized(vc) {
             BOOL scheduled = vc.pendingFrame != nil;
             vc.pendingFrame = img;
+            if (scheduled) return;
             if (!scheduled) dispatch_async(dispatch_get_main_queue(), ^{
                 UIImage *latest;
                 @synchronized(vc) { latest = vc.pendingFrame; vc.pendingFrame = nil; }
@@ -165,12 +175,12 @@ def modify(src):
     edit('if (!prev && !snap && self.warmRunning && !self.warmApp','if (!prev && !snap && self.warmRunning && !self.warmApp && [display isEqual:self.warmDisplay]')
     edit('    long w = lround((s.width - in.left - in.right) * 1.5), h = lround((s.height - in.top - in.bottom) * 1.5);', '''    CGFloat ratio = HDdpi()/160.0;
     long w=lround((s.width-in.left-in.right)*ratio), h=lround((s.height-in.top-in.bottom)*ratio);
-    NSInteger mode=[HDPrefs integerForKey:@"hd.layout"];
+    NSInteger mode=[HDPrefs objectForKey:@"hd.layout"] ? [HDPrefs integerForKey:@"hd.layout"] : 1;
     if ((mode==1 && w<h) || (mode==2 && w>h)) {long tmp=w;w=h;h=tmp;}''')
     edit('@"%ld %ld 240", w & ~1L, h & ~1L', '@"%ld %ld %ld", w & ~1L, h & ~1L, (long)HDdpi()')
     edit('· Java fast setup · 240 dpi','· Java fast setup')
     edit('@property(nonatomic,strong) UIImage *pendingFrame;', '@property(nonatomic,strong) UIImage *pendingFrame;\n@property(nonatomic) CFTimeInterval lastPresented;')
-    edit('if (!scheduled) dispatch_async(dispatch_get_main_queue(), ^{','''NSInteger fps=[HDPrefs integerForKey:@"hd.fps"];
+    edit('if (!scheduled) dispatch_async(dispatch_get_main_queue(), ^{','''NSInteger fps=vc.hdFrameLimit;
             double wait=fps ? MAX(0.0,vc.lastPresented+1.0/fps-CACurrentMediaTime()) : 0;
             if (!scheduled) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait*NSEC_PER_SEC)),dispatch_get_main_queue(), ^{''')
     edit('latest = vc.pendingFrame; vc.pendingFrame = nil;', 'latest = vc.pendingFrame; vc.pendingFrame = nil; vc.lastPresented=CACurrentMediaTime();')
@@ -180,12 +190,14 @@ def modify(src):
     edit('CFDataRef d = CFDataCreate(NULL, px,', 'static CGColorSpaceRef rgb; static dispatch_once_t once; dispatch_once(&once, ^{ rgb=CGColorSpaceCreateDeviceRGB(); });\n        CFDataRef d = CFDataCreate(NULL, px,')
     edit('CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();\n        CGImageRef cg = CGImageCreate(w, h, 8, 32, w * 4,','CGColorSpaceRef cs = CGColorSpaceRetain(rgb);\n        CGImageRef cg = CGImageCreate(w, h, 8, 32, w * 4,')
     edit('@interface ScreenVC : UIViewController', '''extern unsigned hdTakeSurfacePeak(void);
-@interface ScreenVC : UIViewController
+@interface ScreenVC : UIViewController <UIDocumentPickerDelegate>
+@property(atomic) NSInteger hdFrameLimit;
 @property(nonatomic,strong) UILabel *hdHUD;
 @property(nonatomic,strong) NSTimer *hdTimer;
-@property(nonatomic) CFTimeInterval hdStart;
+@property(nonatomic) CFTimeInterval hdStart, hdOpened;
 @property(nonatomic) unsigned hdImages;''')
-    edit('    self.onScreen = YES;', '''    self.onScreen = YES;
+    edit('    self.onScreen = YES;', '''    self.hdFrameLimit=[NSUserDefaults.standardUserDefaults integerForKey:@"hd.fps"];
+    self.onScreen = YES;
     if (![self.app.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"]) { aoi_android_redraw(); return; }
     if (!self.hdHUD) {
         UILabel *hud=[UILabel new];
@@ -204,8 +216,9 @@ def modify(src):
             [hud.widthAnchor constraintEqualToConstant:164],
             [hud.heightAnchor constraintEqualToConstant:39]]];
     }
+    self.hdHUD.hidden=[NSUserDefaults.standardUserDefaults boolForKey:@"hd.hideFPS"];
     self.hdHUD.text=@"  Zalith EGL  —\\n  Bridge  —";
-    self.hdImages=0; hdTakeSurfacePeak(); self.hdStart=CACurrentMediaTime();
+    self.hdImages=0; hdTakeSurfacePeak(); self.hdOpened=self.hdStart=CACurrentMediaTime();
     [self.hdTimer invalidate];
     __weak ScreenVC *weakVC=self;
     self.hdTimer=[NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){
@@ -217,6 +230,12 @@ def modify(src):
         if (dt<=0 || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
             vc.hdHUD.text=@"  —"; return;
         }
+        NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+        if (bridge && [prefs boolForKey:@"hd.rearmPending"] && now-vc.hdOpened>150) {
+            [prefs setBool:YES forKey:@"hd.autoOpen"];
+            [prefs removeObjectForKey:@"hd.rearmPending"];
+        }
+        if (vc.hdHUD.hidden) return;
         NSString *egl=guest ? [NSString stringWithFormat:@"%.1f FPS",guest/dt] : @"—";
         vc.hdHUD.text=[NSString stringWithFormat:@"  Zalith EGL  %@\\n  Bridge  %.1f FPS",egl,bridge/dt];
     }];
@@ -232,6 +251,27 @@ def modify(src):
 ''' )
     edit('@implementation ScreenVC', '''#import <os/proc.h>
 @implementation ScreenVC
+- (void)hdToggleFPS:(UIButton *)button {
+    self.hdHUD.hidden=!self.hdHUD.hidden;
+    [NSUserDefaults.standardUserDefaults setBool:self.hdHUD.hidden forKey:@"hd.hideFPS"];
+    [button setTitle:self.hdHUD.hidden ? @"Hiện FPS" : @"Ẩn FPS" forState:UIControlStateNormal];
+}
+- (void)hdSave:(UIButton *)button {
+    if (!self.onScreen || !button.enabled) return;
+    button.enabled=NO;
+    [button setTitle:@"Đang lưu…" forState:UIControlStateNormal];
+    NSString *path=[self.app.dir stringByAppendingString:@".snap"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSDate *started=[NSDate date];
+        int rc=aoi_android_snapshot(25);
+        NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+        BOOL ok=rc==0 && attrs.fileSize>0 && [attrs.fileModificationDate compare:started]!=NSOrderedAscending;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [button setTitle:ok ? @"Đã ghi phiên" : @"Chưa xác nhận" forState:UIControlStateNormal];
+            button.enabled=YES;
+        });
+    });
+}
 - (void)hdClose { self.hdSheet.hidden=YES; }
 - (void)hdOpen {
     self.hdSheet.hidden=NO;
@@ -240,6 +280,7 @@ def modify(src):
 }
 - (void)hdChoice:(UISegmentedControl *)sender {
     NSArray *values=@[@0,@20,@30,@45,@60];
+    self.hdFrameLimit=[values[sender.selectedSegmentIndex] integerValue];
     [NSUserDefaults.standardUserDefaults setObject:values[sender.selectedSegmentIndex] forKey:@"hd.fps"];
 }
 - (void)hdScale:(UISlider *)slider {
@@ -268,7 +309,7 @@ def modify(src):
     swipe.direction=UISwipeGestureRecognizerDirectionRight; [handle addGestureRecognizer:swipe];
     [self.view addSubview:handle];
     UIStackView *sheet=[UIStackView new]; self.hdSheet=sheet;
-    sheet.axis=UILayoutConstraintAxisVertical; sheet.spacing=9; sheet.layoutMarginsRelativeArrangement=YES;
+    sheet.axis=UILayoutConstraintAxisVertical; sheet.spacing=5; sheet.layoutMarginsRelativeArrangement=YES;
     sheet.layoutMargins=UIEdgeInsetsMake(14,14,14,14); sheet.layer.cornerRadius=16;
     sheet.backgroundColor=[UIColor colorWithRed:0.05 green:0.08 blue:0.11 alpha:1];
     sheet.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
@@ -299,8 +340,17 @@ def modify(src):
     }
     self.hdMemory=[UILabel new]; self.hdMemory.font=[UIFont systemFontOfSize:13]; self.hdMemory.numberOfLines=2;
     [sheet addArrangedSubview:self.hdMemory];
+    UIStackView *actions=[UIStackView new]; actions.distribution=UIStackViewDistributionFillEqually;
+    UIButton *save=[UIButton buttonWithType:UIButtonTypeSystem];
+    [save setTitle:@"Lưu phiên" forState:UIControlStateNormal];
+    [save addTarget:self action:@selector(hdSave:) forControlEvents:UIControlEventTouchUpInside];
+    [actions addArrangedSubview:save];
+    UIButton *fps=[UIButton buttonWithType:UIButtonTypeSystem];
+    [fps setTitle:[NSUserDefaults.standardUserDefaults boolForKey:@"hd.hideFPS"] ? @"Hiện FPS" : @"Ẩn FPS" forState:UIControlStateNormal];
+    [fps addTarget:self action:@selector(hdToggleFPS:) forControlEvents:UIControlEventTouchUpInside];
+    [actions addArrangedSubview:fps];
     UIButton *close=[UIButton buttonWithType:UIButtonTypeSystem]; [close setTitle:@"Đóng" forState:UIControlStateNormal];
-    [close addTarget:self action:@selector(hdClose) forControlEvents:UIControlEventTouchUpInside]; [sheet addArrangedSubview:close];
+    [close addTarget:self action:@selector(hdClose) forControlEvents:UIControlEventTouchUpInside]; [actions addArrangedSubview:close]; [sheet addArrangedSubview:actions];
 }
 ''')
     edit('@property(nonatomic) unsigned hdImages;', '''@property(nonatomic) unsigned hdImages;
@@ -311,6 +361,78 @@ def modify(src):
     edit('    self.hdImages=0; hdTakeSurfacePeak();','    if (!self.hdSheet) [self hdSetup];\n    self.hdImages=0; hdTakeSurfacePeak();')
     edit('        unsigned guest=hdTakeSurfacePeak()', '        [vc hdBudget];\n        unsigned guest=hdTakeSurfacePeak()')
     edit('            double wait=fps ?', '            if (vc.hdPressure && (!fps || fps>20)) fps=20;\n            double wait=fps ?')
+    # Match the guest surface rather than scaling into the safe area twice.
+    edit('UIEdgeInsets in = self.view.window.safeAreaInsets;', 'UIEdgeInsets in = UIEdgeInsetsZero;')
+    edit('    self.screen.userInteractionEnabled = YES;', '''    self.screen.layer.magnificationFilter=kCAFilterNearest;
+    self.screen.userInteractionEnabled = YES;''')
+    edit('self.screen.contentMode = UIViewContentModeScaleAspectFit;', 'self.screen.contentMode = UIViewContentModeScaleToFill;')
+    start=src.index('    self.screen.translatesAutoresizingMaskIntoConstraints = NO;')
+    end=src.index('    for (NSNumber *edge',start)
+    edit(src[start:end],'''    [self.view addSubview:self.screen];
+''')
+    edit('- (void)hdClose {', '''- (BOOL)prefersStatusBarHidden { return YES; }
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGSize box=self.view.bounds.size, image=self.screen.image.size;
+    BOOL turn=image.width>0 && (image.width>image.height)!=(box.width>box.height);
+    self.screen.bounds=(CGRect){CGPointZero,turn ? CGSizeMake(box.height,box.width) : box};
+    self.screen.center=CGPointMake(box.width/2,box.height/2);
+    self.screen.transform=turn ? CGAffineTransformMakeRotation(image.width>image.height ? M_PI_2 : -M_PI_2) : CGAffineTransformIdentity;
+}
+- (void)hdClose {''')
+    edit('self.screen.image = img; self.hdImages++;', '''if (!CGSizeEqualToSize(self.screen.image.size,img.size)) [self.view setNeedsLayout];
+    self.screen.image = img; self.hdImages++;''')
+    start=src.index('    CGFloat k = MIN(v.width / img.width')
+    end=src.index('    return YES;',start)
+    edit(src[start:end],'''    if (v.width<=0 || v.height<=0 || img.height<=0) return NO;
+    CGPoint pt=[t locationInView:self];
+    aoi_android_touch(action,pt.x*img.width*self.image.scale/v.width,pt.y*img.height*self.image.scale/v.height);
+''')
+    edit('#import <os/proc.h>', '''#import <os/proc.h>
+#import <SafariServices/SafariServices.h>
+''')
+    edit('- (void)hdSetup {', '''- (void)hdTools:(UIButton *)button {
+    [self hdClose];
+    if (button.tag==0) { [self.screen becomeFirstResponder]; return; }
+    [self.screen resignFirstResponder];
+    if (button.tag==1) {
+        UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+        picker.delegate=self;
+        [self presentViewController:picker animated:YES completion:nil];
+        return;
+    }
+    SFSafariViewController *login=[[SFSafariViewController alloc] initWithURL:[NSURL URLWithString:@"https://www.microsoft.com/link"]];
+    [self presentViewController:login animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *file=urls.firstObject;
+    if (!file.isFileURL || !self.app.dir.length) return;
+    NSString *base=self.app.dir.stringByResolvingSymlinksInPath;
+    NSString *dir=[base stringByAppendingPathComponent:@"media/0/Download"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        NSFileManager *fm=NSFileManager.defaultManager;
+        NSError *err=nil;
+        BOOL ok=[[dir stringByResolvingSymlinksInPath] hasPrefix:[base stringByAppendingString:@"/"]] &&
+            [[fm attributesOfItemAtPath:file.path error:&err][NSFileType] isEqual:NSFileTypeRegular] &&
+            [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&err] &&
+            [fm copyItemAtPath:file.path toPath:[dir stringByAppendingPathComponent:file.lastPathComponent] error:&err];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIAlertController *notice=[UIAlertController alertControllerWithTitle:ok ? @"Đã chép vào Download" : @"Không thể nhập tệp" message:ok ? file.lastPathComponent : err.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+            [notice addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:notice animated:YES completion:nil];
+        });
+    });
+}
+- (void)hdSetup {''')
+    edit('    UIStackView *actions=[UIStackView new]; actions.distribution=UIStackViewDistributionFillEqually;', '''    UIStackView *tools=[UIStackView new]; tools.distribution=UIStackViewDistributionFillEqually;
+    for (NSInteger n=0;n<3;n++) {
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; b.tag=n;
+        [b setTitle:@[@"Bàn phím",@"Nhập tệp",@"Microsoft"][n] forState:UIControlStateNormal];
+        [b addTarget:self action:@selector(hdTools:) forControlEvents:UIControlEventTouchUpInside];
+        [tools addArrangedSubview:b];
+    }
+    [sheet addArrangedSubview:tools];
+    UIStackView *actions=[UIStackView new]; actions.distribution=UIStackViewDistributionFillEqually;''')
     return src
 
 
@@ -465,7 +587,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='140',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='141',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
@@ -501,7 +623,7 @@ def main():
         for n in z.namelist():
             if n.startswith(('core/','gpu/','ios/','include/')): z.extract(n,work)
         android=work/'ios/androidtest.c'
-        android.write_text(android.read_text().replace('"apk %lld %lld odex', '"hd140 apk %lld %lld odex'))
+        android.write_text(android.read_text().replace('"apk %lld %lld odex', '"hd141 apk %lld %lld odex'))
         proc=work/'core/proc.c'
         proc.write_text(tune_exit(proc.read_text()))
         snap=work/'core/snap.c'
@@ -519,7 +641,7 @@ def main():
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-140.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-141.ipa bằng TrollStore')
 
 
 if __name__=='__main__':

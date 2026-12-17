@@ -1532,13 +1532,13 @@ pub fn banner_deform(verts: &mut [crate::mesher::Vertex], m: [[f32; 4]; 4], pos:
     let nl = (n[0] * n[0] + n[2] * n[2]).sqrt().max(1e-6);
     // How hard the wind blows into the flag's face (its sign: which way it goes out).
     let into = (w[0] as f32 * n[0] / nl + w[1] as f32 * n[2] / nl) * w[2] as f32;
-    let seed = (pos[0] as f32 * 0.37 + pos[2] as f32 * 0.71 + pos[1] as f32 * 0.13).rem_euclid(1.0) * 6.28;
+    let seed = (pos[0] as f32 * 0.37 + pos[2] as f32 * 0.71 + pos[1] as f32 * 0.13).rem_euclid(1.0) * std::f32::consts::TAU;
     let time = t as f32;
     let gust = 0.75 + 0.25 * (time * 0.9 + seed).sin();
     let lift = (into * gust * 0.32).clamp(-1.05, 1.05);
     let strength = (w[2] as f32).clamp(0.2, 3.0);
     let (s, c) = lift.sin_cos();
-    for (q, f) in verts.chunks_exact_mut(4).zip(&flag) {
+    for (q, f) in verts.as_chunks_mut::<4>().0.iter_mut().zip(&flag) {
         if !*f {
             continue;
         }

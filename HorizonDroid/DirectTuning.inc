@@ -214,7 +214,7 @@ static void HDassets(Launcher *owner) {
 }
 - (void)closePanel { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return (section==0 || section==3) ? 3 : 2;}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {return 3;}
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     return @[@"Hiển thị",@"Tài nguyên máy",@"Minecraft Java 26.3",@"Nhập file từ iPhone"][section];
 }
@@ -225,12 +225,28 @@ static void HDassets(Launcher *owner) {
     UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     NSInteger i=ip.section*3+ip.row;
     NSInteger fps=[HDPrefs integerForKey:@"hd.fps"];
-    cell.textLabel.text=@[@"Độ phân giải",@"Giới hạn hiển thị",@"Khung Android",@"Làm nóng Android",@"GPU Metal",@"",@"Luồng tải assets",@"Nạp assets 26.3",@"",@"Mods",@"Resource packs",@"Shader packs"][i];
-    cell.detailTextLabel.text=@[[NSString stringWithFormat:@"%ld%% · %ld dpi",lround(HDdpi()/3.2),(long)HDdpi()],fps ? [NSString stringWithFormat:@"%ld FPS",(long)fps] : @"Tự do",@[@"Theo máy",@"Ngang",@"Dọc"][[HDPrefs integerForKey:@"hd.layout"]],[HDPrefs boolForKey:@"hd.warm"] ? @"Bật" : @"Tắt",[HDPrefs boolForKey:@"hd.cpu"] ? @"Tắt" : @"Ưu tiên",@"",[NSString stringWithFormat:@"%ld",(long)HDworkers()],@"Mojang",@"",@".jar",@".zip",@".zip"][i];
+    cell.textLabel.text=@[@"Độ phân giải",@"Giới hạn hiển thị",@"Khung Android",@"Làm nóng Android",@"GPU Metal",@"Tự mở Zalith",@"Luồng tải assets",@"Nạp assets 26.3",@"Chia sẻ log thoát",@"Mods",@"Resource packs",@"Shader packs"][i];
+    cell.detailTextLabel.text=@[[NSString stringWithFormat:@"%ld%% · %ld dpi",lround(HDdpi()/3.2),(long)HDdpi()],fps ? [NSString stringWithFormat:@"%ld FPS",(long)fps] : @"Tự do",@[@"Theo máy",@"Ngang",@"Dọc"][[HDPrefs objectForKey:@"hd.layout"] ? [HDPrefs integerForKey:@"hd.layout"] : 1],[HDPrefs boolForKey:@"hd.warm"] ? @"Bật" : @"Tắt",[HDPrefs boolForKey:@"hd.cpu"] ? @"Tắt" : @"Ưu tiên",[HDPrefs boolForKey:@"hd.autoOpen"] ? @"Bật" : @"Tắt",[NSString stringWithFormat:@"%ld",(long)HDworkers()],@"Mojang",@".txt",@".jar",@".zip",@".zip"][i];
     cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
     NSInteger i=ip.section*3+ip.row;
+    if (i==5) {
+        [HDPrefs setBool:![HDPrefs boolForKey:@"hd.autoOpen"] forKey:@"hd.autoOpen"];
+        [tableView reloadData]; return;
+    }
+    if (i==8) {
+        NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        NSURL *url=[docs URLByAppendingPathComponent:@"Zalith-Exit.txt"];
+        if (![url checkResourceIsReachableAndReturnError:nil]) url=[docs URLByAppendingPathComponent:@"Zalith-Previous.txt"];
+        if (![url checkResourceIsReachableAndReturnError:nil]) {
+            [tableView cellForRowAtIndexPath:ip].detailTextLabel.text=@"Chưa có log"; return;
+        }
+        UIActivityViewController *share=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+        share.popoverPresentationController.sourceView=tableView;
+        share.popoverPresentationController.sourceRect=[tableView rectForRowAtIndexPath:ip];
+        [self presentViewController:share animated:YES completion:nil]; return;
+    }
     if (i>=9) {
         self.kind=i-9;
         UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeItem] asCopy:YES];
@@ -244,6 +260,7 @@ static void HDassets(Launcher *owner) {
     NSString *key=@[@"hd.dpi",@"hd.fps",@"hd.layout",@"hd.warm",@"hd.cpu",@"",@"hd.workers"][i];
     NSArray *values=@[@[@32,@64,@96,@128,@160,@192,@224,@240,@256,@288,@320],@[@0,@20,@30,@45,@60],@[@0,@1,@2],@[@0,@1],@[@0,@1],@[],@[@2,@4,@6,@8,@12]][i];
     NSInteger current=i==0 ? HDdpi() : i==6 ? HDworkers() : [HDPrefs integerForKey:key];
+    if (i==2 && ![HDPrefs objectForKey:key]) current=1;
     if (i==0) {
         for (NSNumber *dpi in values) if (dpi.integerValue>current) {
             [HDPrefs setObject:dpi forKey:key]; [tableView reloadData]; return;
