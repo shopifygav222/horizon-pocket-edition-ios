@@ -11,6 +11,7 @@ import zipfile
 
 import build
 import zalith
+import jre
 from patch_ipa import ENTRY, PLIST
 DEX_HASH = 'e0414642d7f6ad3238e020728be7aeeb88e8a3240380c83f9a920a009c92875f'
 
@@ -18,7 +19,7 @@ BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03.ipa')
+OUT = Path('DroidDirect03-Update.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -48,7 +49,7 @@ def modify(src):
     edit('if ([a.pkg isEqualToString:self.runningPkg] || snap ||',
          'if (([a.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"] && !mine) || [a.pkg isEqualToString:self.runningPkg] || snap ||')
     edit('        } else if ([st isEqualToString:@"failed"]) {', '''        } else if ([a.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"]) {
-            text = @"Chạm để mở · Direct · 240 dpi";
+            text = @"Chạm để mở · Java fast setup · 240 dpi";
         } else if ([st isEqualToString:@"failed"]) {''')
     edit('long w = lround((s.width - in.left - in.right) * 2), h = lround((s.height - in.top - in.bottom) * 2);',
          'long w = lround((s.width - in.left - in.right) * 1.5), h = lround((s.height - in.top - in.bottom) * 1.5);')
@@ -64,6 +65,44 @@ def modify(src):
             });
         }""")
     edit('imageWithCGImage:cg scale:2 orientation:', 'imageWithCGImage:cg scale:1.5 orientation:')
+    edit('- (void)openApp:(AoiApp *)a {', '''- (void)openApp:(AoiApp *)a {
+    static BOOL staged = NO;
+    if (!staged && [a.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"]) {
+        staged = YES;
+        self.view.userInteractionEnabled = NO;
+        [self append:@"Đang chuẩn bị Java 17/21/25…"];
+        dispatch_async(self.work, ^{
+            NSFileManager *fm = NSFileManager.defaultManager;
+            NSString *base = [a.dir stringByAppendingPathComponent:@"data/com.movtery.zalithlauncher.v2/files/games/runtimes"];
+            NSString *assets = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"JRE"];
+            NSMutableArray *notes = [NSMutableArray array];
+            for (NSString *name in @[@"Internal-17",@"Internal-21",@"Internal-25"]) {
+                NSString *src = [assets stringByAppendingPathComponent:name];
+                NSString *dest = [base stringByAppendingPathComponent:name];
+                if (![fm fileExistsAtPath:src]) continue;
+                if ([fm fileExistsAtPath:[dest stringByAppendingPathComponent:@"version"]]) continue;
+                NSString *tmp = [a.dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+                NSError *err = nil;
+                BOOL ok = [fm createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:&err]
+                    && [fm copyItemAtPath:src toPath:tmp error:&err];
+                NSString *backup = [tmp stringByAppendingString:@".partial"];
+                BOOL moved = NO;
+                if (ok && [fm fileExistsAtPath:dest]) {
+                    moved = [fm moveItemAtPath:dest toPath:backup error:&err]; ok = moved;
+                }
+                if (ok) ok = [fm moveItemAtPath:tmp toPath:dest error:&err];
+                if (!ok && moved) [fm moveItemAtPath:backup toPath:dest error:nil];
+                [fm removeItemAtPath:tmp error:nil];
+                [notes addObject:[NSString stringWithFormat:@"%@: %@",name,ok ? @"ready" : (err.localizedDescription ?: @"failed")]];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.view.userInteractionEnabled = YES;
+                for (NSString *note in notes) [self append:note];
+                [self openApp:a];
+            });
+        });
+        return;
+    }''')
     return src
 
 
@@ -87,7 +126,7 @@ def compile_host(work, clang, sdk):
     env = dict(os.environ,SDKROOT=sdk,PATH=str(Path(clang).parent)+':'+os.environ['PATH'])
     for key in ('CPATH','LIBRARY_PATH','C_INCLUDE_PATH','CPLUS_INCLUDE_PATH','OBJC_INCLUDE_PATH','DEVELOPER_DIR'):
         env.pop(key,None)
-    base=[clang,'-target','arm64-apple-ios16.0','-isysroot',sdk,'-O2','-g0','-fblocks','-DAOI_GPU','-Iinclude']
+    base=[clang,'-target','arm64-apple-ios16.0','-isysroot',sdk,'-O2','-mcpu=apple-a12','-g0','-fblocks','-DAOI_GPU','-Iinclude']
     files=['ios/main.m','ios/androidtest.c','ios/gmptest.c','ios/vmprobe.c','gpu/angle_ios.cpp','gpu/host.c']+['core/'+n+'.c' for n in CORE.split()]
     log=Path('direct-build.log')
     with log.open('wb') as stream:
@@ -115,7 +154,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='132',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
                 dst.writestr(info,plistlib.dumps(data))
@@ -123,6 +162,8 @@ def package(work, dex):
             elif n==BASE+'ApkOnIphone': dst.writestr(info,(work/'ApkOnIphone').read_bytes())
             elif '/_CodeSignature/' not in n:
                 with src.open(info) as a,dst.open(info,'w') as b: shutil.copyfileobj(a,b,524288)
+        for file in (work/'JRE').rglob('*'):
+            if file.is_file(): dst.write(file,BASE+file.relative_to(work).as_posix(),compress_type=zipfile.ZIP_STORED)
         dst.write(zalith.NAME,BASE+'Zalith.apk',compress_type=zipfile.ZIP_STORED)
     with zipfile.ZipFile(temp) as z:
         if z.testzip() or z.read(ENTRY)!=dex or z.getinfo(BASE+'Zalith.apk').file_size!=zalith.SIZE: raise ValueError('IPA CRC')
@@ -143,9 +184,10 @@ def main():
         angle(work)
         compile_host(work,clang,str(sdks[-1]).removeprefix('/rootfs'))
         build.fetch();zalith.main()
+        jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-Update.ipa bằng TrollStore')
 
 
 if __name__=='__main__':

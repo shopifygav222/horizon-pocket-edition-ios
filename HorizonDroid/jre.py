@@ -1,0 +1,72 @@
+"""Native staging for the pinned Zalith 2.9.3 ARM64 APK. Never stage incomplete JREs."""
+from pathlib import Path, PurePosixPath
+import os
+import subprocess
+import tempfile
+import shutil
+import tarfile
+import zipfile
+
+
+def unpack(stream, root):
+    if tarfile.lzma is not None:
+        return read_tar(stream, root, 'r|xz')
+    if not shutil.which('xz'):
+        raise ValueError('Thiếu lzma và xz trong Luros')
+    with tempfile.TemporaryFile(dir=root.parent) as packed, tempfile.TemporaryFile(dir=root.parent) as raw:
+        shutil.copyfileobj(stream,packed)
+        packed.seek(0)
+        subprocess.run(['xz','-dc'],stdin=packed,stdout=raw,check=True)
+        raw.seek(0)
+        read_tar(raw,root,'r|')
+
+
+def read_tar(stream, root, mode):
+    links = []
+    remaining = 512 * 1024**2
+    with tarfile.open(fileobj=stream, mode=mode, bufsize=262144) as tar:
+        for item in tar:
+            rel = PurePosixPath(item.name)
+            if rel.is_absolute() or '..' in rel.parts or item.name.endswith('.pack'):
+                raise ValueError(item.name)
+            if item.isdir():
+                continue
+            dest = root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if item.issym():
+                real = Path(os.path.normpath(dest.parent/item.linkname))
+                real.relative_to(root)
+                links.append((dest,real))
+                continue
+            remaining -= item.size
+            if not item.isfile() or remaining < 0:
+                raise ValueError(item.name)
+            with tar.extractfile(item) as src, dest.open('wb') as out:
+                shutil.copyfileobj(src,out,262144)
+            if dest.stat().st_size != item.size:
+                raise ValueError(item.name)
+    # Resolve legal notice aliases to ordinary files; never create host symlinks.
+    for dest, real in links:
+        shutil.copyfile(real,dest)
+
+
+def stage(apk, folder):
+    folder.mkdir(exist_ok=True)
+    with zipfile.ZipFile(apk) as z:
+        for version in (17,21,25):
+            print('Java',version,'· giải nén bằng Luros',flush=True)
+            root = folder/f'Internal-{version}'
+            base = f'assets/runtimes/jre-{version}/'
+            for filename in ('universal.tar.xz','bin-arm64.tar.xz'):
+                with z.open(base+filename) as stream:
+                    unpack(stream,root)
+            for f in ('release','lib/modules','lib/server/libjvm.so','bin/java'):
+                if not (root/f).stat().st_size: raise ValueError(f)
+            lib=root/'lib'
+            ft=lib/'libfreetype.so.6'
+            if ft.is_file(): ft.replace(lib/'libfreetype.so')
+            for name in ('libawt_xawt.so','libjsound.so'):
+                entry='lib/arm64-v8a/'+name
+                if name=='libjsound.so' and entry not in z.namelist(): continue
+                (lib/name).write_bytes(z.read(entry))
+            (root/'version').write_bytes(z.read(base+'version'))
