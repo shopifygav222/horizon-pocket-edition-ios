@@ -17,3 +17,7 @@ nhất là với jailbreak. Không dùng APK lạ, không đăng nhập tài kho
 Kiểm tra trong Developer: address-space probe → ART hello-world → thử Add APK với một app
 nhỏ, không phụ thuộc Google Play. Lần đầu giữ app ở foreground. Nếu lỗi lưu log, không gửi
 thông tin cá nhân. Không phải Windows, không có Google Play hay JRE desktop cho file JAR.
+
+## Zalith 2.9.3: crash lúc onCreate
+
+`early-activity.patch` áp dụng cho source LiquidAPK `9889c083c87c9e32f0cca98230e21a647333f5d3` bằng `git apply`. Đăng ký app/thread trước bindApplication thay vì đợi finishAttachApplication. Cần build lại `aoi.dex` theo workflow upstream trước khi đóng gói; `build.py` vẫn dùng IPA gốc, không tự áp dụng patch. Đây là lỗi phụ khi hiển thị lỗi khởi động: kiểm tra `Documents/apps/com.movtery.zalithlauncher.v2/media/0/Android/data/com.movtery.zalithlauncher.v2/files/logs/launcher_crash.log` trước khi cài lại. Chưa xác minh trên thiết bị.
