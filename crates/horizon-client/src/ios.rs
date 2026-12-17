@@ -317,7 +317,7 @@ fn import_live_bundle(path: &Path) -> std::io::Result<()> {
     let mut remaining = limit;
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(Error::other)?;
-        let name = entry.name().to_owned();
+        let name = entry.name().map_err(Error::other)?.into_owned();
         let ui = name == "StarlingUI.json";
         if !entry.is_file()
             || entry.compression() != zip::CompressionMethod::Stored
