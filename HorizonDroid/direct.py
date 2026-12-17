@@ -1,0 +1,153 @@
+"""Personal Luros build: compile iOS host once, no APK AOT required."""
+import hashlib
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+import build
+import zalith
+from patch_ipa import ENTRY, PLIST
+DEX_HASH = 'e0414642d7f6ad3238e020728be7aeeb88e8a3240380c83f9a920a009c92875f'
+
+BASE = 'Payload/ApkOnIphone.app/'
+ID = 'vn.starling.droiddirect03'
+ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
+ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
+OUT = Path('DroidDirect03.ipa')
+CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
+FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
+
+
+def modify(src):
+    def edit(old, new):
+        nonlocal src
+        if src.count(old) != 1:
+            raise ValueError('Unexpected LiquidAPK source: '+old)
+        src = src.replace(old, new)
+    edit('#define APP_NAME @"LiquidAPK"','#define APP_NAME @"DroidDirect 03"')
+    edit('        [self resumeCompiles];', '''        // Install the verified APK once. Do not queue dex2oat on launch.
+        if (![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
+            @autoreleasepool {
+                NSString *path = [NSBundle.mainBundle pathForResource:@"Zalith" ofType:@"apk"];
+                NSError *error = nil;
+                NSData *apk = path ? [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:&error] : nil;
+                NSString *reason = nil;
+                AoiApp *installed = apk ? [AoiApp install:apk error:&reason] : nil;
+                if (!installed) [self tell:@"Zalith" what:reason ?: error.localizedDescription ?: @"Missing APK"];
+                else [self append:@"Zalith 2.9.3 · direct · no automatic dex2oat"];
+            }
+            [self reload];
+        }''')
+    edit('if (!a.compiled) {                                   /* once, now: the card shows how far it is */',
+         'if (!a.compiled && ![a.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"]) {')
+    edit('if ([a.pkg isEqualToString:self.runningPkg] || snap ||',
+         'if (([a.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"] && !mine) || [a.pkg isEqualToString:self.runningPkg] || snap ||')
+    edit('        } else if ([st isEqualToString:@"failed"]) {', '''        } else if ([a.pkg isEqualToString:@"com.movtery.zalithlauncher.v2"]) {
+            text = @"Chạm để mở · Direct · 240 dpi";
+        } else if ([st isEqualToString:@"failed"]) {''')
+    edit('long w = lround((s.width - in.left - in.right) * 2), h = lround((s.height - in.top - in.bottom) * 2);',
+         'long w = lround((s.width - in.left - in.right) * 1.5), h = lround((s.height - in.top - in.bottom) * 1.5);')
+    edit('@"%ld %ld 320"','@"%ld %ld 240"')
+    edit('@property(atomic) BOOL onScreen;', '@property(nonatomic,strong) UIImage *pendingFrame;\n@property(atomic) BOOL onScreen;')
+    edit('dispatch_async(dispatch_get_main_queue(), ^{ [vc showFrame:img]; });', """@synchronized(vc) {
+            BOOL scheduled = vc.pendingFrame != nil;
+            vc.pendingFrame = img;
+            if (!scheduled) dispatch_async(dispatch_get_main_queue(), ^{
+                UIImage *latest;
+                @synchronized(vc) { latest = vc.pendingFrame; vc.pendingFrame = nil; }
+                if (vc.onScreen && latest) [vc showFrame:latest];
+            });
+        }""")
+    edit('imageWithCGImage:cg scale:2 orientation:', 'imageWithCGImage:cg scale:1.5 orientation:')
+    return src
+
+
+def angle(work):
+    cache = Path('angle-7578.zip')
+    if not cache.exists():
+        tmp = work/'angle.zip'
+        subprocess.run(['curl','-q','-fsSL','--proto','=https','--retry','2','--max-filesize','5000000','-o',str(tmp),ANGLE],check=True)
+        if hashlib.sha256(tmp.read_bytes()).hexdigest()!=ANGLE_HASH:
+            raise ValueError('ANGLE checksum')
+        tmp.rename(cache)
+    if cache.stat().st_size!=4087116 or hashlib.sha256(cache.read_bytes()).hexdigest()!=ANGLE_HASH:
+        raise ValueError('Sai angle-7578.zip')
+    with zipfile.ZipFile(cache) as z:
+        for lib in ('EGL','GLES','ANGLE'):
+            name, = [n for n in z.namelist() if Path(n).name=='lib'+lib+'.ios.arm64.a']
+            (work/('lib'+lib+'.a')).write_bytes(z.read(name))
+
+
+def compile_host(work, clang, sdk):
+    env = dict(os.environ,SDKROOT=sdk,PATH=str(Path(clang).parent)+':'+os.environ['PATH'])
+    for key in ('CPATH','LIBRARY_PATH','C_INCLUDE_PATH','CPLUS_INCLUDE_PATH','OBJC_INCLUDE_PATH','DEVELOPER_DIR'):
+        env.pop(key,None)
+    base=[clang,'-target','arm64-apple-ios16.0','-isysroot',sdk,'-O2','-g0','-fblocks','-DAOI_GPU','-Iinclude']
+    files=['ios/main.m','ios/androidtest.c','ios/gmptest.c','ios/vmprobe.c','gpu/angle_ios.cpp','gpu/host.c']+['core/'+n+'.c' for n in CORE.split()]
+    log=Path('direct-build.log')
+    with log.open('wb') as stream:
+        def run(args):
+            if subprocess.run(base+args,cwd=work,env=env,stdout=stream,stderr=subprocess.STDOUT).returncode:
+                stream.flush()
+                raise ValueError(log.read_text(errors='replace')[-1800:]+'\nXem direct-build.log')
+        objects=[]
+        for i,f in enumerate(files):
+            print(i+1,'/',len(files),f,flush=True)
+            flags=['-std=c++17'] if f.endswith('.cpp') else ['-std=gnu11']
+            if f.endswith('.m'): flags.append('-fobjc-arc')
+            obj=str(i)+'.o'
+            run(flags+['-c',f,'-o',obj]);objects.append(obj)
+        run(objects+['libEGL.a','libGLES.a','libANGLE.a']+[s for fw in FRAMEWORKS.split() for s in ('-framework',fw)]+['-lz','-lc++','-o','ApkOnIphone'])
+
+
+def package(work, dex):
+    if hashlib.sha256(dex).hexdigest()!=DEX_HASH: raise ValueError('DEX checksum')
+    temp=work/OUT.name
+    with zipfile.ZipFile(build.IPA) as src, zipfile.ZipFile(temp,'w') as dst:
+        for key in (PLIST,ENTRY,BASE+'ApkOnIphone'):
+            if src.namelist().count(key)!=1: raise ValueError(key)
+        for info in src.infolist():
+            n=info.filename
+            if n==PLIST:
+                data=plistlib.loads(src.read(n))
+                data.update(CFBundleIdentifier=ID,CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.pop('CFBundleURLTypes',None)
+                data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
+                dst.writestr(info,plistlib.dumps(data))
+            elif n==ENTRY: dst.writestr(info,dex)
+            elif n==BASE+'ApkOnIphone': dst.writestr(info,(work/'ApkOnIphone').read_bytes())
+            elif '/_CodeSignature/' not in n:
+                with src.open(info) as a,dst.open(info,'w') as b: shutil.copyfileobj(a,b,524288)
+        dst.write(zalith.NAME,BASE+'Zalith.apk',compress_type=zipfile.ZIP_STORED)
+    with zipfile.ZipFile(temp) as z:
+        if z.testzip() or z.read(ENTRY)!=dex or z.getinfo(BASE+'Zalith.apk').file_size!=zalith.SIZE: raise ValueError('IPA CRC')
+    temp.rename(OUT)
+
+
+def main():
+    if OUT.exists(): raise ValueError('Đổi tên IPA đầu ra cũ trước')
+    clang=os.getenv('STUDIO_CLANG') or shutil.which('clang')
+    sdks=sorted(p for p in (Path.cwd().parent.parent/'SDKs').glob('iphoneos*') if (p/'usr/include/c++/v1/vector').is_file())
+    if not clang or not sdks: raise ValueError('Chạy trong Luros Projects/HorizonDroid với SDK iOS')
+    with tempfile.TemporaryDirectory(dir='.') as d, zipfile.ZipFile(sys.argv[0]) as z:
+        work=Path(d)
+        for n in z.namelist():
+            if n.startswith(('core/','gpu/','ios/','include/')): z.extract(n,work)
+        source=work/'ios/main.m'
+        source.write_text(modify(source.read_text()))
+        angle(work)
+        compile_host(work,clang,str(sdks[-1]).removeprefix('/rootfs'))
+        build.fetch();zalith.main()
+        print('Đóng gói IPA…',flush=True)
+        package(work,z.read('aoi.dex'))
+        print('CRC OK · mở DroidDirect03.ipa bằng TrollStore')
+
+
+if __name__=='__main__':
+    try: main()
+    except (ValueError,OSError,subprocess.CalledProcessError,zipfile.BadZipFile) as e: sys.exit(str(e))
