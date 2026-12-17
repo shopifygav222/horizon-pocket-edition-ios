@@ -226,7 +226,7 @@ static void HDassets(Launcher *owner) {
     NSInteger i=ip.section*3+ip.row;
     NSInteger fps=[HDPrefs integerForKey:@"hd.fps"];
     cell.textLabel.text=@[@"Độ phân giải",@"Giới hạn hiển thị",@"Khung Android",@"Làm nóng Android",@"GPU Metal",@"",@"Luồng tải assets",@"Nạp assets 26.3",@"",@"Mods",@"Resource packs",@"Shader packs"][i];
-    cell.detailTextLabel.text=@[[NSString stringWithFormat:@"%ld%% · %ld dpi",(long)HDdpi()*100/320,(long)HDdpi()],fps ? [NSString stringWithFormat:@"%ld FPS",(long)fps] : @"Tự do",@[@"Theo máy",@"Ngang",@"Dọc"][[HDPrefs integerForKey:@"hd.layout"]],[HDPrefs boolForKey:@"hd.warm"] ? @"Bật" : @"Tắt",[HDPrefs boolForKey:@"hd.cpu"] ? @"Tắt" : @"Ưu tiên",@"",[NSString stringWithFormat:@"%ld",(long)HDworkers()],@"Mojang",@"",@".jar",@".zip",@".zip"][i];
+    cell.detailTextLabel.text=@[[NSString stringWithFormat:@"%ld%% · %ld dpi",lround(HDdpi()/3.2),(long)HDdpi()],fps ? [NSString stringWithFormat:@"%ld FPS",(long)fps] : @"Tự do",@[@"Theo máy",@"Ngang",@"Dọc"][[HDPrefs integerForKey:@"hd.layout"]],[HDPrefs boolForKey:@"hd.warm"] ? @"Bật" : @"Tắt",[HDPrefs boolForKey:@"hd.cpu"] ? @"Tắt" : @"Ưu tiên",@"",[NSString stringWithFormat:@"%ld",(long)HDworkers()],@"Mojang",@"",@".jar",@".zip",@".zip"][i];
     cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)ip {
@@ -242,8 +242,13 @@ static void HDassets(Launcher *owner) {
         [self dismissViewControllerAnimated:YES completion:^{HDassets(owner);}];return;
     }
     NSString *key=@[@"hd.dpi",@"hd.fps",@"hd.layout",@"hd.warm",@"hd.cpu",@"",@"hd.workers"][i];
-    NSArray *values=@[@[@160,@192,@240,@320],@[@0,@20,@30,@45,@60],@[@0,@1,@2],@[@0,@1],@[@0,@1],@[],@[@2,@4,@6,@8,@12]][i];
+    NSArray *values=@[@[@32,@64,@96,@128,@160,@192,@224,@240,@256,@288,@320],@[@0,@20,@30,@45,@60],@[@0,@1,@2],@[@0,@1],@[@0,@1],@[],@[@2,@4,@6,@8,@12]][i];
     NSInteger current=i==0 ? HDdpi() : i==6 ? HDworkers() : [HDPrefs integerForKey:key];
+    if (i==0) {
+        for (NSNumber *dpi in values) if (dpi.integerValue>current) {
+            [HDPrefs setObject:dpi forKey:key]; [tableView reloadData]; return;
+        }
+    }
     NSUInteger n=[values indexOfObject:@(current)];
     [HDPrefs setObject:values[(n+1)%values.count] forKey:key];
     if (i==3 && current && self.owner.warmRunning && !self.owner.warmApp) aoi_android_warm_stop();

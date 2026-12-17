@@ -13,13 +13,13 @@ import build
 import zalith
 import jre
 from patch_ipa import ENTRY, PLIST
-DEX_HASH = '371573612044a4244d2907dc99a2f5793f16c5ee44cebb09c6785b555626cd54'
+DEX_HASH = '0741956682cd59c94d441cacee7cf1729d40627956068f3a52b31919e5727086'
 
 BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-139.ipa')
+OUT = Path('DroidDirect03-140.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -32,7 +32,7 @@ def modify(src):
         src = src.replace(old, new)
     edit('#define APP_NAME @"LiquidAPK"','#define APP_NAME @"DroidDirect 03"')
     edit('        [self resumeCompiles];', '''        // Install the verified APK once. Do not queue dex2oat on launch.
-        [self append:@"Direct03 build 139 · snapshot guard"];
+        [self append:@"Direct03 build 140 · snapshot guard"];
         if (![HDPrefs boolForKey:@"hd.modern137"] || ![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
             @autoreleasepool {
                 NSString *path = [NSBundle.mainBundle pathForResource:@"Zalith" ofType:@"apk"];
@@ -239,8 +239,14 @@ def modify(src):
     [self hdBudget];
 }
 - (void)hdChoice:(UISegmentedControl *)sender {
-    NSArray *values=sender.tag==1 ? @[@160,@192,@240,@320] : @[@0,@20,@30,@45,@60];
-    [NSUserDefaults.standardUserDefaults setObject:values[sender.selectedSegmentIndex] forKey:sender.tag==1 ? @"hd.dpi" : @"hd.fps"];
+    NSArray *values=@[@0,@20,@30,@45,@60];
+    [NSUserDefaults.standardUserDefaults setObject:values[sender.selectedSegmentIndex] forKey:@"hd.fps"];
+}
+- (void)hdScale:(UISlider *)slider {
+    long percent=lround(slider.value);
+    slider.value=percent;
+    [NSUserDefaults.standardUserDefaults setInteger:lround(percent*3.2) forKey:@"hd.dpi"];
+    self.hdScaleLabel.text=[NSString stringWithFormat:@"Độ phân giải %ld%% · lần mở sau",percent];
 }
 - (void)hdBudget {
     NSUInteger freeMB=os_proc_available_memory()/1048576;
@@ -279,9 +285,15 @@ def modify(src):
         UILabel *title=[UILabel new]; title.font=[UIFont boldSystemFontOfSize:14];
         title.text=i ? @"FPS Bridge · áp dụng ngay" : @"Độ phân giải · lần mở Android sau";
         [sheet addArrangedSubview:title];
-        UISegmentedControl *bar=[[UISegmentedControl alloc] initWithItems:i ? @[@"Max",@"20",@"30",@"45",@"60"] : @[@"50%",@"60%",@"75%",@"100%"]];
-        bar.tag=i+1;
-        bar.selectedSegmentIndex=i ? [@[@0,@20,@30,@45,@60] indexOfObject:@([prefs integerForKey:@"hd.fps"])] : [@[@160,@192,@240,@320] indexOfObject:@([prefs integerForKey:@"hd.dpi"] ?: 160)];
+        if (!i) {
+            self.hdScaleLabel=title;
+            UISlider *slider=[UISlider new]; slider.minimumValue=10; slider.maximumValue=100;
+            slider.value=lround(([prefs integerForKey:@"hd.dpi"] ?: 160)/3.2);
+            [slider addTarget:self action:@selector(hdScale:) forControlEvents:UIControlEventValueChanged];
+            [sheet addArrangedSubview:slider]; [self hdScale:slider]; continue;
+        }
+        UISegmentedControl *bar=[[UISegmentedControl alloc] initWithItems:@[@"Max",@"20",@"30",@"45",@"60"]];
+        bar.selectedSegmentIndex=[@[@0,@20,@30,@45,@60] indexOfObject:@([prefs integerForKey:@"hd.fps"])];
         [bar addTarget:self action:@selector(hdChoice:) forControlEvents:UIControlEventValueChanged];
         [sheet addArrangedSubview:bar];
     }
@@ -294,6 +306,7 @@ def modify(src):
     edit('@property(nonatomic) unsigned hdImages;', '''@property(nonatomic) unsigned hdImages;
 @property(nonatomic,strong) UIStackView *hdSheet;
 @property(nonatomic,strong) UILabel *hdMemory;
+@property(nonatomic,strong) UILabel *hdScaleLabel;
 @property(atomic) BOOL hdPressure;''')
     edit('    self.hdImages=0; hdTakeSurfacePeak();','    if (!self.hdSheet) [self hdSetup];\n    self.hdImages=0; hdTakeSurfacePeak();')
     edit('        unsigned guest=hdTakeSurfacePeak()', '        [vc hdBudget];\n        unsigned guest=hdTakeSurfacePeak()')
@@ -452,7 +465,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='139',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='140',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
@@ -487,6 +500,8 @@ def main():
         work=Path(d)
         for n in z.namelist():
             if n.startswith(('core/','gpu/','ios/','include/')): z.extract(n,work)
+        android=work/'ios/androidtest.c'
+        android.write_text(android.read_text().replace('"apk %lld %lld odex', '"hd140 apk %lld %lld odex'))
         proc=work/'core/proc.c'
         proc.write_text(tune_exit(proc.read_text()))
         snap=work/'core/snap.c'
@@ -504,7 +519,7 @@ def main():
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-139.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-140.ipa bằng TrollStore')
 
 
 if __name__=='__main__':
