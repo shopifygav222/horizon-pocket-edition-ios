@@ -83,3 +83,30 @@ def stage(apk, folder):
             for file in [root/'bin/java', lib/'server/libjvm.so', lib/'libawt_xawt.so']:
                 check_arm64(file)
             (root/'version').write_bytes(z.read(base+'version'))
+
+
+def stage_lwjgl(apk, folder):
+    import hashlib
+    import json
+    with zipfile.ZipFile(apk) as z:
+        for version in ('3.3.3', '3.4.1'):
+            component = 'app_runtime/lwjgl/' + version
+            prefix = 'assets/' + component + '/'
+            manifest = json.loads(z.read(prefix + 'manifest.json'))
+            if (manifest['component'] != component or manifest['algorithm'] != 'SHA-1'
+                    or manifest['formatVersion'] != 1 or not manifest['files']):
+                raise ValueError(component)
+            for entry in manifest['files']:
+                path = PurePosixPath(entry['path'])
+                if path.is_absolute() or '..' in path.parts or not path.name:
+                    raise ValueError(entry['path'])
+                dest = folder / version / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                digest = hashlib.sha1()
+                with z.open(prefix + str(path)) as src, dest.open('xb') as out:
+                    for block in iter(lambda: src.read(262144), b''):
+                        digest.update(block)
+                        out.write(block)
+                if digest.hexdigest() != entry['sha1'] or dest.stat().st_size != entry['size']:
+                    raise ValueError(str(path))
+            print('LWJGL', version, '· SHA-1 OK', flush=True)

@@ -1,7 +1,7 @@
 // Direct03 local settings. No system-wide hooks or changes to other apps.
 #import <CommonCrypto/CommonDigest.h>
 #define HDPrefs NSUserDefaults.standardUserDefaults
-static NSInteger HDdpi(void) { return [HDPrefs integerForKey:@"hd.dpi"] ?: 240; }
+static NSInteger HDdpi(void) { return [HDPrefs integerForKey:@"hd.dpi"] ?: 160; }
 static NSInteger HDworkers(void) { return [HDPrefs integerForKey:@"hd.workers"] ?: 6; }
 static NSString *HDsha(NSData *d) {
     unsigned char hash[CC_SHA1_DIGEST_LENGTH];

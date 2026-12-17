@@ -19,7 +19,7 @@ BASE = 'Payload/ApkOnIphone.app/'
 ID = 'vn.starling.droiddirect03'
 ANGLE = 'https://github.com/godotengine/godot-angle-static/releases/download/chromium%2F7578/godot-angle-static-arm64-ios-release.zip'
 ANGLE_HASH = 'ee57e8e6f6d5477abda3d3956d53e75f04357ddeec95fdfd877b03e000ab548f'
-OUT = Path('DroidDirect03-135.ipa')
+OUT = Path('DroidDirect03-136.ipa')
 CORE = 'apk elf scan vm cpu simd linux load dl bionic proc binder sf af gralloc snap hle'
 FRAMEWORKS = 'UIKit Foundation UniformTypeIdentifiers QuartzCore CoreGraphics Metal IOSurface OpenGLES AVFoundation AVFAudio AudioToolbox BackgroundTasks CoreFoundation'
 
@@ -32,7 +32,7 @@ def modify(src):
         src = src.replace(old, new)
     edit('#define APP_NAME @"LiquidAPK"','#define APP_NAME @"DroidDirect 03"')
     edit('        [self resumeCompiles];', '''        // Install the verified APK once. Do not queue dex2oat on launch.
-        [self append:@"Direct03 build 135 · snapshot guard"];
+        [self append:@"Direct03 build 136 · snapshot guard"];
         if (![AoiApp withPackage:@"com.movtery.zalithlauncher.v2"]) {
             @autoreleasepool {
                 NSString *path = [NSBundle.mainBundle pathForResource:@"Zalith" ofType:@"apk"];
@@ -77,6 +77,22 @@ def modify(src):
             NSString *base = [a.dir stringByAppendingPathComponent:@"data/com.movtery.zalithlauncher.v2/files/games/runtimes"];
             NSString *assets = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"JRE"];
             NSMutableArray *notes = [NSMutableArray array];
+            NSString *lw=[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"LWJGL"];
+            NSString *target=[a.dir stringByAppendingPathComponent:@"data/com.movtery.zalithlauncher.v2/files/components/lwjgl"];
+            NSString *rootPrefix=[a.dir.stringByResolvingSymlinksInPath stringByAppendingString:@"/"];
+            NSUInteger copied=0,errors=0;
+            for (NSString *rel in [fm enumeratorAtPath:lw]) {
+                NSString *from=[lw stringByAppendingPathComponent:rel];
+                NSString *to=[target stringByAppendingPathComponent:rel];
+                BOOL directory=NO;
+                if (![fm fileExistsAtPath:from isDirectory:&directory] || directory) continue;
+                if (![[to stringByResolvingSymlinksInPath] hasPrefix:rootPrefix]) { errors++; continue; }
+                if ([fm fileExistsAtPath:to]) continue; // Zalith validates existing files itself.
+                if ([fm createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil] &&
+                    [fm copyItemAtPath:from toPath:to error:nil]) copied++;
+                else errors++;
+            }
+            [notes addObject:[NSString stringWithFormat:@"LWJGL · %lu mới · %lu lỗi",(unsigned long)copied,(unsigned long)errors]];
             for (NSString *name in @[@"Internal-17",@"Internal-21",@"Internal-25"]) {
                 NSString *src = [assets stringByAppendingPathComponent:name];
                 NSString *dest = [base stringByAppendingPathComponent:name];
@@ -317,7 +333,7 @@ def package(work, dex):
             n=info.filename
             if n==PLIST:
                 data=plistlib.loads(src.read(n))
-                data.update(CFBundleIdentifier=ID,CFBundleVersion='135',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
+                data.update(CFBundleIdentifier=ID,CFBundleVersion='136',CFBundleName='DroidDirect03',CFBundleDisplayName='DroidDirect03',MinimumOSVersion='16.0')
                 data['UISupportedInterfaceOrientations']=['UIInterfaceOrientation'+x for x in ('Portrait','LandscapeLeft','LandscapeRight')]
                 data.pop('CFBundleURLTypes',None)
                 data['BGTaskSchedulerPermittedIdentifiers']=[ID+'.compile.*']
@@ -328,6 +344,8 @@ def package(work, dex):
                 with src.open(info) as a,dst.open(info,'w') as b: shutil.copyfileobj(a,b,524288)
         for file in (work/'JRE').rglob('*'):
             if file.is_file(): dst.write(file,BASE+file.relative_to(work).as_posix(),compress_type=zipfile.ZIP_DEFLATED,compresslevel=3)
+        for file in (work/'LWJGL').rglob('*'):
+            if file.is_file(): dst.write(file,BASE+file.relative_to(work).as_posix())
         dst.write(zalith.NAME,BASE+'Zalith.apk',compress_type=zipfile.ZIP_STORED)
     with zipfile.ZipFile(temp) as z:
         if z.testzip() or z.read(ENTRY)!=dex or z.getinfo(BASE+'Zalith.apk').file_size!=zalith.SIZE: raise ValueError('IPA CRC')
@@ -360,10 +378,11 @@ def main():
         angle(work)
         compile_host(work,clang,str(sdks[-1]).removeprefix('/rootfs'))
         build.fetch();zalith.main()
+        jre.stage_lwjgl(zalith.NAME,work/'LWJGL')
         jre.stage(zalith.NAME,work/'JRE')
         print('Đóng gói IPA…',flush=True)
         package(work,z.read('aoi.dex'))
-        print('CRC OK · mở DroidDirect03-135.ipa bằng TrollStore')
+        print('CRC OK · mở DroidDirect03-136.ipa bằng TrollStore')
 
 
 if __name__=='__main__':
