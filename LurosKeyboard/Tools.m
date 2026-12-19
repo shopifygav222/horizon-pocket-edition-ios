@@ -23,6 +23,9 @@ static NSURL *store(void){
 }
 #import <sqlite3.h>
 #import "Languages.h"
+static NSString *const autoKey=@"vn.lvc38.autoSave";
+static NSString *const savedNote=@"vn.lvc38.didSave";
+static NSInteger lastChange=-1;
 @interface LVCToolsSheet:UIViewController<UITableViewDataSource,UITableViewDelegate,UITextViewDelegate>
 @property(nonatomic,weak) UIView<UIKeyInput> *target;
 @property(nonatomic) BOOL clips,docked;
@@ -135,6 +138,7 @@ static void refresh(void);
 }
 -(void)buildClips {
     if(![self openClips]){status.text=@"Không mở được bộ nhớ tạm.";return;}
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clipSaved:) name:savedNote object:nil];
     ttl=[[NSUserDefaults.standardUserDefaults objectForKey:@"vn.lvc38.ttl"]?:@86400 integerValue];
     expiry=[self button:@"" icon:@"timer" action:nil];[self expiryMenu];
     prev=[self button:@"" icon:@"chevron.left" action:@selector(prevPage)];next=[self button:@"" icon:@"chevron.right" action:@selector(nextPage)];
@@ -158,6 +162,7 @@ static void refresh(void);
 -(BOOL)openClips {
     NSURL *url=[store().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"vn.lvc38.clips.sqlite"];
     if(sqlite3_open_v2(url.fileSystemRepresentation,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FILEPROTECTION_COMPLETE,NULL)!=SQLITE_OK)return NO;
+    sqlite3_busy_timeout(db,100);
     [url setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
     if(sqlite3_exec(db,"PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS clips(text TEXT PRIMARY KEY,time REAL NOT NULL,pin INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS byDate ON clips(pin DESC,time DESC);",NULL,NULL,NULL)!=SQLITE_OK)return NO;
     NSData *d=[NSData dataWithContentsOfURL:store()];if(!d)return YES;
@@ -170,6 +175,17 @@ static void refresh(void);
     NSArray *labels=@[@"Không tự xoá",@"1 giờ",@"1 ngày",@"3 ngày",@"1 tuần"];
     NSArray *values=@[@0,@3600,@86400,@259200,@604800];
     NSMutableArray *actions=[NSMutableArray array];__weak typeof(self) weak=self;
+    UIAction *toggle=[UIAction actionWithTitle:@"Tự lưu khi sao chép" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction *a){
+        LVCToolsSheet *k=weak;if(!k)return;
+        NSUserDefaults *p=NSUserDefaults.standardUserDefaults;
+        if([p boolForKey:autoKey]){[p setBool:NO forKey:autoKey];[k expiryMenu];[k refresh];return;}
+        UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"Tự lưu trong app này?" message:@"Văn bản sao chép khi app ở trước sẽ lưu trên máy, có thể gồm thông tin riêng tư. Không tự gửi đi dịch. Tắt tại nút đồng hồ." preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Bật" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){lastChange=UIPasteboard.generalPasteboard.changeCount;[p setBool:YES forKey:autoKey];[k expiryMenu];[k refresh];}]];
+        [[k presenter] presentViewController:confirm animated:YES completion:nil];
+    }];
+    if([NSUserDefaults.standardUserDefaults boolForKey:autoKey])toggle.state=UIMenuElementStateOn;
+    [actions addObject:toggle];
     for(int i=0;i<values.count;i++){
         NSInteger seconds=[values[i] integerValue];
         UIAction *a=[UIAction actionWithTitle:labels[i] image:nil identifier:nil handler:^(UIAction *x){
@@ -195,12 +211,16 @@ static void refresh(void);
     NSMutableArray *rows=[NSMutableArray array];while(sqlite3_step(q)==SQLITE_ROW)[rows addObject:@{@"text":[NSString stringWithUTF8String:(const char*)sqlite3_column_text(q,0)],@"time":@(sqlite3_column_double(q,1)),@"pin":@(sqlite3_column_int(q,2))}];sqlite3_finalize(q);
     if(!rows.count&&page){page=0;[self refresh];return;}
     next.enabled=rows.count>50;prev.enabled=page>0;if(next.enabled)[rows removeLastObject];filtered=rows;[table reloadData];
-    if(_docked){status.text=filtered.count?@"Chạm để dán · Vuốt để ghim hoặc xoá":@"Bấm + để lưu nội dung đã sao chép";return;}
+    if(_docked){status.text=[NSUserDefaults.standardUserDefaults boolForKey:autoKey]?@"Tự lưu đang bật · Riêng app này":filtered.count?@"Chạm để dán · Vuốt để ghim hoặc xoá":@"Bấm + để lưu nội dung đã sao chép";return;}
     status.text=[NSString stringWithFormat:@"Trang %ld · Riêng app này · Vuốt trái để ghim hoặc xoá. Mục ghim không hết hạn.",(long)page+1];
 }
+-(BOOL)storeText:(NSString*)s at:(NSNumber*)when {
+    return [self write:"INSERT INTO clips VALUES(?1,?2,?3) ON CONFLICT(text) DO UPDATE SET time=excluded.time" item:@{@"text":s,@"time":when,@"pin":@NO}];
+}
+-(void)clipSaved:(NSNotification*)note{[self filter];}
 -(void)saveClip {
     NSString *s=UIPasteboard.generalPasteboard.string;if(!s.length||s.length>10000){status.text=@"Cần văn bản 1–10.000 ký tự và quyền dán.";return;}
-    if(![self write:"INSERT INTO clips VALUES(?1,?2,?3) ON CONFLICT(text) DO UPDATE SET time=excluded.time" item:@{@"text":s,@"time":@(NSDate.date.timeIntervalSince1970),@"pin":@NO}]){status.text=@"Không lưu được. Kiểm tra dung lượng.";return;}
+    if(![self storeText:s at:@(NSDate.date.timeIntervalSince1970)]){status.text=@"Không lưu được. Kiểm tra dung lượng.";return;}
     search.text=@"";[self filter];
 }
 -(void)clearClips {
@@ -288,6 +308,29 @@ static void refresh(void);
     }];task.priority=NSURLSessionTaskPriorityHigh;[task resume];
 }
 @end
+static void captureCopy(void){
+    if(![NSUserDefaults.standardUserDefaults boolForKey:autoKey]||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    UIPasteboard *pb=UIPasteboard.generalPasteboard;
+    if(pb.changeCount==lastChange)return;
+    lastChange=pb.changeCount;
+    current=nil;[UIApplication.sharedApplication sendAction:@selector(lvc38_currentInput:) to:nil from:nil forEvent:nil];
+    if([current conformsToProtocol:@protocol(UIKeyInput)]&&!eligible(current))return;
+    if(!pb.hasStrings)return;
+    NSString *s=pb.string;
+    if(!s.length||s.length>10000||[s rangeOfString:@"^\\s*[0-9 -]{4,23}\\s*$" options:NSRegularExpressionSearch].location!=NSNotFound)return;
+    LVCToolsSheet *helper=[LVCToolsSheet new];
+    if(![helper openClips])return;
+    NSInteger ttl=[[NSUserDefaults.standardUserDefaults objectForKey:@"vn.lvc38.ttl"]?:@86400 integerValue];
+    if(ttl)[helper write:"DELETE FROM clips WHERE pin=0 AND time<=?2" item:@{@"time":@(NSDate.date.timeIntervalSince1970-ttl)}];
+    if([helper storeText:s at:@(NSDate.date.timeIntervalSince1970)])
+        [NSNotificationCenter.defaultCenter postNotificationName:savedNote object:nil];
+}
+static char appearanceKey;
+static void applyAppearance(UIView<UIKeyInput> *f,NSInteger mode){
+    if(![f respondsToSelector:@selector(setKeyboardAppearance:)]||![f respondsToSelector:@selector(keyboardAppearance)])return;
+    if(!objc_getAssociatedObject(f,&appearanceKey))objc_setAssociatedObject(f,&appearanceKey,@(f.keyboardAppearance),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    f.keyboardAppearance=mode==1?UIKeyboardAppearanceLight:mode>=2?UIKeyboardAppearanceDark:UIKeyboardAppearanceDefault;
+}
 @interface LVCKeyRow:UIInputView
 @property(nonatomic,strong) LVCToolsSheet *panel;
 @property(nonatomic,weak) UIView<UIKeyInput> *field;
@@ -295,8 +338,8 @@ static void refresh(void);
 @implementation LVCKeyRow
 -(void)theme {
     NSInteger mode=[NSUserDefaults.standardUserDefaults integerForKey:@"vn.lvc38.theme"];
-    self.overrideUserInterfaceStyle=mode==1?UIUserInterfaceStyleLight:mode==2?UIUserInterfaceStyleDark:_field.keyboardAppearance==UIKeyboardAppearanceDark?UIUserInterfaceStyleDark:_field.keyboardAppearance==UIKeyboardAppearanceLight?UIUserInterfaceStyleLight:UIUserInterfaceStyleUnspecified;
-    self.backgroundColor=mode==2?UIColor.blackColor:mode==1?UIColor.whiteColor:UIColor.clearColor;
+    self.overrideUserInterfaceStyle=mode==1?UIUserInterfaceStyleLight:mode>=2?UIUserInterfaceStyleDark:UIUserInterfaceStyleUnspecified;
+    self.backgroundColor=mode==2?UIColor.blackColor:mode==1?UIColor.whiteColor:mode==3?UIColor.secondarySystemBackgroundColor:UIColor.clearColor;
 }
 -(void)open:(BOOL)clips {
     UIView<UIKeyInput> *field=_field;if(!field.isFirstResponder||!eligible(field))return;
@@ -314,9 +357,9 @@ static void refresh(void);
     if(t==7){[v resignFirstResponder];return;}
     if(t==6){
         NSUserDefaults *p=NSUserDefaults.standardUserDefaults;
-        NSInteger n=([p integerForKey:@"vn.lvc38.theme"]+1)%3;
-        [p setInteger:n forKey:@"vn.lvc38.theme"];[self theme];
-        [button setImage:[UIImage systemImageNamed:@[@"circle.lefthalf.filled",@"sun.max",@"moon.fill"][n]] forState:0];
+        NSInteger n=([p integerForKey:@"vn.lvc38.theme"]+1)%4;
+        [p setInteger:n forKey:@"vn.lvc38.theme"];applyAppearance(v,n);[self theme];[v reloadInputViews];
+        [button setImage:[UIImage systemImageNamed:@[@"circle.lefthalf.filled",@"sun.max",@"moon.fill",@"moon"][n]] forState:0];
         return;
     }
     if(![v conformsToProtocol:@protocol(UITextInput)])return;
@@ -335,6 +378,7 @@ static void refresh(void){
     __weak UIView<UIKeyInput> *field=(id)current;
     if(!field.window||!field.isFirstResponder)return;
     LVCKeyRow *row=[[LVCKeyRow alloc]initWithFrame:CGRectMake(0,0,field.window.bounds.size.width,38) inputViewStyle:UIInputViewStyleKeyboard];
+    applyAppearance(field,[NSUserDefaults.standardUserDefaults integerForKey:@"vn.lvc38.theme"]);
     row.field=field;[row theme];row.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     UIStackView *icons=[[UIStackView alloc]initWithFrame:row.bounds];icons.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[row addSubview:icons];
     icons.distribution=UIStackViewDistributionFillEqually;
@@ -406,6 +450,7 @@ __attribute__((constructor))static void startTools(void){dispatch_async(dispatch
     NSBundle *bundle=NSBundle.mainBundle;
     if(![bundle.bundleURL.pathExtension isEqual:@"app"]||[bundle.bundleIdentifier hasPrefix:@"com.apple.springboard"]||[bundle.bundleIdentifier containsString:@"Keyboard"]||[bundle.bundleIdentifier containsString:@"WebKit"])return;
     NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
+    [nc addObserverForName:UIPasteboardChangedNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([NSUserDefaults.standardUserDefaults boolForKey:autoKey]&&n.object==UIPasteboard.generalPasteboard)captureCopy();}];
     [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){installPress(n.object);}];
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class])installPress(((UIWindowScene*)scene).keyWindow);
     for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIKeyboardDidChangeFrameNotification,UIKeyboardDidShowNotification,UITextFieldTextDidBeginEditingNotification,UITextViewTextDidBeginEditingNotification]){
@@ -419,7 +464,8 @@ __attribute__((constructor))static void startTools(void){dispatch_async(dispatch
     }
     for(NSString *name in @[UITextFieldTextDidEndEditingNotification,UITextViewTextDidEndEditingNotification]){
         [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
-            UIResponder *f=n.object;if([f isKindOfClass:UIView.class]&&[f.inputAccessoryView isKindOfClass:LVCKeyRow.class])[(id)f setInputAccessoryView:nil];
+            UIResponder *f=n.object;NSNumber *original=objc_getAssociatedObject(f,&appearanceKey);if(original&&[f respondsToSelector:@selector(setKeyboardAppearance:)]){[(id)f setKeyboardAppearance:original.integerValue];objc_setAssociatedObject(f,&appearanceKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+            if([f isKindOfClass:UIView.class]&&[f.inputAccessoryView isKindOfClass:LVCKeyRow.class])[(id)f setInputAccessoryView:nil];
         }];
     }
 });}
