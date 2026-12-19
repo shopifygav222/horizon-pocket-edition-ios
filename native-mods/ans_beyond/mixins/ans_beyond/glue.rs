@@ -34,6 +34,11 @@ thread_local! {
     static SETTINGS_READ: RefCell<bool> = const { RefCell::new(false) };
 }
 
+fn block_name<'a>(game: &'a super::Game<'_>, [x, y, z]: [i32; 3]) -> &'a str {
+    let state = game.world.block(x, y, z);
+    game.pack.assets.registry.state(state).map_or("minecraft:air", |s| &*s.name)
+}
+
 /// The game's resources (vanilla, packs, then content mods) as the engine's
 /// source: the Bedrock data ships in the `ans_beyond` content mod.
 struct Resources(horizon_client::client_resources::ClientResources);
@@ -47,7 +52,7 @@ impl Source for Resources {
 struct MobEnv<'a, 'g> {
     game: &'a super::Game<'g>,
     mob: Option<&'a Mob>,
-    render: &'a super::NativeMobRender<'a>,
+    render: &'a super::MobRender<'a>,
     who: Who<'a>,
 }
 
@@ -417,7 +422,7 @@ fn shared_query(game: &super::Game<'_>, w: &Who<'_>, name: &str, args: &[Value])
             let (sin, cos) = (yaw.sin(), yaw.cos());
             let (x, y, z) = (f64::from(arg(0)), f64::from(arg(1)), f64::from(arg(2)));
             let p = [w.pos[0] + x * cos - z * sin, w.pos[1] + y, w.pos[2] + x * sin + z * cos];
-            let b = game.native_block([p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32]);
+            let b = block_name(game, [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32]);
             let tags: Vec<&str> = args[3..].iter().filter_map(Value::as_str).collect();
             let has = |t: &str| match t {
                 "water" => b.contains("water") || b == "minecraft:seagrass" || b == "minecraft:kelp" || b == "minecraft:bubble_column",
@@ -433,8 +438,8 @@ fn shared_query(game: &super::Game<'_>, w: &Who<'_>, name: &str, args: &[Value])
             Value::bool(m.extra.armor.get(3usize.saturating_sub(arg(0) as usize)).is_some_and(Option::is_some))
         }
         "ans_at_water_surface" => {
-            let feet = game.native_block([w.pos[0].floor() as i32, (w.pos[1] + 0.5).floor() as i32, w.pos[2].floor() as i32]);
-            let head = game.native_block([w.pos[0].floor() as i32, (w.pos[1] + w.eye).floor() as i32, w.pos[2].floor() as i32]);
+            let feet = block_name(game, [w.pos[0].floor() as i32, (w.pos[1] + 0.5).floor() as i32, w.pos[2].floor() as i32]);
+            let head = block_name(game, [w.pos[0].floor() as i32, (w.pos[1] + w.eye).floor() as i32, w.pos[2].floor() as i32]);
             Value::bool(feet.contains("water") && !head.contains("water"))
         }
         "movement_direction" => {
@@ -679,7 +684,7 @@ fn change_color(mob: Option<&Mob>, kind: &str, age: f32) -> u32 {
 
 pub fn draw_mob(
     game: &super::Game<'_>,
-    render: &super::NativeMobRender<'_>,
+    render: &super::MobRender<'_>,
     draw: &mut super::BlockEntityDraw,
     drawn: &mut bool,
 ) {
@@ -692,14 +697,14 @@ pub fn draw_mob(
 
 fn draw_with(
     game: &super::Game<'_>,
-    render: &super::NativeMobRender<'_>,
+    render: &super::MobRender<'_>,
     mob: Option<&Mob>,
     skin: Option<&str>,
     local: bool,
     draw: &mut super::BlockEntityDraw,
     drawn: &mut bool,
 ) {
-    let src = Resources(game.native_client_resources());
+    let src = Resources(horizon_client::client_resources::ClientResources::new(game.options.resources.clone()));
     let a = f64::from(render.partial);
     let pos = mob.map_or([0.0; 3], |m| {
         let p = m.previous.lerp(m.position, a);
@@ -1137,7 +1142,7 @@ fn trace(game: &super::Game<'_>, host: &Host, id: u32, who: &Who<'_>, view: &str
 /// `native_player_submit`: a player with A&B's player model and its skin.
 pub fn draw_player(
     game: &super::Game<'_>,
-    render: &super::NativeMobRender<'_>,
+    render: &super::MobRender<'_>,
     is_local: bool,
     draw: &mut super::BlockEntityDraw,
     drawn: &mut bool,
@@ -1199,7 +1204,7 @@ pub fn settings_buttons(game: &super::Game<'_>, buttons: &mut Vec<String>) {
         let state = if port_flag(key) { "ON" } else { "OFF" };
         buttons.push(format!("{label}: {state}"));
     }
-    let src = Resources(game.native_client_resources());
+    let src = Resources(horizon_client::client_resources::ClientResources::new(game.options.resources.clone()));
     HOST.with(|h| {
         let mut host = h.borrow_mut();
         host.load_settings(&src);
@@ -1504,7 +1509,7 @@ pub fn first_person(
     }
     let heights = game.heights.interpolated(a);
     let context = [("player_arm_height", heights[0]), ("player_offhand_arm_height", heights[1])];
-    let src = Resources(game.native_client_resources());
+    let src = Resources(horizon_client::client_resources::ClientResources::new(game.options.resources.clone()));
     let skin = game
         .player_model
         .as_ref()
@@ -1906,7 +1911,7 @@ fn pack_rows(game: &super::Game<'_>) -> Vec<PackRow> {
     if let Some(r) = MENU.with(|m| m.borrow().rows.clone()) {
         return r;
     }
-    let src = Resources(game.native_client_resources());
+    let src = Resources(horizon_client::client_resources::ClientResources::new(game.options.resources.clone()));
     let read = |p: &str| src.read(p).and_then(|b| String::from_utf8(b).ok()).and_then(|t| ans_beyond_engine::json::parse(&t).ok());
     let lang = read("assets/ans/lang/en_us.json");
     let text = |k: &str| lang.as_ref().and_then(|l| l.get(k)).and_then(|v| v.as_str()).map(str::to_string);

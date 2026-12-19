@@ -21,19 +21,6 @@ name = "ans_beyond"
 source = "glue.rs"
 
 [[injection]]
-id = "mob"
-hook = "mob_submit"
-hook_version = 1
-kind = "HEAD"
-helper = "mob.rs"
-bindings = [
-  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
-  { name = "mob", ty = "&crate::game::NativeMobRender<'_>", value = "mob" },
-  { name = "draw", ty = "&mut crate::game::BlockEntityDraw", value = "&mut *draw" },
-  { name = "drawn", ty = "&mut bool", value = "&mut *drawn" },
-]
-
-[[injection]]
 id = "frame"
 hook = "frame"
 hook_version = 1
@@ -83,32 +70,6 @@ bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "mod_id", ty = "&str", value = "mod_id" },
   { name = "button", ty = "usize", value = "button" },
-]
-
-# Players: A&B's player model and animations, with each player's skin.
-[[injection]]
-id = "player"
-hook = "player_submit"
-hook_version = 1
-kind = "HEAD"
-helper = "player.rs"
-bindings = [
-  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
-  { name = "player", ty = "&crate::game::NativeMobRender<'_>", value = "player" },
-  { name = "who", ty = "&crate::game::NativePlayerRender<'_>", value = "who" },
-  { name = "drawn", ty = "&mut bool", value = "&mut *drawn" },
-  { name = "draw", ty = "&mut crate::game::BlockEntityDraw", value = "&mut *draw" },
-]
-
-# A mod that hooks player_submit says so, or the game poses no player for it.
-[[injection]]
-id = "listened"
-hook = "player_render_listened"
-hook_version = 1
-kind = "HEAD"
-helper = "listened.rs"
-bindings = [
-  { name = "listened", ty = "&mut bool", value = "&mut *listened" },
 ]
 
 # First person: A&B's arms in the hand pass. `hand_geometry` is the game's own

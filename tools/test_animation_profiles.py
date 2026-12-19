@@ -33,3 +33,22 @@ class AnimationProfiles(unittest.TestCase):
             self.assertEqual(self.fetch('punchy')['refused'][0]['why'], 'bad digest')
             self.assertIn('/v0.1.8/', get.call_args.args[0])
             self.assertFalse((self.out / 'bundles/punchy').exists())
+
+    def test_starling_entity_pass(self):
+        import runpy
+        import tomllib
+        root = pathlib.Path(__file__).resolve().parents[1]
+        adapt = runpy.run_path(str(root / 'packaging/ios/ans_render.py'))['adapt']
+        source = root / 'crates/horizon-client/src/game/modding/native_mob_draw.rs'
+        text = adapt(source.read_text())
+        self.assertLess(text.index('self.native_render_player_pre'), text.index('ans_beyond::draw_player'))
+        self.assertIn('if drawn && out.len() > before', text)
+        self.assertIn('ans_beyond::draw_mob', text)
+        with self.assertRaises(ValueError):
+            adapt('unknown renderer')
+        bundle = root / 'native-mods/ans_beyond/mixins/ans_beyond'
+        manifest = tomllib.loads((bundle / 'horizon-mixin.toml').read_text())
+        retired = {'mob_submit', 'player_submit', 'player_render_listened'}
+        for item in manifest['injection']:
+            self.assertNotIn(item.get('hook'), retired)
+            self.assertTrue((bundle / item['helper']).is_file())

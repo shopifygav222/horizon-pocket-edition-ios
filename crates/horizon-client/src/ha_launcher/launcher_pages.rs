@@ -703,6 +703,8 @@ pub(super) enum Action {
     ToggleControlHub,
     ToggleAutoJump,
     ToggleInventoryControls,
+    SwitchClient,
+    InstallEclipse(bool),
     // Theme customization actions (Settings -> Launcher Settings -> Theme)
     SelectThemePreset(crate::ha_launcher::client::ui_theme::ThemePreset),
     SetThemeAppearance(crate::ha_launcher::client::ui_theme::ThemeAppearance),
@@ -1459,7 +1461,8 @@ impl Launcher {
             return Ok(());
         };
         use crate::ha_launcher::client::ui_theme::{active_theme, set_active_theme};
-        let saved = self.catalog.config.desktop_shell.then(active_theme);
+        let saved = (self.catalog.config.desktop_shell && !self.catalog.config.client_mode)
+            .then(active_theme);
         if let Some(t) = saved {
             set_active_theme(desktop_home::theme(t));
         }
@@ -1529,7 +1532,7 @@ impl Launcher {
         let (w, h) = (ui.w, ui.h);
         let active_th = crate::ha_launcher::client::ui_theme::active_theme();
         let desktop = self.catalog.config.desktop_shell;
-        let glass = desktop && w >= 520. && h >= 300.;
+        let glass = desktop && !self.catalog.config.client_mode && w >= 520. && h >= 300.;
         SWITCH_PRESS.with(|press| {
             let active = self.feedback.filter(|(_, start)| {
                 glass && !desktop_home::still() && start.elapsed() < PC_POP.duration()
@@ -1618,7 +1621,9 @@ impl Launcher {
                 54.0,
                 10.0,
                 my3_text(),
-                if cfg!(target_os = "ios") {
+                if self.catalog.config.client_mode {
+                    "Starling Client"
+                } else if cfg!(target_os = "ios") {
                     "Starling iOS"
                 } else {
                     "Starling"
@@ -1926,7 +1931,9 @@ impl Launcher {
                     content_x + 22.0,
                     card_y + 18.0,
                     my3_text(),
-                    if desktop {
+                    if self.catalog.config.client_mode {
+                        "Starling Client"
+                    } else if desktop {
                         "Minecraft Java Edition"
                     } else if installed {
                         tr("Ready to play")
@@ -4528,6 +4535,14 @@ impl Launcher {
             button(
                 ui,
                 &mut self.targets,
+                [content_x + content_w - 215.0, 58.0 + slide_y, 82.0, 32.0],
+                "Client",
+                Action::SettingsCat(SettingsCategory::Client),
+                self.catalog.config.client_mode,
+            );
+            button(
+                ui,
+                &mut self.targets,
                 [content_x + content_w - 126.0, 58.0 + slide_y, 126.0, 32.0],
                 if vi { "English" } else { "Tiếng Việt" },
                 Action::ToggleVietnamese,
@@ -4775,7 +4790,9 @@ impl Launcher {
 
         // Sub-category Header Bar with hierarchical Back button
         let header_y = 60.0 + slide_y;
-        let back_cat = if cat == SettingsCategory::Theme {
+        let back_cat = if cat == SettingsCategory::Theme && self.catalog.config.client_mode {
+            SettingsCategory::Client
+        } else if cat == SettingsCategory::Theme {
             SettingsCategory::Launcher
         } else {
             SettingsCategory::Overview
@@ -5259,6 +5276,65 @@ impl Launcher {
                             .clamp(0.0, max_scroll);
                     }
                 }
+                self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+                self.list_view = Some([list_top, list_bottom, max_scroll]);
+
+                ui.set_clip(Some([
+                    content_x - 2.0,
+                    list_top,
+                    content_w + 4.0,
+                    (list_bottom - list_top).max(1.0),
+                ]));
+                for (i, (title, sub, ctrl)) in rows.into_iter().enumerate() {
+                    let y = list_top + i as f32 * step_y - self.catalog.scroll;
+                    if y + card_h < list_top || y > list_bottom {
+                        continue;
+                    }
+                    draw_setting_card(
+                        ui,
+                        &mut self.targets,
+                        &mut self.list_targets,
+                        content_x,
+                        y,
+                        content_w,
+                        card_h,
+                        title,
+                        sub,
+                        ctrl,
+                    );
+                }
+                ui.set_clip(None);
+            }
+            SettingsCategory::Client => {
+                use crate::ha_launcher::client::ui_theme::ThemePreset;
+                let c = &self.catalog.config;
+                let mut rows = vec![
+                    ("Starling Client", if vi { "Ghi nhớ màu, bố cục, chuyển động và DPI riêng" } else { "Separate colors, layout, motion and scale" },
+                     SettingControl::Toggle(c.client_mode, Action::SwitchClient)),
+                ];
+                if c.client_mode {
+                    rows.extend([
+                        (if vi { "Bảng màu" } else { "Palette" }, "Cyber Cyan · Emerald Forest · Sakura Rose",
+                         SettingControl::Button(c.theme.preset.label(), Action::SettingsCat(SettingsCategory::Theme), true)),
+                        (if vi { "Đổi màu nhanh" } else { "Quick color" }, if vi { "Chạm để chuyển bảng màu" } else { "Tap to cycle presets" },
+                         SettingControl::Button("Next ›", Action::SelectThemePreset(match c.theme.preset {
+                             ThemePreset::CyberCyan => ThemePreset::EmeraldForest,
+                             ThemePreset::EmeraldForest => ThemePreset::SakuraRose,
+                             _ => ThemePreset::CyberCyan,
+                         }), false)),
+                        (if vi { "Thanh bên" } else { "Sidebar" }, "Horizon PC", SettingControl::Toggle(c.desktop_shell, Action::DesktopShell)),
+                        (if vi { "Giảm chuyển động" } else { "Reduce motion" }, "Starling Client", SettingControl::Toggle(c.disable_launcher_animations, Action::ToggleLauncherAnimations)),
+                        (if vi { "Tỉ lệ giao diện" } else { "Interface scale" }, "DPI", SettingControl::Button(c.ui_scale_label(), Action::UiScale, false)),
+                    ]);
+                }
+                if option_env!("STARLING_COMMUNITY") == Some("true") {
+                    let install = if vi { "Cài đặt" } else { "Install" };
+                    rows.extend([
+                        ("Eclipse 0.6.0", "Native WGSL · 4.76 MB", SettingControl::Button(install, Action::InstallEclipse(false), true)),
+                        ("Eclipse Grass", "Resource pack · 7 KB", SettingControl::Button(install, Action::InstallEclipse(true), false)),
+                    ]);
+                }
+                let max_scroll = (rows.len() as f32 * step_y - (list_bottom - list_top)).max(0.0);
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
                 self.list_view = Some([list_top, list_bottom, max_scroll]);
 
@@ -7194,6 +7270,20 @@ impl Launcher {
                 ) {
                     self.catalog.status = "AI: không mở được cài đặt".into();
                 }
+            }
+            Some(Action::InstallEclipse(grass)) => self.catalog.install_eclipse(&self.home, grass),
+            Some(Action::SwitchClient) => {
+                use crate::ha_launcher::client::ui_theme::{motion, set_active_theme};
+                let mut next = self.catalog.config.clone();
+                next.switch_client();
+                next.save(&self.home)?;
+                set_active_theme(next.theme.resolve());
+                crate::ha_launcher::client::ui_theme::set_ui_scale_percent(next.ui_scale_percent);
+                motion::set_reduced_motion(next.super_perf_mode || next.battery_perf_mode);
+                motion::set_launcher_animations_disabled(next.disable_launcher_animations);
+                self.catalog.config = next;
+                self.catalog.scroll = 0.;
+                self.anim.trigger_theme_pulse();
             }
             Some(Action::DesktopShell) => {
                 self.catalog.config.desktop_shell ^= true;

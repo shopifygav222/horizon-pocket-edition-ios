@@ -90,6 +90,9 @@ pub struct Config {
     pub profile: u32,
     #[serde(default)]
     pub desktop_shell: bool,
+    pub client_mode: bool,
+    // The inactive layout. Existing launcher controls always edit the active one.
+    pub alternate_style: Option<ClientStyle>,
     #[serde(default)]
     pub show_ai_button: bool,
     /// Starling: the app opens straight into this instance, past the launcher; the Launcher
@@ -213,7 +216,37 @@ impl Orientation {
         }
     }
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ClientStyle {
+    theme: crate::ha_launcher::client::ui_theme::LauncherThemeConfig,
+    desktop: bool,
+    reduced_motion: bool,
+    scale: u32,
+}
+
 impl Config {
+    pub fn switch_client(&mut self) {
+        let previous = ClientStyle {
+            theme: self.theme.clone(),
+            desktop: self.desktop_shell,
+            reduced_motion: self.disable_launcher_animations,
+            scale: self.ui_scale_percent,
+        };
+        let mut next = self.alternate_style.take().unwrap_or_else(|| {
+            use crate::ha_launcher::client::ui_theme::{LauncherThemeConfig, ThemePreset};
+            let mut theme = LauncherThemeConfig::default();
+            theme.apply_preset(ThemePreset::CyberCyan);
+            ClientStyle { theme, desktop: true, reduced_motion: false, scale: 100 }
+        });
+        next.theme.sanitize();
+        self.theme = next.theme;
+        self.desktop_shell = next.desktop;
+        self.disable_launcher_animations = next.reduced_motion;
+        self.ui_scale_percent = next.scale;
+        self.alternate_style = Some(previous);
+        self.client_mode = !self.client_mode;
+    }
+
     pub fn game_settings(&self, home: &Path) -> crate::ha_launcher::client::settings::Settings {
         crate::ha_launcher::client::settings::Settings::load(
             &self.game_home(home).join("options.txt"),
@@ -525,6 +558,7 @@ pub enum SettingsCategory {
     Overview,
     Video,
     Launcher,
+    Client,
     Theme,
     Controls,
     Experimental,
@@ -537,6 +571,7 @@ impl SettingsCategory {
             Self::Overview => "Settings",
             Self::Video => "Video Settings",
             Self::Launcher => "Launcher Settings",
+            Self::Client => "Starling Client",
             Self::Theme => "Theme Customization",
             Self::Controls => "Controls & HUD Layout",
             Self::Experimental => "Experimental Stuff",
@@ -1532,6 +1567,64 @@ impl Catalog {
             "Install"
         }
     }
+    pub fn install_eclipse(&mut self, home: &Path, grass: bool) {
+        use crate::ha_launcher::client::content_files::{Kind as Pack, validate};
+        let game = self.config.game_home(home);
+        self.job("Eclipse · Downloading…", move || {
+            let (kind, name, size, digest) = if grass {
+                (
+                    Pack::Packs,
+                    "eclipse-grass-0.3.0.zip",
+                    7_001,
+                    "a274acd2ca4a24c3935aa34565d2c826016a1998fef160200af2573057fdd210",
+                )
+            } else {
+                (
+                    Pack::Shaders,
+                    "eclipse_horizon-0.6.0.hshader",
+                    4_757_869,
+                    "cfa38bc5bbdcd3530b0b8fe10b9ce811b39a0bdcfeac910231f7ff7c8079ceab",
+                )
+            };
+            let file = browser::FileRef {
+                url: format!("https://github.com/DolinTools/Eclipse-Shader-Horizon-Rust/releases/download/v0.6.0/{name}"),
+                name: name.into(),
+                size,
+                sha512: None,
+                sha256: Some(digest.into()),
+                sha1: None,
+                primary: true,
+            };
+            let dir = game.join(kind.folder());
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            if dir.is_symlink() {
+                return Err("Eclipse: refusing a linked folder".into());
+            }
+            let target = dir.join(name);
+            if target.exists() {
+                return Err(format!("{name} already exists"));
+            }
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let tmp = dir.join(format!(".eclipse-{stamp}"));
+            std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+            let result = (|| {
+                let path = browser::download::fetch(&file, &tmp, &|_| {})?;
+                let native = validate(&path, kind, name, || false).map_err(|e| e.to_string())?;
+                if native == grass {
+                    return Err("Unexpected Eclipse package type".to_string());
+                }
+                // Commit only verified files, without replacing a concurrent import.
+                std::fs::hard_link(path, &target).map_err(|e| e.to_string())?;
+                Ok(Reply::Done(format!("Installed {name}"), kind))
+            })();
+            let _ = std::fs::remove_dir_all(tmp);
+            result
+        });
+    }
+
     fn job(&mut self, status: &str, job: impl FnOnce() -> Result<Reply, String> + Send + 'static) {
         if self.busy() {
             return;
@@ -2750,5 +2843,28 @@ mod package_id_tests {
         std::fs::write(&jar, b"not a zip").unwrap();
         assert_eq!(package_mod_id(&jar, "sodium.jar"), "sodium");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod client_style_tests {
+    use super::Config;
+    use crate::ha_launcher::client::ui_theme::ThemePreset;
+
+    #[test]
+    fn separate_client_style_survives_reload() {
+        let mut c = Config::default();
+        c.theme.apply_preset(ThemePreset::SolarGold);
+        c.switch_client();
+        assert!(c.client_mode && c.desktop_shell && c.theme.preset == ThemePreset::CyberCyan);
+        c.theme.apply_preset(ThemePreset::CrimsonEmber);
+        c.ui_scale_percent = 90;
+        c.disable_launcher_animations = true;
+        let mut c: Config = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        c.switch_client();
+        assert!(!c.client_mode && !c.desktop_shell && c.theme.preset == ThemePreset::SolarGold);
+        c.switch_client();
+        assert!(c.disable_launcher_animations && c.theme.preset == ThemePreset::CrimsonEmber);
+        assert_eq!(c.ui_scale_percent, 90);
     }
 }

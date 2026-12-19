@@ -83,6 +83,12 @@ CARGO_TARGET_DIR=$cache/materialize-target cargo run --quiet --locked --offline 
 # markers go (Starling's native_mixins_source.py).
 python3 "$source/packaging/android/native_mixins_source.py" "$work/source"
 
+# Actions & Beyond predates the paired living/player pre hooks. Give registered
+# renderers (e.g. CPM) first refusal, then draw A&B before falling back to vanilla.
+if [ -d "$bundles/ans_beyond" ]; then
+  python3 "$here/ans_render.py" "$work/source"
+fi
+
 # The old world_primitives hook has been replaced by typed world geometry.
 if [ -d "$bundles/shooting_star" ]; then
   python3 - "$work/source/crates/horizon-client/src/game/modding/native_custom_geometry.rs" <<'PY'

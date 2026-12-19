@@ -413,7 +413,11 @@ impl Launcher {
             self.catalog.settings_category = if self.catalog.settings_category
                 == crate::ha_launcher::catalog::SettingsCategory::Theme
             {
-                crate::ha_launcher::catalog::SettingsCategory::Launcher
+                if self.catalog.config.client_mode {
+                    crate::ha_launcher::catalog::SettingsCategory::Client
+                } else {
+                    crate::ha_launcher::catalog::SettingsCategory::Launcher
+                }
             } else {
                 crate::ha_launcher::catalog::SettingsCategory::Overview
             };
