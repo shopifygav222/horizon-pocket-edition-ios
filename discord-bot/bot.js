@@ -1,0 +1,52 @@
+import {Client, GatewayIntentBits as I} from 'discord.js';
+import {DatabaseSync} from 'node:sqlite';
+import {decide,scope,memory} from './core.js';
+const env = process.env;
+const gemini = Boolean(env.GEMINI_API_KEY);
+const apiKey = env.GEMINI_API_KEY || env.OPENAI_API_KEY;
+const endpoint = gemini ? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' : 'https://api.openai.com/v1/chat/completions';
+if (!env.DISCORD_TOKEN || !apiKey || !env.CHANNEL_IDS) throw Error('Missing bot configuration');
+const channels = new Set(env.CHANNEL_IDS.split(',').map(x=>x.trim()));
+const client = new Client({intents:[I.Guilds,I.GuildMessages,I.MessageContent],allowedMentions:{parse:[],repliedUser:false}});
+const store = memory(new DatabaseSync(env.DB_PATH || 'memory.sqlite'));
+store.prune();
+setInterval(store.prune,3600000).unref();
+const last = new Map(), busy = new Set();
+async function handle(m) {
+  if (!m.inGuild() || m.author.bot || m.webhookId || !channels.has(m.channelId)) return;
+  const id = scope(m), channel = m.channelId;
+  const direct = m.mentions.users.has(client.user.id) || m.mentions.repliedUser?.id === client.user.id;
+  const text = m.content.replaceAll(new RegExp(`<@!?${client.user.id}>`,'g'),'').trim().slice(0,3000);
+  if (text === '!forget') {
+    if (busy.has(channel)) return m.reply('Đợi tao trả lời xong rồi gõ lại !forget nhé.');
+    store.forget(id);
+    return m.reply('Đã xoá bộ nhớ của mày trong kênh này.');
+  }
+  const elapsed = Date.now() - (last.get(channel) || 0);
+  if (!text || busy.has(channel) || elapsed < 5000 || !decide(text,direct,elapsed,Math.random())) return;
+  busy.add(channel);
+  last.set(channel, Date.now());
+  try {
+    const history = store.read(id);
+    const user = {role:'user',content:text};
+    await m.channel.sendTyping();
+    const response = await fetch(endpoint,{
+      method:'POST',signal:AbortSignal.timeout(30000),
+      headers:{Authorization:`Bearer ${apiKey}`,'Content-Type':'application/json'},
+      body:JSON.stringify({model:env.MODEL || (gemini ? 'gemini-2.5-flash-lite' : 'gpt-4.1-mini'),
+        ...(gemini ? {max_tokens:500} : {max_completion_tokens:500,store:false}),
+        messages:[{role:'system',content:(env.PERSONA || 'Mày là bot AI Discord tên luros, nói tiếng Việt ngắn gọn, thân thiện, xưng tao–mày.') + (direct?'':' Chỉ góp lời nếu thật sự hữu ích, nếu không chỉ ghi SKIP.')},...history,user]})
+    });
+    if (!response.ok) throw Error(`API ${response.status}`);
+    const answer = (await response.json()).choices[0].message.content?.trim().slice(0,1900);
+    if (!answer || answer === 'SKIP') return;
+    await m.reply(answer);
+    store.save(id,[...history,user,{role:'assistant',content:answer}]);
+  } catch (e) {
+    console.error('Request failed',e.name,e.code ?? '');
+    if (direct) await m.reply('Tao chưa trả lời được, thử lại sau nhé.');
+  } finally { busy.delete(channel); }
+}
+client.on('messageCreate',m=>handle(m).catch(()=>console.error('Discord reply failed')));
+client.once('ready',()=>console.log('Bot online'));
+await client.login(env.DISCORD_TOKEN);
