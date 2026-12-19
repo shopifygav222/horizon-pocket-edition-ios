@@ -932,6 +932,8 @@ impl Game<'_> {
         self.texture_atlases_stitched();
         self.native_model_baking_completed();
         self.native_client_resources_reloaded();
+        #[cfg(target_os = "ios")]
+        self.refresh_ans_page();
         Ok(())
     }
 }

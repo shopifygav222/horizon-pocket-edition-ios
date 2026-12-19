@@ -52,16 +52,31 @@ jobs:
           from pathlib import Path
           src = Path('crates/horizon-ios-game/src/built_mods.rs').read_text()
           records = src[src.index('static BUILT:'):].split('];', 1)[0] + '];'
-          Path('crates/horizon-mod-package/examples/ios_inventory.rs').write_text(records.replace('mod_platform::', 'mod_vocab::') + """
+          loader = src[src.index('    let packages ='):src.index('    match packages {')]
+          loader = loader.replace('std::env::current_exe()', 'Ok::<_, std::io::Error>(exe)')
+          probe = records + """
           fn main() {
-              let exe = std::env::args().nth(1).unwrap();
-              let loaded = horizon_mod_package::runtime::Runtime::load(std::path::Path::new(&exe), BUILT)
-                  .unwrap_or_else(|e| panic!("{e}"));
-              assert_eq!(loaded.packages().len(), 7);
+              let exe = std::path::PathBuf::from(std::env::args().nth(1).unwrap());
+              let root = exe.with_file_name("horizon-native-mods");
+              let absent = std::env::args().nth(2);
+              if let Some(id) = &absent {
+                  assert!(BUILT.iter().any(|m| m.id == id));
+                  std::fs::remove_file(root.join(id).join("horizon-mod.toml")).unwrap();
+              }
+          """ + loader + """
+              let loaded = packages.unwrap();
+              let expected: Vec<_> = BUILT.iter().filter(|m| Some(m.id) != absent.as_deref()).copied().collect();
+              assert_eq!(BUILT.len(), 7);
+              assert_eq!(loaded.built(), expected.as_slice());
+              assert_eq!(loaded.packages().len(), expected.len());
           }
-          """)
+          """
+          Path('crates/horizon-mod-package/examples/ios_inventory.rs').write_text(probe.replace('mod_platform::', 'mod_vocab::'))
           PY
           cargo run -p horizon-mod-package --example ios_inventory -- "$RUNNER_TEMP/catalog/HorizonPE"
+          cp -R "$RUNNER_TEMP/catalog" "$RUNNER_TEMP/damaged-catalog"
+          cargo run -p horizon-mod-package --example ios_inventory -- "$RUNNER_TEMP/damaged-catalog/HorizonPE" gliders
+          cargo test -p horizon-mod-package --lib hand_owners_switch_from_both_install_and_toggle_and_can_both_be_off
       - name: Type-check integrated iPhone game and mod crates without building an IPA
         run: |
           set -o pipefail

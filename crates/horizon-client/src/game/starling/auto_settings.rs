@@ -1024,6 +1024,13 @@ impl Game<'_> {
         });
     }
 
+    pub(in crate::game) fn refresh_ans_page(&mut self) {
+        if let Some(i) = self.settings.mods.installed.iter().position(|m| m.id == "ans_beyond") {
+            self.old_native_settings_refresh(i);
+            self.auto_settings_refresh(i);
+        }
+    }
+
     pub(in crate::game) fn poll_ans_download(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let Some(rx) = &self.ans_download else { return };
@@ -1038,11 +1045,15 @@ impl Game<'_> {
                 let id = format!("file/{name}");
                 self.settings.resource_packs.retain(|p| p != &id);
                 self.settings.resource_packs.push(id);
+                self.settings.mods.turn_on("ans_beyond");
                 self.settings.save(&Self::options_path());
                 self.ui.options.mods_note = Some("A&B · Reloading…".into());
                 self.reload_packs();
             }
-            Err(e) => self.ui.options.mods_note = Some(format!("A&B: {e}")),
+            Err(e) => {
+                self.ui.options.mods_note = Some(format!("A&B: {e}"));
+                self.refresh_ans_page();
+            }
         }
     }
 }

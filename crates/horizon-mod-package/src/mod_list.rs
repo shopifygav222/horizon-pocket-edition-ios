@@ -569,6 +569,17 @@ impl ModList {
             return;
         };
         self.available_only.remove(&m.id);
+        if m.native.is_some() {
+            let other = match m.id.as_str() {
+                "punchy" => Some("ans_beyond"),
+                "ans_beyond" => Some("punchy"),
+                _ => None,
+            };
+            if let Some(other) = other.filter(|id| self.installed.iter().any(|r| r.native.is_some() && !r.dev && r.id == *id)) {
+                self.enabled.remove(other);
+                self.disabled.insert(other.into());
+            }
+        }
         self.disabled.remove(&m.id);
         self.enabled.insert(m.id.clone());
     }
@@ -582,16 +593,8 @@ impl ModList {
         if m.native.is_some() {
             self.available_only.remove(&m.id);
             if self.disabled.remove(&m.id) {
-                let other = match m.id.as_str() {
-                    "punchy" => Some("ans_beyond"),
-                    "ans_beyond" => Some("punchy"),
-                    _ => None,
-                };
-                if let Some(other) = other.filter(|id| self.installed.iter().any(|r| r.native.is_some() && r.id == *id)) {
-                    self.enabled.remove(other);
-                    self.disabled.insert(other.into());
-                }
-                self.enabled.insert(m.id.clone());
+                let id = m.id.clone();
+                self.turn_on(&id);
             } else {
                 self.enabled.remove(&m.id);
                 self.disabled.insert(m.id.clone());
@@ -834,6 +837,24 @@ mod tests {
         list.turn_on("wasm_mod");
         assert!(list.enabled.contains("wasm_mod"));
         assert!(!list.disabled.contains("wasm_mod"));
+    }
+
+    #[test]
+    fn hand_owners_switch_from_both_install_and_toggle_and_can_both_be_off() {
+        let mut list = ModList::default();
+        for id in ["punchy", "ans_beyond", "other"] {
+            list.installed.push(Installed {
+                id: id.into(), title: id.into(), description: String::new(),
+                problem: None, dev: false, native: Some(NativePage::default()),
+            });
+        }
+        list.turn_on("ans_beyond");
+        assert!(!list.is_on(0) && list.is_on(1));
+        list.toggle(0);
+        assert!(list.is_on(0) && !list.is_on(1));
+        list.toggle(0);
+        assert!(!list.is_on(0) && !list.is_on(1) && list.is_on(2));
+        assert_eq!(ModList::parse(&list.serialize()).disabled, list.disabled);
     }
 
     #[test]
