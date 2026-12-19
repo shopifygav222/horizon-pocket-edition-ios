@@ -1,0 +1,31 @@
+name: Starling iOS compatibility
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/starling-compat.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      IOS_TARGET: aarch64-apple-ios
+      IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: bash tools/ci/rustup_install.sh --profile minimal --target "$IOS_TARGET"
+      - name: Check release pins and prepare SDK sources
+        run: |
+          python3 tools/sync_community_catalog.py --check
+          python3 -m unittest tools.test_ios_community
+          python3 tools/ios_native_sdk.py add packaging/ios/registry/index.json "$RUNNER_TEMP/catalog" $(python3 -c 'import json; print(*json.load(open("tools/ios_community.json")))')
+      - name: Type-check iPhone mod crates without building an IPA
+        run: |
+          set -o pipefail
+          cargo check --target "$IOS_TARGET" --keep-going --message-format short -p 'hmod-*' 2>&1 | tee "$RUNNER_TEMP/check.log" || {
+            grep -E 'error|panicked|failed' "$RUNNER_TEMP/check.log" | awk 'NR <= 45 {print "::error::" substr($0,1,800)}'
+            exit 1
+          }
