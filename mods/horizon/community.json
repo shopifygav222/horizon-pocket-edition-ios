@@ -25,8 +25,8 @@
      "game": "26.3",
      "file": {
       "name": "ans_beyond-1.0.0.hnmod",
-      "size": 386977,
-      "sha256": "43785b35d2fab244b8b855c20de42bc20b60688e1c212f60868ad297092dd37a",
+      "size": 387146,
+      "sha256": "ffa524c120b096493772ae54038c40e32e946972291bbccb7f8a9418ce4f2515",
       "url": "https://raw.githubusercontent.com/{repo}/{ref}/mods/horizon/ans_beyond-1.0.0.hnmod"
      }
     }
@@ -56,8 +56,8 @@
      "game": "26.3",
      "file": {
       "name": "gui_tween-0.1.2-ios.hnmod",
-      "size": 68375,
-      "sha256": "9e1d52b33a401b2a681d30a6dababd0c1ab073a079c70529bf9221b1af594b52",
+      "size": 68705,
+      "sha256": "8040baec4113b0f294bd9708ab493f3807dc88472e2f95ce76bc76e26a6b3282",
       "url": "https://raw.githubusercontent.com/{repo}/{ref}/mods/horizon/gui_tween-0.1.2-ios.hnmod"
      }
     }
@@ -87,8 +87,8 @@
      "game": "26.3",
      "file": {
       "name": "shooting_star-0.13.0-ios.hnmod",
-      "size": 73509,
-      "sha256": "97606a15a33338391611e371520b22d0d56dcc419010c740256c9ac2c336444b",
+      "size": 74567,
+      "sha256": "fafb298dfcaeb3b7f4e91435db1c2a334e302e1e3769f1d09d85ca08d00f4373",
       "url": "https://raw.githubusercontent.com/{repo}/{ref}/mods/horizon/shooting_star-0.13.0-ios.hnmod"
      }
     }

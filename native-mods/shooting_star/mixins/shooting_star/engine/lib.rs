@@ -29,8 +29,35 @@ pub fn film(skill: Skill, target: [f64; 3]) -> Cutscene {
     }
 }
 
-pub fn target([x,y,z]: [f64;3], yaw: f32, pitch: f32) -> [f64;3] {
+/// Trace only on cast. Stay inside the terrain visible to the cinematic camera.
+pub fn target(skill: Skill, ground: &dyn cutscenes::Ground, eye: [f64;3], yaw: f32, pitch: f32) -> [f64;3] {
     let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
-    let (up, flat) = f64::from(pitch.clamp(-60.,60.)).to_radians().sin_cos();
-    [x - sin*flat*16., y + 1.5 - up*16., z + cos*flat*16.]
+    let (down, flat) = f64::from(pitch).to_radians().sin_cos();
+    let dir = [-sin * flat, -down, cos * flat];
+    let reach = skill.reach().min(ground.reach());
+    for step in 1..=(reach * 4.) as usize {
+        let pos = std::array::from_fn(|i| eye[i] + dir[i] * step as f64 * 0.25);
+        if ground.solid(pos) { return pos; }
+    }
+    let ahead = skill.sky_aim().min(reach);
+    let x = eye[0] - sin * ahead;
+    let z = eye[2] + cos * ahead;
+    [x, ground.top(x, z).unwrap_or(eye[1]), z]
+}
+
+#[cfg(test)]
+mod aiming {
+    use super::*;
+    struct Wall(f64);
+    impl cutscenes::Ground for Wall {
+        fn solid(&self, pos: [f64; 3]) -> bool { pos[2] >= self.0 }
+        fn top(&self, _: f64, _: f64) -> Option<f64> { Some(70.) }
+        fn reach(&self) -> f64 { 48. }
+    }
+    #[test]
+    fn hits_wall_or_aims_at_ground_within_view() {
+        let cast = |wall, pitch| target(Skill::SevenStars, &Wall(wall), [0.,64.,0.], 0., pitch);
+        assert_eq!(cast(7., 0.), [0.,64.,7.]);
+        assert_eq!(cast(60., -45.), [0.,70.,48.]);
+    }
 }

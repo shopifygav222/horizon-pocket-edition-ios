@@ -348,8 +348,11 @@ fn shared_query(game: &super::Game<'_>, w: &Who<'_>, name: &str, args: &[Value])
         }
         // A&B's first person arm inertia option (on in the jar by default).
         "ans_arm_inertia" => Value::bool(true),
-        // The custom enchant outline colour (r, g, b): white.
-        "ans_outline_color" => num(1.0),
+        // Share the selected colour (including rainbow phase) with Molang.
+        "ans_outline_color" => {
+            let shift = [16u32, 8, 0][(arg(0) as usize).min(2)];
+            num(f64::from((outline_rgb(game) >> shift) & 255) / 255.0)
+        }
         // Bedrock: midnight 0, sunrise 0.25, noon 0.5 (Java's tick 0 is sunrise).
         "time_of_day" => num((game.world.day_time.rem_euclid(24000) as f64 / 24000.0 + 0.25).fract()),
         "has_cape" | "is_shaking" | "equipment_count" | "cooldown_time" | "cooldown_time_remaining" => Value::ZERO,
@@ -924,7 +927,7 @@ const OUTLINE_COLORS: [(&str, u32); 10] = [
 
 /// The outline colour now (0xRRGGBB): rainbow cycles every 0.6 s.
 fn outline_rgb(game: &super::Game<'_>) -> u32 {
-    let i = config().outline_color.round() as usize;
+    let i = CFG.with(|c| c.borrow().0.outline_color.round() as usize);
     if i + 1 < OUTLINE_COLORS.len() {
         return OUTLINE_COLORS[i].1;
     }

@@ -27,7 +27,7 @@ struct State {
     last: Option<f32>,
     selection: f32,
     swings: u32,
-    layers: [(f32, f32); 4],
+    layers: [(f32, f32); 11],
     config: Settings,
 }
 
@@ -35,7 +35,7 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State {
         clock: Instant::now(), window: WindowState::default(), screen: None, key: 0,
         start: None, hotbar: Hotbar::default(), last: None, selection: 0., swings: 0,
-        layers: [(-100., 0.); 4], config: Settings::default(),
+        layers: [(-100., 0.); 11], config: Settings::default(),
     });
 }
 
@@ -138,6 +138,13 @@ pub(super) fn layer(game: &Game<'_>, layer: &str, vertices: &mut [HudVertex]) {
             "minecraft:boss_overlay" => 1,
             "minecraft:effects" => 2,
             "minecraft:scoreboard_sidebar" => 3,
+            "minecraft:vehicle_health" => 4,
+            "minecraft:contextual_info_bar" => 5,
+            "minecraft:player_health" => 6,
+            "minecraft:overlay_message" => 7,
+            "minecraft:title" => 8,
+            "minecraft:subtitle_overlay" => 9,
+            "minecraft:tab_list" => 10,
             _ => return,
         };
         if index != 0 && !enabled(game, "hud") { return; }
@@ -147,7 +154,7 @@ pub(super) fn layer(game: &Game<'_>, layer: &str, vertices: &mut [HudVertex]) {
         let t = ((now - *start) / 4.).clamp(0., 1.);
         if t < 1. {
             let f = gui_tween_core::ease::Ease::OutCubic.apply(t);
-            fade(vertices, 0.3 + 0.7 * f, (1. - f) * if index == 0 { 6. } else { -6. });
+            fade(vertices, 0.3 + 0.7 * f, (1. - f) * if matches!(index, 0 | 4..=7 | 9) { 6. } else { -6. });
         }
     });
 }

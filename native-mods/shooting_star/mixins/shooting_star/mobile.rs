@@ -44,7 +44,7 @@ pub(super) fn draw(game: &super::Game<'_>, draw: &mut WorldGeometry) {
     {
         let (s, c) = f64::from(cam.yaw).to_radians().sin_cos();
         let feet = cam.position;
-        let target = starling_stellar::target(feet, cam.yaw, cam.pitch);
+        let target = starling_stellar::target(skill, &Terrain(game), feet, cam.yaw, cam.pitch);
         let mut casts = CASTS.get();
         casts[skill.index() as usize] = Some(Instant::now());
         CASTS.set(casts);
