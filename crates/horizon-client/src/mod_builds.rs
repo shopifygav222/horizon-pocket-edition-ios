@@ -191,11 +191,45 @@ fn local_sdk() -> Vec<serde_json::Value> {
     .unwrap_or_default()
 }
 
+// The launcher and in-game store both consume this exact feed. A listing is not
+// a claim that a native package was compiled into the current IPA.
+fn community() -> &'static serde_json::Value {
+    static FEED: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    FEED.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../mods/horizon/community.json"))
+            .unwrap_or_default()
+    })
+}
+
+pub fn community_native() -> impl Iterator<Item = (&'static str, &'static str)> {
+    community()["projects"].as_array().into_iter().flatten().filter_map(|p| {
+        if p["kind"] != "native-mod" {
+            return None;
+        }
+        Some((p["id"].as_str()?, p["versions"][0]["version"].as_str()?))
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn shared_phone_catalog_has_unique_mods_and_both_eclipse_formats() {
+    let all = horizon_mod_package::index::Index::parse(&phone_catalog()).unwrap();
+    for id in ["eclipse_horizon", "eclipse_fidelity", "eclipse_grass", "ans_beyond", "gui_tween", "shooting_star"] {
+        assert!(all.projects.iter().any(|p| p.id == id), "{id}");
+    }
+    assert!(!all.projects.iter().any(|p| p.id == "punchy_pe"));
+    assert!(community_native().any(|pair| pair == ("punchy", "0.1.8")));
+}
+
 /// Extra projects for the phone shelf, including SDK mods (not legacy mixins).
 pub fn phone_catalog() -> String {
     let mut index: serde_json::Value = serde_json::from_str(OLDER_CATALOG).unwrap_or_default();
     if let Some(projects) = index["projects"].as_array_mut() {
         projects.extend(local_sdk());
+        if let Some(extra) = community()["projects"].as_array() {
+            projects.retain(|p| p["id"] != "punchy_pe" && !extra.iter().any(|q| q["id"] == p["id"]));
+            projects.extend(extra.iter().cloned());
+        }
     }
     let pins: serde_json::Value = serde_json::from_str(BUILDABLE).unwrap_or_default();
     index["sdk_versions"] = pins["mods"].clone();

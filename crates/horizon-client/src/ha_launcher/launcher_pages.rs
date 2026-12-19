@@ -5327,12 +5327,22 @@ impl Launcher {
                         (if vi { "Tỉ lệ giao diện" } else { "Interface scale" }, "DPI", SettingControl::Button(c.ui_scale_label(), Action::UiScale, false)),
                     ]);
                 }
-                if option_env!("STARLING_COMMUNITY") == Some("true") {
-                    let install = if vi { "Cài đặt" } else { "Install" };
-                    rows.extend([
-                        ("Eclipse 0.6.0", "Native WGSL · 4.76 MB", SettingControl::Button(install, Action::InstallEclipse(false), true)),
-                        ("Eclipse Grass", "Resource pack · 7 KB", SettingControl::Button(install, Action::InstallEclipse(true), false)),
-                    ]);
+                if cfg!(target_os = "ios") {
+                    use crate::ha_launcher::client::content_files::Kind as Pack;
+                    for (grass, title, kind, file, details) in [
+                        (false, "Eclipse 0.6.0", Pack::Shaders, "eclipse_horizon-0.6.0.hshader", "Native WGSL · 4.76 MB"),
+                        (true, "Eclipse Grass", Pack::Packs, "eclipse-grass-0.3.0.zip", "Resource pack · 7 KB"),
+                    ] {
+                        let installed = self.catalog.local.iter().enumerate()
+                            .find(|(_, item)| item.kind == kind && item.file == file);
+                        if let Some((index, item)) = installed {
+                            let hint = if vi { "Áp dụng khi vào game lần tới" } else { "Applies on next game launch" };
+                            rows.push((title, hint, SettingControl::Toggle(item.enabled, Action::ToggleLocal(index))));
+                        } else {
+                            let label = if vi { "Cài đặt" } else { "Install" };
+                            rows.push((title, details, SettingControl::Button(label, Action::InstallEclipse(grass), !grass)));
+                        }
+                    }
                 }
                 let max_scroll = (rows.len() as f32 * step_y - (list_bottom - list_top)).max(0.0);
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);

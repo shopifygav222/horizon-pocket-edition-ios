@@ -40,3 +40,22 @@ class CommunityTests(unittest.TestCase):
                 self.assertTrue((folder / injection['helper']).is_file())
             for module in manifest['module']:
                 self.assertTrue((folder / module['source']).is_file())
+
+    def test_shared_catalog(self):
+        import json
+        from tools import ios_native_mods
+        folder = Path(__file__).resolve().parents[1] / 'mods/horizon'
+        projects = json.loads((folder / 'community.json').read_text())['projects']
+        by_id = {p['id']: p for p in projects}
+        self.assertEqual(len(by_id), len(projects))
+        for key in community.PINS:
+            name, version = key.split('@')
+            self.assertEqual(by_id[name]['versions'][0]['version'], version)
+        for name in ('gui_tween', 'shooting_star', 'ans_beyond'):
+            file = by_id[name]['versions'][0]['file']
+            path = folder / file['name']
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), file['sha256'])
+            self.assertIn('horizon-mixin.toml', ios_native_mods.read_bundle(path, name))
+        shaders = {p['id'] for p in json.loads(sdk.BUNDLED_INDEX.read_text())['projects']
+                   if p['kind'] in ('shader', 'shaderpack')}
+        self.assertTrue(shaders.union({'eclipse_horizon', 'eclipse_fidelity', 'eclipse_grass'}) <= by_id.keys())

@@ -465,7 +465,9 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
                 use horizon_client::mod_builds;
                 return match p.kind {
                     index::Kind::NativeMod => {
-                        (native.contains(&p.id) && mod_builds::sdk_version(&p.id).is_some()
+                        p.id != "punchy_pe"
+                            && (mod_builds::community_native().any(|(id, _)| id == p.id)
+                            || native.contains(&p.id) && mod_builds::sdk_version(&p.id).is_some()
                             || mod_builds::older().contains_key(&p.id))
                             && newest(index, p, None).is_ok()
                     }
@@ -687,7 +689,9 @@ fn newest<'a>(
     let pin = if p.kind == index::Kind::NativeMod {
         use horizon_client::mod_builds;
         Some(
-            mod_builds::sdk_version(&p.id)
+            mod_builds::community_native()
+                .find_map(|(id, version)| (id == p.id).then_some(version))
+                .or_else(|| mod_builds::sdk_version(&p.id))
                 .or_else(|| mod_builds::older().get(&p.id).map(|m| m.version.as_str()))
                 .ok_or_else(|| {
                     format!("{}: bản iOS này chưa hỗ trợ build mod native này", p.name)

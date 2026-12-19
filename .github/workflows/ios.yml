@@ -367,7 +367,6 @@ jobs:
         env:
           # A build for others: no developer launch arguments (main.rs PUBLIC_BUILD).
           HORIZON_IOS_PUBLIC: "1"
-          STARLING_COMMUNITY: ${{ contains(inputs.mods, 'gui_tween') }}
           # The Microsoft sign-in app (shared/account.rs): a repository variable, else the built-in one.
           HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
         run: |

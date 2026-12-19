@@ -2198,7 +2198,8 @@ impl Game<'_> {
                 // iOS: only the native mods this engine is known to build into the app are on
                 // the shelf (horizon_client::mod_builds).
                 #[cfg(target_os = "ios")]
-                if shelf == Shelf::Mods {
+                {
+                    // Register before the first search, even if Shaders opens first.
                     // The older-format mods this release builds, which the registry lists no
                     // more, join its index with entries of their own.
                     starling_catalog::add_projects(&horizon_client::mod_builds::phone_catalog());
@@ -2207,7 +2208,9 @@ impl Game<'_> {
                             .iter()
                             .filter(|id| horizon_client::mod_builds::sdk_version(id).is_some())
                             .chain(horizon_client::mod_builds::older().keys())
-                            .cloned(),
+                            .filter(|id| id.as_str() != "punchy_pe")
+                            .cloned()
+                            .chain(horizon_client::mod_builds::community_native().map(|(id, _)| id.to_owned())),
                     );
                     // And only the content mods without code: one with WebAssembly can't run
                     // in an iPhone app (horizon_client::mod_builds::runnable_content).
