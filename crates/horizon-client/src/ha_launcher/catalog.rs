@@ -549,6 +549,8 @@ impl Page {
     }
 }
 enum Reply {
+    #[cfg(target_os = "ios")]
+    LibraryUpdated(String),
     Done(String, crate::ha_launcher::client::content_files::Kind),
 }
 
@@ -1567,38 +1569,35 @@ impl Catalog {
             "Install"
         }
     }
-    pub fn install_eclipse(&mut self, home: &Path, grass: bool) {
-        use crate::ha_launcher::client::content_files::{Kind as Pack, validate};
+    #[cfg(target_os = "ios")]
+    pub fn install_community_pack(&mut self, home: &Path, id: &str) {
+        use crate::ha_launcher::client::content_files::{Kind as Pack, plain_name, validate};
+        let Some(project) = horizon_client::mod_builds::community_projects().iter()
+            .find(|p| p["id"].as_str() == Some(id)) else { return };
+        let kind = match project["kind"].as_str() {
+            Some("shader" | "shaderpack") => Pack::Shaders,
+            Some("resourcepack") => Pack::Packs,
+            _ => return,
+        };
         let game = self.config.game_home(home);
-        self.job("Eclipse · Downloading…", move || {
-            let (kind, name, size, digest) = if grass {
-                (
-                    Pack::Packs,
-                    "eclipse-grass-0.3.0.zip",
-                    7_001,
-                    "a274acd2ca4a24c3935aa34565d2c826016a1998fef160200af2573057fdd210",
-                )
-            } else {
-                (
-                    Pack::Shaders,
-                    "eclipse_horizon-0.6.0.hshader",
-                    4_757_869,
-                    "cfa38bc5bbdcd3530b0b8fe10b9ce811b39a0bdcfeac910231f7ff7c8079ceab",
-                )
-            };
+        self.job("Horizon · Downloading…", move || {
+            let asset = &project["versions"][0]["file"];
+            let name = asset["name"].as_str().ok_or("Missing package name")?;
+            let digest = asset["sha256"].as_str().ok_or("Missing SHA-256")?;
+            let url = asset["url"].as_str().ok_or("Missing URL")?;
+            let size = asset["size"].as_u64().ok_or("Missing package size")?;
+            if !plain_name(name) || !url.starts_with("https://github.com/") || size == 0
+                || digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("Invalid community package metadata".into());
+            }
             let file = browser::FileRef {
-                url: format!("https://github.com/DolinTools/Eclipse-Shader-Horizon-Rust/releases/download/v0.6.0/{name}"),
-                name: name.into(),
-                size,
-                sha512: None,
-                sha256: Some(digest.into()),
-                sha1: None,
-                primary: true,
+                url: url.into(), name: name.into(), size, sha512: None,
+                sha256: Some(digest.into()), sha1: None, primary: true,
             };
             let dir = game.join(kind.folder());
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             if dir.is_symlink() {
-                return Err("Eclipse: refusing a linked folder".into());
+                return Err("Horizon: refusing a linked folder".into());
             }
             let target = dir.join(name);
             if target.exists() {
@@ -1608,17 +1607,18 @@ impl Catalog {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos();
-            let tmp = dir.join(format!(".eclipse-{stamp}"));
+            let tmp = dir.join(format!(".community-{stamp}"));
             std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
             let result = (|| {
                 let path = browser::download::fetch(&file, &tmp, &|_| {})?;
                 let native = validate(&path, kind, name, || false).map_err(|e| e.to_string())?;
-                if native == grass {
-                    return Err("Unexpected Eclipse package type".to_string());
+                if project["kind"] == "shader" && !native {
+                    return Err("Expected a native Horizon shader".to_string());
                 }
                 // Commit only verified files, without replacing a concurrent import.
                 std::fs::hard_link(path, &target).map_err(|e| e.to_string())?;
-                Ok(Reply::Done(format!("Installed {name}"), kind))
+                #[cfg(target_os = "ios")]
+                Ok(Reply::LibraryUpdated(format!("Installed {name}")))
             })();
             let _ = std::fs::remove_dir_all(tmp);
             result
@@ -1728,6 +1728,8 @@ impl Catalog {
                 self.failed = downloading;
             }
             match reply {
+                #[cfg(target_os = "ios")]
+                Ok(Reply::LibraryUpdated(s)) => self.status = s,
                 Ok(Reply::Done(s, kind)) => {
                     self.status = s;
                     self.show_installed(Some(kind));

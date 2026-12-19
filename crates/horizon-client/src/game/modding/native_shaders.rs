@@ -166,6 +166,14 @@ impl Game<'_> {
                     }
                 }
             }
+            #[cfg(target_os = "ios")]
+            {
+                let room = horizon_client::system_stats::available_now().map(|bytes| bytes >> 20);
+                log::info!("iOS shader before GPU: {} {} headroom={room:?} MiB", pack.manifest.id, pack.manifest.version);
+                if room.is_some_and(|mib| mib < 192) {
+                    return Err(vec!["Low iOS memory after shader validation; skipping GPU allocation".into()]);
+                }
+            }
             let labels = renderer
                 .set_native_shader_pack(Some((report, constants, tags, materials, lights)))
                 .map_err(|e| vec![e])?;
@@ -200,6 +208,11 @@ impl Game<'_> {
                 }
             }
             Err(problems) => {
+                #[cfg(target_os = "ios")]
+                if path.file_name() == Some(std::ffi::OsStr::new(&self.settings.horizon.shader_pack)) {
+                    self.settings.horizon.shader_pack.clear();
+                    self.settings.save(&Self::options_path());
+                }
                 log::warn!("shader pack {name} refused: {}", problems.join("; "));
                 self.system_message(Text::colored(format!("Shader pack {name} refused:"), RED));
                 for p in problems {

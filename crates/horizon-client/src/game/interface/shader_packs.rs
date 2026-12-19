@@ -400,7 +400,7 @@ impl Game<'_> {
             {
                 let mib = room >> 20;
                 log::info!(
-                    "iOS shader switch: headroom={mib} MiB, packs={}",
+                    "iOS shader switch: file={file}, headroom={mib} MiB, packs={}",
                     self.settings.resource_packs.len()
                 );
                 // Avoid starting a pipeline build with almost no iOS headroom.

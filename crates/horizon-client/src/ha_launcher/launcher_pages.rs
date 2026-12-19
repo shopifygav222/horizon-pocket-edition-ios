@@ -704,7 +704,8 @@ pub(super) enum Action {
     ToggleAutoJump,
     ToggleInventoryControls,
     SwitchClient,
-    InstallEclipse(bool),
+    #[cfg(target_os = "ios")]
+    InstallCommunityPack(&'static str),
     // Theme customization actions (Settings -> Launcher Settings -> Theme)
     SelectThemePreset(crate::ha_launcher::client::ui_theme::ThemePreset),
     SetThemeAppearance(crate::ha_launcher::client::ui_theme::ThemeAppearance),
@@ -5327,20 +5328,42 @@ impl Launcher {
                         (if vi { "Tỉ lệ giao diện" } else { "Interface scale" }, "DPI", SettingControl::Button(c.ui_scale_label(), Action::UiScale, false)),
                     ]);
                 }
-                if cfg!(target_os = "ios") {
+                #[cfg(target_os = "ios")]
+                {
                     use crate::ha_launcher::client::content_files::Kind as Pack;
-                    for (grass, title, kind, file, details) in [
-                        (false, "Eclipse 0.6.0", Pack::Shaders, "eclipse_horizon-0.6.0.hshader", "Native WGSL · 4.76 MB"),
-                        (true, "Eclipse Grass", Pack::Packs, "eclipse-grass-0.3.0.zip", "Resource pack · 7 KB"),
-                    ] {
-                        let installed = self.catalog.local.iter().enumerate()
-                            .find(|(_, item)| item.kind == kind && item.file == file);
-                        if let Some((index, item)) = installed {
-                            let hint = if vi { "Áp dụng khi vào game lần tới" } else { "Applies on next game launch" };
-                            rows.push((title, hint, SettingControl::Toggle(item.enabled, Action::ToggleLocal(index))));
+                    let install = if vi { "Cài đặt" } else { "Install" };
+                    let remove = if vi { "Xoá" } else { "Remove" };
+                    let next = if vi { "Áp dụng khi vào game lần tới" } else { "Applies on next game launch" };
+                    // Iterate the embedded feed, not the files. Uninstalling never hides a card.
+                    for project in horizon_client::mod_builds::community_projects() {
+                        let (Some(id), Some(title), Some(file)) = (
+                            project["id"].as_str(), project["name"].as_str(),
+                            project["versions"][0]["file"]["name"].as_str(),
+                        ) else { continue };
+                        let (kind, details) = match project["kind"].as_str() {
+                            Some("shader") => (Pack::Shaders, "Horizon · WGSL"),
+                            Some("shaderpack") => (Pack::Shaders, "GLSL · Experimental / iOS"),
+                            Some("resourcepack") => (Pack::Packs, "Resource pack"),
+                            _ => continue,
+                        };
+                        if let Some((index, item)) = self.catalog.local.iter().enumerate()
+                            .find(|(_, item)| item.kind == kind && item.file == file) {
+                            rows.push((title, next, SettingControl::Toggle(item.enabled, Action::ToggleLocal(index))));
+                            rows.push((title, details, SettingControl::Button(remove, Action::DeleteLocal(index), false)));
                         } else {
-                            let label = if vi { "Cài đặt" } else { "Install" };
-                            rows.push((title, details, SettingControl::Button(label, Action::InstallEclipse(grass), !grass)));
+                            rows.push((title, details, SettingControl::Button(install, Action::InstallCommunityPack(id), true)));
+                        }
+                    }
+                    // Native code stays in the IPA. The persisted mod list controls activation.
+                    for (id, version) in crate::ha_launcher::portable::bundled() {
+                        if let Some((index, item)) = self.catalog.local.iter().enumerate()
+                            .find(|(_, item)| item.kind == Pack::Mods && item.mod_id == *id) {
+                            let title = horizon_client::mod_builds::community_projects().iter()
+                                .find(|p| p["id"].as_str() == Some(id.as_str()))
+                                .and_then(|p| p["name"].as_str()).unwrap_or(id.as_str());
+                            let label = if item.enabled { if vi { "Tắt" } else { "Disable" } }
+                                else if vi { "Bật" } else { "Enable" };
+                            rows.push((title, version.as_str(), SettingControl::Button(label, Action::ToggleLocal(index), !item.enabled)));
                         }
                     }
                 }
@@ -7281,7 +7304,8 @@ impl Launcher {
                     self.catalog.status = "AI: không mở được cài đặt".into();
                 }
             }
-            Some(Action::InstallEclipse(grass)) => self.catalog.install_eclipse(&self.home, grass),
+            #[cfg(target_os = "ios")]
+            Some(Action::InstallCommunityPack(id)) => self.catalog.install_community_pack(&self.home, id),
             Some(Action::SwitchClient) => {
                 use crate::ha_launcher::client::ui_theme::{motion, set_active_theme};
                 let mut next = self.catalog.config.clone();

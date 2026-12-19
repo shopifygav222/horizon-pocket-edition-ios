@@ -201,6 +201,11 @@ fn community() -> &'static serde_json::Value {
     })
 }
 
+/// Permanent launcher entries, independent of the writable game directory.
+pub fn community_projects() -> &'static [serde_json::Value] {
+    community()["projects"].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
 pub fn community_native() -> impl Iterator<Item = (&'static str, &'static str)> {
     community()["projects"].as_array().into_iter().flatten().filter_map(|p| {
         if p["kind"] != "native-mod" {
