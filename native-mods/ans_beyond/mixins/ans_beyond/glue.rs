@@ -504,6 +504,7 @@ struct Cfg {
     outline_color: f32,
     /// Its width, a share of the item's size.
     outline_width: f32,
+    shimmer_speed: f32,
     /// 0 glint (the game's shimmer on the outline), 1 solid colour.
     outline_style: f32,
     /// The item keeps its own glint under the outline.
@@ -515,7 +516,7 @@ struct Cfg {
 
 impl Default for Cfg {
     fn default() -> Cfg {
-        Cfg { held_items: true, first_person_items_follow_arm: false, item_pitch: 180.0, item_offset: [0.0, 0.0, 0.0], fp_arm_offset: [-0.12, 0.2, 0.0], armor: true, attachables: true, fp_arm_scale: 1.0, fp_item_scale: 0.8, outline: true, outline_color: 0.0, outline_width: 0.02, outline_style: 0.0, outline_item_glint: false, menu_key: "key.keyboard.k".into(), pack: Vec::new() }
+        Cfg { held_items: true, first_person_items_follow_arm: false, item_pitch: 180.0, item_offset: [0.0, 0.0, 0.0], fp_arm_offset: [-0.12, 0.2, 0.0], armor: true, attachables: true, fp_arm_scale: 1.0, fp_item_scale: 0.8, outline: true, outline_color: 0.0, outline_width: 0.02, shimmer_speed: 1.0, outline_style: 0.0, outline_item_glint: false, menu_key: "key.keyboard.k".into(), pack: Vec::new() }
     }
 }
 
@@ -555,6 +556,7 @@ fn parse_cfg(text: &str) -> Cfg {
             "fp_item_scale" => c.fp_item_scale = f(v, 0.8).clamp(0.3, 2.0),
             "enchant_outline" => c.outline = b(v),
             "enchant_outline_color" => c.outline_color = f(v, 0.0).round().clamp(0.0, (OUTLINE_COLORS.len() - 1) as f32),
+            "shimmer_speed" => c.shimmer_speed = f(v, 1.0).clamp(0.0, 2.0),
             "enchant_outline_width" => c.outline_width = f(v, 0.02).clamp(0.005, 0.1),
             "enchant_outline_style" => c.outline_style = f(v, 0.0).round().clamp(0.0, 1.0),
             "enchant_outline_item_glint" => c.outline_item_glint = b(v),
@@ -879,7 +881,7 @@ fn foil(game: &super::Game<'_>, stack: Option<&ItemStack>) -> bool {
 /// game's enchantment glint, as vanilla's foil items: the pack's own glint
 /// layers are additive, which this drawing can't blend.
 fn draw_quads(game: &super::Game<'_>, draw: &mut super::BlockEntityDraw, quads: &[render::Quad], light: u32, glint: &[(usize, (usize, usize))]) -> [Option<(usize, usize)>; 2] {
-    let g = game.glint();
+    let g = game.glint().map(|mut g| { g.speed *= config().shimmer_speed; g });
     let mut spans: [Option<(usize, usize)>; 2] = [None, None];
     for (i, q) in quads.iter().enumerate() {
         game.native_draw_set_light(draw, if q.full_bright { FULL_BRIGHT } else { light });
@@ -967,7 +969,7 @@ fn outline(game: &super::Game<'_>, verts: &mut Vec<horizon_client::mesher::Verte
     let solid = cfg.outline_style >= 0.5;
     let rgb = if solid { outline_rgb(game) } else { 0x2A2A2A };
     let color = 0xFF00_0000 | (rgb & 255) << 16 | (rgb >> 8 & 255) << 8 | (rgb >> 16 & 255);
-    let g = game.glint();
+    let g = game.glint().map(|mut g| { g.speed *= config().shimmer_speed; g });
     let sub = |x: [f32; 3], y: [f32; 3]| [x[0] - y[0], x[1] - y[1], x[2] - y[2]];
     let norm = |x: [f32; 3]| {
         let l = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
@@ -2002,6 +2004,7 @@ fn port_num(key: &str) -> f32 {
         "fp_arm_offset_y" => c.fp_arm_offset[1],
         "fp_arm_offset_z" => c.fp_arm_offset[2],
         "enchant_outline_color" => c.outline_color,
+        "shimmer_speed" => c.shimmer_speed,
         "enchant_outline_width" => c.outline_width,
         "enchant_outline_style" => c.outline_style,
         _ => 0.0,
@@ -2224,6 +2227,7 @@ fn cat_rows(rows: &[PackRow], cat: usize) -> Vec<UiRow> {
         out.push(row("star", "Outline style", "Glint: the enchantment shimmer on the outline. Solid: one colour.", Ctl::Value(style.into()), Act::Num("enchant_outline_style", 1.0, 0.0, 1.0)));
         let c = port_num("enchant_outline_color").round() as usize;
         out.push(row("palette", "Outline colour", "The solid outline's colour; rainbow cycles through them.", Ctl::Value(OUTLINE_COLORS.get(c).map_or("Lilac", |o| o.0).to_string()), Act::Num("enchant_outline_color", 1.0, 0.0, (OUTLINE_COLORS.len() - 1) as f32)));
+        out.push(row("sliders", "Enchantment shimmer speed", "Shimmer speed on held tools and their outline.", Ctl::Value(format!("{:.0}%", port_num("shimmer_speed") * 100.0)), Act::Num("shimmer_speed", 0.25, 0.0, 2.0)));
         out.push(row("sliders", "Outline size", "How thick the outline is.", Ctl::Value(format!("{:.0}", port_num("enchant_outline_width") * 1000.0)), Act::Num("enchant_outline_width", 0.002, 0.005, 0.1)));
         out.push(row("sparkle", "Shimmer on the item", "The item keeps its own glint under the outline.", Ctl::Switch("enchant_outline_item_glint".into(), port_flag("enchant_outline_item_glint")), Act::Flag("enchant_outline_item_glint")));
     }

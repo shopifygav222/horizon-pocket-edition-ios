@@ -2214,6 +2214,84 @@ def _adapt_svc_client(files):
     h = files['src/horizon.rs'].decode()
     if 'static IOS_MENU:' in h:
         return
+    audio = files['src/audio.rs'].decode()
+    audio += '''
+#[cfg(target_os = "ios")]
+mod ios_mic {
+    use horizon_gamecontroller::voice::{self, Choice, Permission};
+    use std::sync::Mutex;
+    static USERS: Mutex<usize> = Mutex::new(0);
+    pub struct Session;
+    const PHONE: &str = "iPhone / iPad";
+    const CABLE: &str = "Headset / USB";
+    const BT: &str = "Bluetooth / AirPods";
+    pub fn choices() -> Vec<String> {
+        let mut names = vec![PHONE.to_string(), CABLE.to_string(), BT.to_string()];
+        for port in voice::inputs() {
+            if !port.name.is_empty() && !names.contains(&port.name) { names.push(port.name); }
+        }
+        names
+    }
+    pub fn acquire(name: &str) -> Result<Session, String> {
+        use horizon_gamecontroller::voice::InputKind;
+        match voice::mic_permission() {
+            Permission::Granted => (),
+            Permission::Unknown => {
+                voice::request_mic_permission();
+                return Err("Allow microphone access in iOS".into());
+            }
+            Permission::Denied => return Err("Microphone disabled in iOS Settings".into()),
+        }
+        let choice = match name {
+            PHONE => Choice::BuiltIn,
+            CABLE => Choice::Wired,
+            BT => Choice::Bluetooth,
+            _ => match voice::inputs().into_iter().find(|p| p.name == name).map(|p| p.kind) {
+                Some(InputKind::Wired) => Choice::Wired,
+                Some(InputKind::Bluetooth) => Choice::Bluetooth,
+                Some(InputKind::BuiltIn) => Choice::BuiltIn,
+                _ => Choice::Automatic,
+            },
+        };
+        let mut users = USERS.lock().unwrap_or_else(|e| e.into_inner());
+        voice::begin_recording(choice)?;
+        *users += 1;
+        Ok(Session)
+    }
+    impl Drop for Session {
+        fn drop(&mut self) {
+            let mut users = USERS.lock().unwrap_or_else(|e| e.into_inner());
+            *users -= 1;
+            if *users == 0 { voice::end_recording(); }
+        }
+    }
+}
+'''
+    audio = audio.replace('    names(&cpal::default_host(), input)', '''    #[cfg(target_os = "ios")]
+    if input { return ios_mic::choices(); }
+    names(&cpal::default_host(), input)''')
+    audio = audio.replace('                let open_mic = || {', '''                #[cfg(target_os = "ios")]
+                let mut session = None;
+                let mut open_mic = || {
+                    #[cfg(target_os = "ios")]
+                    if mic.is_some() {
+                        match ios_mic::acquire(&mic_name) {
+                            Ok(lease) => session = Some(lease),
+                            Err(e) => { report("message.voicechat.microphone_unavailable", e); return None; }
+                        }
+                    }''')
+    audio = audio.replace('    let default = if input { host.default_input_device()', '''    #[cfg(target_os = "ios")]
+    if input {
+        use horizon_gamecontroller::voice;
+        return Devices {
+            default: Some(format!("{:?}:{:?}", voice::mic_permission(), voice::route())),
+            all: ios_mic::choices(),
+        };
+    }
+    let default = if input { host.default_input_device()''')
+    audio = audio.replace('let change = should_change(&now, open, preferred);',
+                          'let change = (cfg!(target_os = "ios") && is_input && mic.is_some()) || should_change(&now, open, preferred);')
+    files['src/audio.rs'] = audio.encode()
     h = h.replace('        let Some(index) = event.command.strip_prefix(OPEN_RECORDING)', '''        if event.command.trim().trim_start_matches('/') == "svc" {
             IOS_MENU.store(true, Relaxed);
             return Flow::Cancel;

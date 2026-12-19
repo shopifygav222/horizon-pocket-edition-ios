@@ -342,6 +342,9 @@ def package_manifest(p: dict) -> str:
     lines = ["[package]", f'name = "hmod-{p["id"]}"', f'version = "0.0.0"', f'edition = "{p["edition"]}"',
              "publish = false", "", "[lib]", f'name = "hmod_{p["id"]}"', 'path = "src/lib.rs"', "",
              "[dependencies]"]
+    if (p["id"], p.get("version")) == ("voicechat_client", "0.4.0"):
+        controller = (ROOT / "crates/horizon-gamecontroller").as_posix()
+        lines.append(f'horizon-gamecontroller = {{ path = "{controller}" }}')
     for name, spec in p["dependencies"]:
         if spec is None:
             package = "" if name == API else f'package = "{API}", '
