@@ -61,3 +61,29 @@ mod aiming {
         assert_eq!(cast(60., -45.), [0.,70.,48.]);
     }
 }
+
+/// Mobile blast budget: one vanilla explosion per impact, never a frame loop.
+pub fn impact(skill: Skill, tick: i32, [x,y,z]: [f64;3]) -> Option<([f64;3], f32)> {
+    if skill == Skill::SevenStars {
+        let i = (0..7).find(|&i| skills::dipper_land_tick(i) == tick)?;
+        let [dx,dz] = skills::dipper_node(i, 0., 0.04);
+        return Some(([x + dx,y,z + dz], 2.5));
+    }
+    let when = if skill == Skill::Supernova { skills::SN_HIT } else { skill.impact() };
+    let radius = match skill {
+        Skill::Gungnir => 3.,
+        Skill::EventHorizon | Skill::Supernova => 5.,
+        _ => 4.,
+    };
+    (tick == when).then_some(([x,y,z], radius))
+}
+
+#[test]
+fn impacts_are_bounded_and_on_time() {
+    for skill in Skill::ALL {
+        let hits: Vec<_> = (0..skill.duration()).filter(|&t| impact(skill,t,[0.;3]).is_some()).collect();
+        if skill == Skill::SevenStars { assert_eq!(hits, [290,306,322,338,354,370,386]); }
+        else if skill == Skill::Supernova { assert_eq!(hits, [skills::SN_HIT]); }
+        else { assert_eq!(hits, [skill.impact()]); }
+    }
+}

@@ -2113,6 +2113,17 @@ def _adapt_ice_fire(files: dict[str, bytes]) -> None:
 
 def _adapt_building_generator(files: dict[str, bytes]) -> None:
     path = 'src/client_ui.rs'
+    if b'"buildgen here"' not in files[path]:
+        files[path] = files[path].replace(b'"buildgen toggle",', b'"buildgen toggle", "buildgen here",').replace(
+            b'"" | "toggle" | "gui" | "menu" => {', b'''"here" => {
+            with_state(|st| {
+                st.world_select = WorldSelectMode::Inactive;
+                compute_origin_in_front(host, st);
+                st.dirty = true;
+            });
+            host.mod_screen_open(SCREEN_ID);
+        }
+        "" | "toggle" | "gui" | "menu" => {''')
     files[path] = files[path].replace(
         b'if need_world_blocks\n            && let Some(entries) = host.registry_entries("minecraft:block")\n        {',
         b'if need_world_blocks {\n            let entries = host.block_keys();',
@@ -2292,11 +2303,19 @@ mod ios_mic {
     audio = audio.replace('let change = should_change(&now, open, preferred);',
                           'let change = (cfg!(target_os = "ios") && is_input && mic.is_some()) || should_change(&now, open, preferred);')
     files['src/audio.rs'] = audio.encode()
-    h = h.replace('        let Some(index) = event.command.strip_prefix(OPEN_RECORDING)', '''        if event.command.trim().trim_start_matches('/') == "svc" {
+    h = h.replace('        let Some(index) = event.command.strip_prefix(OPEN_RECORDING)', '''        if event.command.trim() == "svc mute" {
+            IOS_MUTE.store(true, Relaxed);
+            return Flow::Cancel;
+        }
+        if event.command.trim().trim_start_matches('/') == "svc" {
             IOS_MENU.store(true, Relaxed);
             return Flow::Cancel;
         }
         let Some(index) = event.command.strip_prefix(OPEN_RECORDING)''')
+    h += '\nstatic IOS_MUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\n'
+    h = h.replace('            c.config(host);\n            if !c.requested {', '''            c.config(host);
+            if IOS_MUTE.swap(false, Relaxed) { c.config(host).set_muted(true); }
+            if !c.requested {''')
     h += '\nstatic IOS_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\n'
     h = h.replace('let onboarding = !c.config(host).onboarding_finished;', '''let ios_menu = IOS_MENU.swap(false, Relaxed);
             let onboarding = !c.config(host).onboarding_finished;''', 1)
@@ -2320,6 +2339,60 @@ mod ios_mic {
             draw.text(&visible, [text_x, text_y], WHITE, false);
 ''' + ui[ui.index('        } else {\n            draw.text(&row.label', start):]
     files['src/screen.rs'] = ui.encode()
+
+
+# Queue local actions until the next client tick, after chat releases input.
+# No synthetic system keys or server commands. Keep desktop mappings intact.
+def _mobile_commands(files, key):
+    specs = {
+        ('musica', '1.16.0'): ('Musica', 'src/lib.rs', {
+            'lyrics': '"menu"', 'lyrics play': '"play"', 'lyrics next': '"next"',
+            'lyrics previous': '"previous"', 'lyrics list': '"playlist"', 'lyrics toggle': '"lyrics"'}),
+        ('cpm_horizon', '0.4.1'): ('Mod', 'src/lib.rs', {
+            'modelmenu': 'KEY_MENU', 'modelnext': 'KEY_NEXT', 'modelshow': 'KEY_SHOW'}),
+        ('gliders', '0.1.3'): ('GlidersMod', 'src/client.rs', {'glide': 'jump'}),
+        ('iceandfire_rust', '2.1.13-horizon.2'): ('Mod', 'src/dragon/controls.rs', {
+            'dragon fire': 'BREATH', 'dragon bite': 'BITE', 'dragon down': 'DOWN'}),
+    }
+    if key not in specs:
+        return
+    owner, path, actions = specs[key]
+    if path not in files or 'src/lib.rs' not in files:
+        return
+    lib = files['src/lib.rs'].decode()
+    anchor = ('impl mod_api::Hooks for ' if key[0] == 'cpm_horizon' else 'impl Hooks for ') + owner + ' {'
+    if anchor not in lib or 'static IOS_ACTION:' in lib:
+        return
+    cases = ''
+    body = files[path].decode()
+    for i, (cmd, binding) in enumerate(actions.items(), 1):
+        cases += f'            "{cmd}" => {i},\n'
+        if binding == 'jump':
+            body = body.replace('let pressed = held && !state.jump_down;',
+                                'let pressed = crate::ios_take(1) || (held && !state.jump_down);')
+        elif path == 'src/dragon/controls.rs':
+            body = body.replace('        for (name, flag) in MOVEMENT {',
+                                f'        if crate::ios_take({i}) {{ keys |= input::{binding}; }}\n        for (name, flag) in MOVEMENT {{')
+        else:
+            call = f'host.consume_click(ID, {binding})'
+            body = body.replace(call, f'(ios_take({i}) || {call})')
+    files[path] = body.encode()
+    lib = files['src/lib.rs'].decode().replace(anchor, anchor + '''
+    fn command(&self, _: &mut dyn mod_api::ClientHost, event: &mut mod_api::CommandEvent<'_>) -> mod_api::Flow {
+        let action = match event.command.trim() {
+''' + cases + '''            _ => return mod_api::Flow::Continue,
+        };
+        IOS_ACTION.store(action, std::sync::atomic::Ordering::Relaxed);
+        mod_api::Flow::Cancel
+    }
+''')
+    files['src/lib.rs'] = (lib + '''
+static IOS_ACTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+fn ios_take(action: u8) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    IOS_ACTION.compare_exchange(action, 0, Relaxed, Relaxed).is_ok()
+}
+''').encode()
 
 
 ADAPTERS = {
@@ -2351,6 +2424,7 @@ def adapt_for_ios(files: dict[str, bytes]) -> dict[str, bytes]:
     if adapter is not None:
         copied = dict(normalized)
         adapter(copied)
+        _mobile_commands(copied, key)
         _adapt_typed_payloads(copied)
         return copied
     copied = dict(normalized)

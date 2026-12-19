@@ -22,7 +22,7 @@ struct State {
     window: WindowState,
     screen: Option<Screen>,
     key: u8,
-    start: Option<(usize, f32, f32)>,
+    start: Option<(usize, f32, f32, f32)>,
     hotbar: Hotbar,
     last: Option<f32>,
     selection: f32,
@@ -61,18 +61,21 @@ pub(super) fn begin(game: &Game<'_>, index: usize) {
             s.key = s.key.wrapping_add(1);
         }
         if let Some(frame) = s.window.frame(Some(s.key), s.clock.elapsed().as_secs_f64(), &s.config) {
-            // Keep hit targets fixed: only the chat panel slides on touch screens.
-            s.start = Some((index, frame.alpha, if chat { 8. * (1. - frame.alpha) } else { 0. }));
+            // Bound motion so the panel stays within a finger width of its hit targets.
+            let dx = frame.dx.clamp(-5., 5.);
+            let dy = if chat { 8. * (1. - frame.alpha) } else { frame.dy.clamp(-5., 5.) };
+            s.start = Some((index, frame.alpha, dx, dy));
         }
     });
 }
 
 pub(super) fn end(batch: &mut HudBatch) {
     STATE.with_borrow_mut(|s| {
-        if let Some((index, alpha, dy)) = s.start.take()
+        if let Some((index, alpha, dx, dy)) = s.start.take()
             && let Some(vertices) = batch.vertices.get_mut(index..)
         {
             fade(vertices, alpha, dy);
+            for v in vertices { v.pos[0] += dx; }
         }
     });
 }

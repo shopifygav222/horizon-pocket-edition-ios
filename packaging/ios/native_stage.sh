@@ -104,6 +104,12 @@ anchor = '        draw.begin_stage(*last);'
 if text.count(anchor) != 1:
     sys.exit('The Shooting Star: AfterLevel geometry hook changed')
 path.write_text(text.replace(anchor, anchor + '\n        crate::game::shooting_star_mobile::draw(self, draw);'))
+world = path.parents[2] / 'game.rs'
+source = world.read_text()
+anchor = '            horizon_client::spans::time("tick_lan_packets", || self.tick_lan_packets());'
+if source.count(anchor) != 1:
+    sys.exit('The Shooting Star: world tick hook changed')
+world.write_text(source.replace(anchor, anchor + '\n            crate::game::shooting_star_mobile::tick(self);'))
 path = path.parents[1] / 'native_hooks/shared.rs'
 text = path.read_text()
 anchor = '        let posed = posed_camera(view, position, yaw, pitch);'

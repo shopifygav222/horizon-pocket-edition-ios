@@ -1,4 +1,4 @@
-// Visual-only iOS subset of Oxyg1/shooting-star-horizon 1b370ca, MIT.
+// iOS adaptation of Oxyg1/shooting-star-horizon 1b370ca, MIT.
 // Use the game's existing line buffer rather than desktop Java/GLSL post-processing.
 use std::cell::Cell;
 use std::time::Instant;
@@ -8,10 +8,11 @@ use starling_stellar::{skills::{self, Skill}, cutscenes::{self, Subject, Cutscen
 use std::cell::RefCell;
 
 thread_local! {
+    static MODE: Cell<u8> = const { Cell::new(0) };
     static FILM: RefCell<Option<(Cutscene, Subject)>> = const { RefCell::new(None) };
     static CASTS: Cell<[Option<Instant>; skills::SKILLS]> = const { Cell::new([None; skills::SKILLS]) };
     static NEXT: Cell<Option<Skill>> = const { Cell::new(None) };
-    static ACTIVE: Cell<Option<(Skill, Instant, [f64; 3])>> = const { Cell::new(None) };
+    static ACTIVE: Cell<Option<(Skill, i32, [f64; 3], u8)>> = const { Cell::new(None) };
 }
 
 pub(super) fn buttons(out: &mut Vec<String>) {
@@ -19,6 +20,7 @@ pub(super) fn buttons(out: &mut Vec<String>) {
         0 => s.title().to_owned(),
         secs => format!("{} ({secs}s)", s.title()),
     }));
+    out.push(["Impact: visuals only", "Impact: damage", "Impact: damage + break blocks"][MODE.get() as usize].into());
 }
 
 fn remaining(skill: Skill) -> u64 {
@@ -27,7 +29,12 @@ fn remaining(skill: Skill) -> u64 {
 }
 
 pub(super) fn queue(index: usize) {
-    NEXT.set(Skill::ALL.get(index).copied());
+    if index == skills::SKILLS {
+        MODE.set((MODE.get() + 1) % 3);
+        NEXT.set(None);
+    } else {
+        NEXT.set(Skill::ALL.get(index).copied());
+    }
 }
 
 pub(super) fn draw(game: &super::Game<'_>, draw: &mut WorldGeometry) {
@@ -50,10 +57,10 @@ pub(super) fn draw(game: &super::Game<'_>, draw: &mut WorldGeometry) {
         CASTS.set(casts);
         let subject = Subject { feet, target, forward: [-s, 0., c] };
         FILM.replace(Some((starling_stellar::film(skill, target), subject)));
-        ACTIVE.set(Some((skill, Instant::now(), target)));
+        ACTIVE.set(Some((skill, 0, target, MODE.get())));
     }
-    let Some((skill, start, [x,y,z])) = ACTIVE.get() else { return };
-    let ticks = start.elapsed().as_secs_f64() * 20.;
+    let Some((skill, age, [x,y,z], _)) = ACTIVE.get() else { return };
+    let ticks = f64::from(age);
     let t = ticks / f64::from(skill.duration());
     if t >= 1.0 {
         FILM.replace(None);
@@ -118,11 +125,11 @@ impl cutscenes::Ground for Terrain<'_, '_> {
 }
 
 pub(super) fn pose(game: &super::Game<'_>, pos: &mut [f64;3], yaw: &mut f32, pitch: &mut f32) {
-    let Some((_, start, _)) = ACTIVE.get() else { return };
+    let Some((_, age, _, _)) = ACTIVE.get() else { return };
     if !game.native_on("shooting_star") || !game.native_playing() { return; }
     FILM.with_borrow(|film| {
         let Some((film, subject)) = film else { return };
-        let t = start.elapsed().as_secs_f32() * 20.;
+        let t = age as f32;
         if film.finished(t) { return; }
         if let Some(shot) = film.pose(t, subject, &Terrain(game)) {
             let view = cutscenes::blend(*pos, *yaw, *pitch, &shot, film.weight(t, None));
@@ -133,7 +140,26 @@ pub(super) fn pose(game: &super::Game<'_>, pos: &mut [f64;3], yaw: &mut f32, pit
     });
 }
 
+pub(super) fn tick(game: &mut super::Game<'_>) {
+    let Some((skill, age, at, mode)) = ACTIVE.get() else { return };
+    if !game.native_on("shooting_star") || age >= skill.duration() {
+        ACTIVE.set(None);
+        FILM.replace(None);
+        return;
+    }
+    ACTIVE.set(Some((skill, age + 1, at, mode)));
+    // Never simulate authoritative damage on remote worlds or shared servers.
+    if mode == 0 || game.remote.is_some() || game.lan.is_some() { return; }
+    let Some((center, power)) = starling_stellar::impact(skill, age + 1, at) else { return };
+    use super::explosion::BlockInteraction;
+    let blocks = if mode == 2 { BlockInteraction::DestroyWithDecay } else { BlockInteraction::Keep };
+    if let Err(err) = game.server_explode(center, power, blocks, false) {
+        log::warn!("Shooting Star impact: {err}");
+    }
+}
+
 pub(super) fn clear() {
+    MODE.set(0);
     CASTS.set([None; skills::SKILLS]);
     NEXT.set(None);
     ACTIVE.set(None);
