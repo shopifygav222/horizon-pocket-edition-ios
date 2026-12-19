@@ -2230,8 +2230,6 @@ def _adapt_gliders(files):
     files['src/lib.rs'] = lib.encode()
     client = files['src/client.rs'].decode()
     client = client[:client.index('/// The own pilot swings')] + client[client.index('/// In first person the hands'):]
-    client = client.replace('let _ = sound.set_position(window, at);', '''// Older SDK: the wind loop has no position setter.
-            let _ = (sound, at);''')
     server = files['src/server.rs'].decode().replace('let _ = token.send_in_level(host, level, notice);', '''for peer in level.online_players(&*host).unwrap_or_default() {
         let _ = token.send(host, peer, notice);
     }''')

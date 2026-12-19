@@ -2129,6 +2129,12 @@ impl Audio {
     pub fn mod_sound_state(&self, id: InstanceId) -> mod_api::SoundState {
         self.engine.mod_sound_state(id)
     }
+    /// The tickable instance sends the new coordinates on its next channel update.
+    pub fn move_mod_sound(&mut self, id: InstanceId, at: [f64; 3]) {
+        if let Some(instance) = self.engine.instance_mut(id) && !instance.relative {
+            instance.position = at;
+        }
+    }
     /// A client mod's `SoundRef::stop`.
     pub fn stop_mod_sound(&mut self, id: InstanceId) {
         self.engine.stop_for_good(id, &mut self.backend);

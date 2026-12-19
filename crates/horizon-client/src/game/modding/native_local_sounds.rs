@@ -12,6 +12,7 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Change {
     Stop,
+    Position([f64; 3]),
     Fade { volume: f32, ticks: u32 },
 }
 impl Change {
@@ -19,6 +20,7 @@ impl Change {
     fn stops(self) -> bool {
         match self {
             Change::Stop => true,
+            Change::Position(_) => false,
             Change::Fade { volume, ticks } => ticks == 0 && volume <= 0.0,
         }
     }
@@ -92,6 +94,7 @@ impl Game<'_> {
             };
             match change {
                 Change::Stop => self.audio.stop_mod_sound(instance),
+                Change::Position(at) => self.audio.move_mod_sound(instance, at),
                 Change::Fade { volume, ticks } => {
                     self.audio.fade_mod_sound(instance, volume, ticks)
                 }
@@ -158,6 +161,9 @@ impl Game<'_> {
             return false;
         }
         self.change_mod_sound(sound, Change::Fade { volume, ticks })
+    }
+    pub(super) fn sound_set_position(&self, sound: SoundRef, at: [f64; 3]) -> bool {
+        at.into_iter().all(f64::is_finite) && self.change_mod_sound(sound, Change::Position(at))
     }
     fn change_mod_sound(&self, sound: SoundRef, change: Change) -> bool {
         match self.sound_state(sound) {
@@ -316,7 +322,9 @@ mod tests {
             let harp = "minecraft:block.note_block.harp";
             let bell = "minecraft:block.note_block.bell";
             let stopped = game.play_local_sound(&SoundPlay::ui(harp), 0).unwrap();
+            assert!(!game.sound_set_position(stopped, [f64::NAN; 3]));
             assert!(game.sound_stop(stopped));
+            assert!(!game.sound_set_position(stopped, [1.0; 3]));
             game.tick_sound_engine();
             assert!(
                 !game.audio.heard.contains_key(harp),
