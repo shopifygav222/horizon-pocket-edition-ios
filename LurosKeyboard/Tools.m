@@ -501,67 +501,11 @@ static void refresh(void){
     [(id)field setInputAccessoryView:row];
     if(field.inputAccessoryView==row)[field reloadInputViews];else placeFallback(row);
 }
-// Keep the application's own Copy menu and gesture recognizers intact.
-static char pressKey;
-@interface LVCTranslatePress:NSObject<UIGestureRecognizerDelegate>
-@property(nonatomic,weak) UIView *candidate;
-@property(nonatomic,weak) UIWindow *window;
-@property(nonatomic,strong) UIButton *badge;
-@property(nonatomic) NSUInteger epoch;
-@end
-@implementation LVCTranslatePress
--(BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)other{return YES;}
--(BOOL)gestureRecognizer:(UIGestureRecognizer*)g shouldReceiveTouch:(UITouch*)touch {
-    if(active||touch.window!=_window)return NO;
-    UIView *hit=touch.view;_candidate=nil;
-    for(UIView *v=hit;v;v=v.superview){
-        if([v isKindOfClass:UIButton.class]||[v isKindOfClass:UISlider.class])return NO;
-        if([v conformsToProtocol:@protocol(UITextInput)]){if(!eligible(v))return NO;_candidate=v;break;}
-    }
-    return YES;
-}
--(void)hideOnBackground:(NSNotification*)note{[self hide];}
--(void)hide{[_badge removeFromSuperview];_badge=nil;_epoch++;}
--(void)translate {
-    UIWindow *w=_window;UIView *v=_candidate;[self hide];
-    if(!w.isKeyWindow||active||(v&&!eligible(v)))return;
-    if([v.inputAccessoryView isKindOfClass:LVCKeyRow.class]){[(LVCKeyRow*)v.inputAccessoryView open:NO];return;}
-    UIViewController *vc=w.rootViewController;while(vc.presentedViewController)vc=vc.presentedViewController;
-    if(!vc||vc.isBeingDismissed||[vc isKindOfClass:UIAlertController.class])return;
-    LVCToolsSheet *sheet=[LVCToolsSheet new];sheet.target=(id)v;active=sheet;
-    // Capture the current selection only after the explicit Translate tap.
-    [sheet loadViewIfNeeded];
-    [vc presentViewController:sheet animated:YES completion:nil];
-}
--(void)pressed:(UILongPressGestureRecognizer*)g{
-    UIWindow *w=_window;if(g.state!=UIGestureRecognizerStateEnded||active||!w.isKeyWindow)return;
-    [self hide];CGPoint pt=[g locationInView:w];
-    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];_badge=b;
-    UIButtonConfiguration *cfg=UIButtonConfiguration.filledButtonConfiguration;cfg.title=@"Dịch";cfg.image=[UIImage systemImageNamed:@"globe"];cfg.imagePadding=6;cfg.cornerStyle=UIButtonConfigurationCornerStyleCapsule;b.configuration=cfg;
-    CGFloat bottom=MIN(w.bounds.size.height-w.safeAreaInsets.bottom,w.keyboardLayoutGuide.layoutFrame.origin.y);
-    if(bottom<100)bottom=w.bounds.size.height-w.safeAreaInsets.bottom;
-    CGFloat y=pt.y+75<bottom?pt.y+30:pt.y-124;
-    b.frame=CGRectMake(pt.x>w.bounds.size.width/2?12:w.bounds.size.width-112,MAX(w.safeAreaInsets.top+4,MIN(bottom-44,y)),100,42);
-    [b addTarget:self action:@selector(translate) forControlEvents:UIControlEventTouchUpInside];[w addSubview:b];
-    NSUInteger token=_epoch;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,8*NSEC_PER_SEC),dispatch_get_main_queue(),^{if(self.epoch==token)[self hide];});
-}
-@end
-static void installPress(UIWindow *w){
-    if(!w.isKeyWindow||w.windowLevel!=UIWindowLevelNormal||!w.rootViewController||objc_getAssociatedObject(w,&pressKey))return;
-    LVCTranslatePress *handler=[LVCTranslatePress new];handler.window=w;
-    UILongPressGestureRecognizer *g=[[UILongPressGestureRecognizer alloc]initWithTarget:handler action:@selector(pressed:)];
-    g.minimumPressDuration=.5;g.allowableMovement=18;g.delegate=handler;g.cancelsTouchesInView=NO;g.delaysTouchesEnded=NO;g.delaysTouchesBegan=NO;
-    objc_setAssociatedObject(w,&pressKey,handler,OBJC_ASSOCIATION_RETAIN_NONATOMIC);[w addGestureRecognizer:g];
-    [NSNotificationCenter.defaultCenter addObserver:handler selector:@selector(hideOnBackground:) name:UIApplicationWillResignActiveNotification object:nil];
-}
-
 __attribute__((constructor))static void startTools(void){dispatch_async(dispatch_get_main_queue(),^{
     NSBundle *bundle=NSBundle.mainBundle;
     if(![bundle.bundleURL.pathExtension isEqual:@"app"]||[bundle.bundleIdentifier hasPrefix:@"com.apple.springboard"]||[bundle.bundleIdentifier hasPrefix:@"com.apple.WebKit."])return;
     NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
     [nc addObserverForName:UIPasteboardChangedNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([NSUserDefaults.standardUserDefaults boolForKey:autoKey]&&n.object==UIPasteboard.generalPasteboard)captureCopy();}];
-    [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){installPress(n.object);}];
-    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class])installPress(((UIWindowScene*)scene).keyWindow);
     for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIKeyboardDidChangeFrameNotification,UIKeyboardDidShowNotification,UITextFieldTextDidBeginEditingNotification,UITextViewTextDidBeginEditingNotification]){
         [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){NSValue *rect=n.userInfo[UIKeyboardFrameEndUserInfoKey];if(rect)keyboardRect=rect.CGRectValue;dispatch_async(dispatch_get_main_queue(),^{refresh();});}];
     }
