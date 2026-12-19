@@ -110,7 +110,18 @@ impl Game<'_> {
         let Some(renderer) = &mut self.renderer else {
             return;
         };
-        let result = Pack::read(path).map_err(|e| vec![e]).and_then(|mut pack| {
+        let read = || {
+            #[cfg(target_os = "ios")]
+            {
+                let room = horizon_client::system_stats::available_now().map(|bytes| bytes >> 20);
+                log::info!("iOS shader before validation: {path:?} headroom={room:?} MiB");
+                if room.is_some_and(|mib| mib < 192) {
+                    return Err(vec![String::from("Low iOS memory before shader validation")]);
+                }
+            }
+            Pack::read(path).map_err(|e| vec![e])
+        };
+        let result = read().and_then(|mut pack| {
             // Eclipse uses an optional entity pass that this renderer cannot draw.
             // Keep vanilla entity shading and validate all remaining WGSL normally.
             if cfg!(target_os = "ios")
