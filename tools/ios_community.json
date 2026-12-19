@@ -22,5 +22,17 @@
     "commit": "f0b7e1866f0efa12c7609e98616e4324c8a47e4c",
     "size": 14357459,
     "sha256": "dcc7f4c972da0bd5584cea57cb719f095b4086f0e1f96c956248d911beeb3fd8"
+  },
+  "gliders@0.1.3": {
+    "repo": "OrangeRosee/gliders",
+    "commit": "a5bf30acbbef982c0663c7e6f2dfd1b5392b733c",
+    "size": 296218,
+    "sha256": "61bdefdce3cba662cb19720346aa85a8f9802ad415d103ef97ce54f1b19e7754"
+  },
+  "voicechat_client@0.4.0": {
+    "repo": "v1nx0/horizon-simple-voice-port",
+    "commit": "9b71dc7f4ab5e218e971c31dc8094a1ec88a3498",
+    "size": 470154,
+    "sha256": "9173aa72eddb1fbf933ae9deb05b47a8def2f689b27910077be829b3317d4095"
   }
 }

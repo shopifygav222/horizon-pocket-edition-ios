@@ -18,6 +18,15 @@ def check():
         # pinned sources, not just reduced fixtures for individual replacements.
         if adapt_for_ios(package) != package:
             missing.append(f'{key}: SDK adaptation is not idempotent')
+        if key.startswith('gliders@'):
+            if (b'mod horizon_pe_typed_payloads' not in package['src/lib.rs']
+                    or b'token.send(host, peer, notice)' not in package['src/server.rs']
+                    or b'host.set_local_player_velocity(next)' not in package['src/client.rs']):
+                missing.append(f'{key}: missing glide transport or movement adapter')
+        if key.startswith('voicechat_client@'):
+            hooks_src = package['src/horizon.rs']
+            if not all(item in hooks_src for item in (b'== "svc"', b'ios_menu && !onboarding', b'any || ios_menu')):
+                missing.append(f'{key}: touch command must open setup and normal menu')
         if key.startswith('iceandfire_rust@'):
             motion = package['src/lib.rs'].count(b'fn ios_player_motion(')
             if motion != 1:

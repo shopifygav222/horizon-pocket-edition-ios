@@ -2185,7 +2185,68 @@ def _adapt_musica(files: dict[str, bytes]) -> None:
     files['src/lib.rs'] = (src + _MUSICA_IOS).encode()
 
 
+def _adapt_gliders(files):
+    # Reuse the typed codec on Starling's older per-player transport. Keep
+    # vanilla player/armor rendering where the SDK lacks equipment masking.
+    lib = files['src/lib.rs'].decode()
+    if 'mod horizon_pe_typed_payloads' in lib:
+        return
+    lib = lib.replace('use mod_api::*;', 'use mod_api::*;\nuse mod_api::{ToClient, ToServer};', 1)
+    lib = lib[:lib.index('    fn render_player_pre(')] + lib[lib.index('    fn render_hand('):]
+    files['src/lib.rs'] = lib.encode()
+    client = files['src/client.rs'].decode()
+    client = client[:client.index('/// The own pilot swings')] + client[client.index('/// In first person the hands'):]
+    client = client.replace('let _ = sound.set_position(window, at);', '''// Older SDK: the wind loop has no position setter.
+            let _ = (sound, at);''')
+    server = files['src/server.rs'].decode().replace('let _ = token.send_in_level(host, level, notice);', '''for peer in level.online_players(&*host).unwrap_or_default() {
+        let _ = token.send(host, peer, notice);
+    }''')
+    for name, text in [('client', client), ('server', server)]:
+        files[f'src/{name}.rs'] = text.replace('            || entity.is_under_water(plain).unwrap_or(false)\n', '').encode()
+    render = files['src/render.rs'].decode()
+    for flag in ('true', 'false'):
+        render = render.replace('    if armor.glint {\n        draw.set_glint(' + flag + ');\n    }\n', '')
+    files['src/render.rs'] = render.encode()
+
+
+def _adapt_svc_client(files):
+    # /svc is local to the command hook; touch users need no V key.
+    h = files['src/horizon.rs'].decode()
+    if 'static IOS_MENU:' in h:
+        return
+    h = h.replace('        let Some(index) = event.command.strip_prefix(OPEN_RECORDING)', '''        if event.command.trim().trim_start_matches('/') == "svc" {
+            IOS_MENU.store(true, Relaxed);
+            return Flow::Cancel;
+        }
+        let Some(index) = event.command.strip_prefix(OPEN_RECORDING)''')
+    h += '\nstatic IOS_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);\n'
+    h = h.replace('let onboarding = !c.config(host).onboarding_finished;', '''let ios_menu = IOS_MENU.swap(false, Relaxed);
+            let onboarding = !c.config(host).onboarding_finished;''', 1)
+    h = h.replace('if any && c.ui.is_none()', 'if (any || ios_menu) && c.ui.is_none()')
+    h = h.replace('if !host.consume_click(MOD_ID, id) {\n                    continue;', '''if !(ios_menu && !onboarding && id == "voice_chat") && !host.consume_click(MOD_ID, id) {
+                    continue;''')
+    h = h.replace('host.show_action_bar(', 'host.chat_line(').replace(
+        'host.set_keybind(MOD_ID, "push_to_talk", &key, 0);',
+        'let _ = host.chat_line(mod_api::Text::literal(format!("Bind {key} in Controls → Push to Talk")));')
+    files['src/horizon.rs'] = h.encode()
+    ui = files['src/screen.rs'].decode().replace('let clipped = draw.push_clip(area).is_ok();', '')
+    ui = ui.replace('if clipped {\n            let _ = draw.pop_clip();\n        }', '')
+    ui = ui.replace('r[1] > area[1] + area[3] || r[1] + r[3] < area[1]',
+                    'r[1] + r[3] > area[1] + area[3] || r[1] < area[1]')
+    start = ui.index("            // Vanilla's scrolling text:")
+    ui = ui[:start] + '''            let mut visible = String::new();
+            for ch in row.label.chars() {
+                visible.push(ch);
+                if draw.text_width(&visible) > room { visible.pop(); break; }
+            }
+            draw.text(&visible, [text_x, text_y], WHITE, false);
+''' + ui[ui.index('        } else {\n            draw.text(&row.label', start):]
+    files['src/screen.rs'] = ui.encode()
+
+
 ADAPTERS = {
+    ("gliders", "0.1.3"): _adapt_gliders,
+    ("voicechat_client", "0.4.0"): _adapt_svc_client,
     ("musica", "1.16.0"): _adapt_musica,
     ("building_generator", "0.8.0"): _adapt_building_generator,
     ("cpm_horizon", "0.4.1"): _adapt_cpm,

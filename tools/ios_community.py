@@ -21,6 +21,8 @@ def source(key, members):
 def sdk_files(key, members):
     files = source(key, members)
     prefix = 'cpm_horizon/' if key.startswith('cpm_horizon@') else ''
+    if key.startswith('voicechat_client@'):
+        prefix = 'client/'
     package = {}
     for path, data in files.items():
         if not path.startswith(prefix):
