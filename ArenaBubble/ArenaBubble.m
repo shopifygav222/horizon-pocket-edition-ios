@@ -132,6 +132,7 @@ static BOOL ABArena(NSURL *url) {
     }
     UIButton *tab=[UIButton buttonWithType:UIButtonTypeSystem];[tab setTitle:@"Nhắn ở thẻ Reynard đang mở" forState:UIControlStateNormal];
     [tab addAction:[UIAction actionWithHandler:^(UIAction *a){[self collapse];[[self presenter] dismissViewControllerAnimated:YES completion:nil];}] forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:tab];
+    UIButton *more=[UIButton buttonWithType:UIButtonTypeSystem];[more setTitle:@"⚙ Cài đặt" forState:0];[more addAction:[UIAction actionWithHandler:^(UIAction *a){[[self presenter] dismissViewControllerAnimated:YES completion:^{[self settings];}];}] forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:more];
     sheet.sheetPresentationController.prefersGrabberVisible=YES;
     sheet.sheetPresentationController.detents=@[UISheetPresentationControllerDetent.mediumDetent,UISheetPresentationControllerDetent.largeDetent];
     [[self presenter] presentViewController:sheet animated:YES completion:nil];
@@ -139,10 +140,11 @@ static BOOL ABArena(NSURL *url) {
 - (void)settings {
     [self active];
     NSUserDefaults *p=NSUserDefaults.standardUserDefaults;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Arena Bubble 0.3" message:@"Giữ bong bóng để kéo chỉnh • Tự đóng sau 5 phút không dùng" preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Arena Bubble 0.4" message:@"Giữ bong bóng để kéo chỉnh • Tự đóng sau 5 phút không dùng" preferredStyle:UIAlertControllerStyleActionSheet];
     void (^add)(NSString *,dispatch_block_t)=^(NSString *label,dispatch_block_t action){
         [a addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *v){action();[self styleBubble];}]];
     };
+    add(@"WebView cũ (thử nghiệm)",^{[self expand];});
     add(@"Kích thước, độ mờ và cảm ứng",^{[self sliders];});
     add([p boolForKey:@"ABSquare"]?@"Đổi thành hình tròn":@"Đổi thành hình vuông",^{[p setBool:![p boolForKey:@"ABSquare"] forKey:@"ABSquare"];});
     add(@"Chọn ảnh nền bong bóng",^{[self chooseImage];});
@@ -208,11 +210,11 @@ static BOOL ABArena(NSURL *url) {
     _bar=[[UIStackView alloc] initWithArrangedSubviews:@[
         [self button:@"gearshape" label:@"Cài đặt" action:@selector(settings)],
         [self button:@"arrow.clockwise" label:@"Tải lại" action:@selector(reloadPage)],
-        [self button:@"safari" label:@"Mở trong thẻ Reynard" action:@selector(openTab)],
+        [self button:@"globe" label:@"Mở trong thẻ Reynard" action:@selector(openTab)],
         [self button:@"minus" label:@"Thu gọn" action:@selector(collapse)],
         [self button:@"xmark" label:@"Đóng và giải phóng bộ nhớ" action:@selector(discard)]]];
     _bar.distribution=UIStackViewDistributionFillEqually; [_panel addSubview:_bar];
-    _head=[self button:@"bubble.left.and.bubble.right.fill" label:@"Mở Arena.ai" action:@selector(expand)];
+    _head=[self button:@"bubble.left.and.bubble.right.fill" label:@"Mở Arena.ai" action:@selector(openTab)];
     [_head setImage:nil forState:UIControlStateNormal];
     [_head setTitle:@"arena.ai" forState:UIControlStateNormal];
     _head.titleLabel.font=[UIFont boldSystemFontOfSize:12];_head.titleLabel.adjustsFontSizeToFitWidth=YES;
@@ -299,7 +301,7 @@ static BOOL ABArena(NSURL *url) {
     NSURLComponents *c=[NSURLComponents componentsWithString:@"reynard://open"];
     c.queryItems=@[[NSURLQueryItem queryItemWithName:@"url" value:ABArena(_web.URL)?_web.URL.absoluteString:ABHome]];
     [UIApplication.sharedApplication openURL:c.URL options:@{} completionHandler:^(BOOL ok){
-        if(ok) [self discard]; else self.title.text=@"Không mở được";
+        if(ok) [self collapse]; else { [self note:@"Reynard từ chối liên kết"]; UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Mở trong Reynard" message:@"Dán https://arena.ai/ vào thanh địa chỉ Reynard." preferredStyle:UIAlertControllerStyleAlert];[a addAction:[UIAlertAction actionWithTitle:@"Sao chép" style:UIAlertActionStyleDefault handler:^(UIAlertAction *v){UIPasteboard.generalPasteboard.string=ABHome;}]];[a addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];[self show:a]; }
     }];
 }
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)a decisionHandler:(void (^)(WKNavigationActionPolicy))reply {
