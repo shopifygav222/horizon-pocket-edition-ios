@@ -24,6 +24,7 @@ static NSURL *store(void){
 #import <sqlite3.h>
 #import "Languages.h"
 #import "Arena.h"
+static NSString *const arenaURL=@"https://api.arena.ai/v1/chat/completions";
 static NSString *const autoKey=@"vn.lvc38.autoSave";
 static NSString *const savedNote=@"vn.lvc38.didSave";
 static NSInteger lastChange=-1;
@@ -270,14 +271,14 @@ static void closeDock(UIView *field);
 }
 -(void)configureAI {
     NSDictionary *profile=lvcProfile();
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Arena AI" message:@"Nhập URL HTTPS đầy đủ của Chat Completions và mã model. Chỉ dùng trong ứng dụng tin cậy. Khoá lưu riêng cho ứng dụng này." preferredStyle:UIAlertControllerStyleAlert];
-    for(NSString *field in @[@"url",@"model",@"key"]){
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Arena AI" message:@"api.arena.ai · Chỉ cần nhập API key. Mỗi lần gửi có thể tính phí. Chỉ dùng trong ứng dụng tin cậy." preferredStyle:UIAlertControllerStyleAlert];
+    for(NSString *field in @[@"model",@"key"]){
         [alert addTextFieldWithConfigurationHandler:^(UITextField *f){
             f.autocapitalizationType=UITextAutocapitalizationTypeNone;
             f.autocorrectionType=UITextAutocorrectionTypeNo;
             f.secureTextEntry=[field isEqualToString:@"key"];
-            f.placeholder=f.secureTextEntry?@"API key":[field isEqualToString:@"url"]?@"https://…/v1/chat/completions":@"Model ID";
-            if(!f.secureTextEntry)f.text=profile[field];
+            f.placeholder=f.secureTextEntry?@"Arena API key":@"Model ID";
+            if(!f.secureTextEntry)f.text=profile[@"model"]?:@"arena-auto";
         }];
     }
     __weak UIAlertController *form=alert;
@@ -289,12 +290,12 @@ static void closeDock(UIView *field);
     [alert addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
         NSArray<UITextField*> *fields=form.textFields;
         NSCharacterSet *ws=NSCharacterSet.whitespaceAndNewlineCharacterSet;
-        NSString *url=[fields[0].text stringByTrimmingCharactersInSet:ws];
-        NSString *model=[fields[1].text stringByTrimmingCharactersInSet:ws];
-        NSString *key=[fields[2].text stringByTrimmingCharactersInSet:ws];
-        NSURL *u=[NSURL URLWithString:url];
-        if(![u.scheme.lowercaseString isEqualToString:@"https"]||!u.host.length||u.user||u.password||u.query||u.fragment||!model.length||!key.length||[key rangeOfCharacterFromSet:ws].location!=NSNotFound){
-            self->status.text=@"Kiểm tra URL HTTPS, mã model và khoá mới.";return;
+        NSString *url=arenaURL;
+        NSString *model=[fields[0].text stringByTrimmingCharactersInSet:ws];
+        NSString *key=[fields[1].text stringByTrimmingCharactersInSet:ws];
+        if(!model.length)model=@"arena-auto";
+        if(!key.length||[key rangeOfCharacterFromSet:ws].location!=NSNotFound){
+            self->status.text=@"Nhập Arena API key hợp lệ.";return;
         }
         [self textViewDidChange:self->source];
         self->status.text=lvcSaveProfile(@{@"url":url,@"model":model,@"key":key})?@"Đã lưu trong Keychain. Bấm Gửi để hỏi AI.":@"Không thể lưu vào Keychain của ứng dụng.";
@@ -303,11 +304,11 @@ static void closeDock(UIView *field);
 }
 -(void)askAI {
     NSDictionary *profile=lvcProfile();
-    if(!profile){[self configureAI];return;}
+    if(![profile[@"url"] isEqual:arenaURL]){[self configureAI];return;}
     NSString *prompt=source.text;
     if(!prompt.length||prompt.length>12000){status.text=@"Nhập từ 1 đến 12.000 ký tự.";return;}
     [self textViewDidChange:source];[source resignFirstResponder];
-    NSURL *url=[NSURL URLWithString:profile[@"url"]];
+    NSURL *url=[NSURL URLWithString:arenaURL];
     if(![url.scheme.lowercaseString isEqualToString:@"https"]||!url.host.length)return;
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];
     request.HTTPMethod=@"POST";
@@ -328,7 +329,7 @@ static void closeDock(UIView *field);
         dispatch_async(dispatch_get_main_queue(),^{
             LVCToolsSheet *k=weak;if(!k||ticket!=k->generation)return;
             k->output.text=ok?content:@"";k->copyButton.enabled=ok;k->insert.enabled=ok&&eligible(k.target);
-            k->status.text=ok?@"Kiểm tra câu trả lời trước khi chèn.":error?@"Lỗi kết nối.":code==401?@"Khoá bị từ chối.":code==429?@"Đã chạm hạn mức.":[NSString stringWithFormat:@"HTTP %ld · Kiểm tra URL, model và định dạng Chat Completions.",(long)code];
+            k->status.text=ok?@"Kiểm tra câu trả lời trước khi chèn.":error?@"Lỗi kết nối.":code==401?@"Khoá bị từ chối.":code==402?@"Kiểm tra số dư Arena.":code==429?@"Quá nhiều yêu cầu. Thử lại sau.":[NSString stringWithFormat:@"HTTP %ld · Kiểm tra URL, model và định dạng Chat Completions.",(long)code];
         });
     }];[task resume];
 }
