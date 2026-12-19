@@ -111,8 +111,7 @@ impl Game<'_> {
             return;
         };
         let read = || {
-            #[cfg(target_os = "ios")]
-            {
+            if cfg!(target_os = "ios") {
                 let room = horizon_client::system_stats::available_now().map(|bytes| bytes >> 20);
                 log::info!("iOS shader before validation: {path:?} headroom={room:?} MiB");
                 if room.is_some_and(|mib| mib < 192) {
@@ -177,8 +176,7 @@ impl Game<'_> {
                     }
                 }
             }
-            #[cfg(target_os = "ios")]
-            {
+            if cfg!(target_os = "ios") {
                 let room = horizon_client::system_stats::available_now().map(|bytes| bytes >> 20);
                 log::info!("iOS shader before GPU: {} {} headroom={room:?} MiB", pack.manifest.id, pack.manifest.version);
                 if room.is_some_and(|mib| mib < 192) {
@@ -219,8 +217,14 @@ impl Game<'_> {
                 }
             }
             Err(problems) => {
-                #[cfg(target_os = "ios")]
-                if path.file_name() == Some(std::ffi::OsStr::new(&self.settings.horizon.shader_pack)) {
+                if cfg!(target_os = "ios")
+                    && super::shader_packs::dev_pack().is_none()
+                    && !self.settings.horizon.shader_pack.is_empty()
+                    && (path.file_name() == Some(std::ffi::OsStr::new(&self.settings.horizon.shader_pack))
+                        || horizon_client::shader_pack_list::resolve(
+                            &Self::shader_packs_dir(), &self.settings.horizon.shader_pack,
+                        ).1 == path)
+                {
                     self.settings.horizon.shader_pack.clear();
                     self.settings.save(&Self::options_path());
                 }

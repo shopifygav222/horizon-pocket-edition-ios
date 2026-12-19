@@ -44,7 +44,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/staged/staged-source.tar.gz" -C "$RUNNER_TEMP/integration"
           cd "$RUNNER_TEMP/integration"
           python3 tools/ios_native_sdk.py add packaging/ios/registry/index.json "$RUNNER_TEMP/catalog" $(python3 -c 'import json; print(*json.load(open("tools/ios_community.json")))')
-      - name: Type-check iPhone mod crates without building an IPA
+      - name: Type-check integrated iPhone game and mod crates without building an IPA
         run: |
           set -o pipefail
           cd "$RUNNER_TEMP/integration"

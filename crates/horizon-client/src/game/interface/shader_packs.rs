@@ -200,6 +200,13 @@ pub(super) fn picks_material_pack(settings: &horizon_client::settings::Settings)
     } else {
         horizon_client::shader_pack_list::resolve(&dir, picked).1
     };
+    // A native pack can request its maps after validation. Never allocate the
+    // extra atlases at startup for a rejected or post-only pack.
+    #[cfg(target_os = "ios")]
+    if horizon_shader_api::package::is_pack(&path) || picked.starts_with("horizon:") {
+        return outcome(&path).flatten().is_some()
+            && horizon_shader_api::Pack::read_manifest(&path).is_ok_and(|m| m.material.is_some());
+    }
     path.file_name()
         .is_none_or(|f| !active_pack(&f.to_string_lossy(), &settings.mods).is_empty())
 }
@@ -483,7 +490,11 @@ impl Game<'_> {
         {
             return PackInputs::default();
         }
-        if !horizon_client::sprites::labpbr_maps() && !compact_materials(&self.settings) {
+        let is_native = (dev_pack().is_none() && selected.starts_with("horizon:"))
+            || horizon_shader_api::package::is_pack(&path);
+        // tick_native_shader_pack requests maps only after a successful material pipeline.
+        if !(cfg!(target_os = "ios") && is_native)
+            && !horizon_client::sprites::labpbr_maps() && !compact_materials(&self.settings) {
             horizon_client::sprites::set_labpbr_maps(true);
             self.reload_packs();
             return PackInputs::default();
@@ -496,9 +507,7 @@ impl Game<'_> {
             Dim::Nether => -1,
             Dim::End => 1,
         };
-        if (dev_pack().is_none() && selected.starts_with("horizon:"))
-            || horizon_shader_api::package::is_pack(&path)
-        {
+        if is_native {
             // One of Horizon's own packs (game/modding/native_shaders.rs).
             self.tick_native_shader_pack(&path);
         } else if let Some(renderer) = &mut self.renderer
