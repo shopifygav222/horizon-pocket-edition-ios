@@ -21,6 +21,7 @@ pub(super) fn buttons(out: &mut Vec<String>) {
         secs => format!("{} ({secs}s)", s.title()),
     }));
     out.push(["Impact: visuals only", "Impact: damage", "Impact: damage + break blocks"][MODE.get() as usize].into());
+    out.push("Cancel skill and pending impacts".into());
 }
 
 fn remaining(skill: Skill) -> u64 {
@@ -29,7 +30,11 @@ fn remaining(skill: Skill) -> u64 {
 }
 
 pub(super) fn queue(index: usize) {
-    if index == skills::SKILLS {
+    if index == skills::SKILLS + 1 {
+        NEXT.set(None);
+        FILM.replace(None);
+        ACTIVE.set(None);
+    } else if index == skills::SKILLS {
         MODE.set((MODE.get() + 1) % 3);
         NEXT.set(None);
     } else {
@@ -60,7 +65,7 @@ pub(super) fn draw(game: &super::Game<'_>, draw: &mut WorldGeometry) {
         ACTIVE.set(Some((skill, 0, target, MODE.get())));
     }
     let Some((skill, age, [x,y,z], _)) = ACTIVE.get() else { return };
-    let ticks = f64::from(age);
+    let ticks = f64::from(age) + game.frame_world_partial_tick().clamp(0., 1.);
     let t = ticks / f64::from(skill.duration());
     if t >= 1.0 {
         FILM.replace(None);
@@ -89,6 +94,21 @@ pub(super) fn draw(game: &super::Game<'_>, draw: &mut WorldGeometry) {
             if progress == 0. { break; }
             let (from, to) = (star(a), star(b));
             line(from, std::array::from_fn(|i| from[i] + progress * (to[i] - from[i])));
+        }
+        return;
+    }
+    // The four concentric waves are visual, not 64 additional explosions.
+    if skill == Skill::Tesseract && ticks >= f64::from(skills::tess_wave_tick(0)) {
+        for i in 0..8 {
+            for j in 0..8 {
+                let since = ticks - f64::from(skills::tess_wave_tick(skills::tess_ring(i,j)));
+                if since < 0. { continue; }
+                let lift = f64::from(skills::tess_lift(0, i, j, 1.)) * 0.04;
+                let h = lift * (since / 24.).clamp(0., 1.);
+                let a = x + (f64::from(i) - 3.5) * 1.5;
+                let b = z + (f64::from(j) - 3.5) * 1.5;
+                line([a,y+h,b], [a,y+h+1.,b]);
+            }
         }
         return;
     }
@@ -129,7 +149,7 @@ pub(super) fn pose(game: &super::Game<'_>, pos: &mut [f64;3], yaw: &mut f32, pit
     if !game.native_on("shooting_star") || !game.native_playing() { return; }
     FILM.with_borrow(|film| {
         let Some((film, subject)) = film else { return };
-        let t = age as f32;
+        let t = age as f32 + game.frame_world_partial_tick().clamp(0., 1.) as f32;
         if film.finished(t) { return; }
         if let Some(shot) = film.pose(t, subject, &Terrain(game)) {
             let view = cutscenes::blend(*pos, *yaw, *pitch, &shot, film.weight(t, None));
