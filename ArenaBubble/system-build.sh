@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 pkg=$work/package
+umask 022
 loc=Library/MobileSubstrate/DynamicLibraries
 cc=Library/ControlCenter/Bundles/ArenaControl.bundle
 mkdir -p "$pkg/$loc" "$pkg/$cc" "$pkg/DEBIAN"
@@ -16,7 +17,7 @@ PY
 compile(){
   local out=$1;shift
   xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=16.3 -fobjc-arc -Os -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics "$@" System.m -o "$pkg/$out"
-  xcrun lipo -verify_arch arm64e "$pkg/$out"
+  xcrun lipo "$pkg/$out" -verify_arch arm64e
   codesign --force --sign - --timestamp=none "$pkg/$out"
   codesign --verify "$pkg/$out"
 }

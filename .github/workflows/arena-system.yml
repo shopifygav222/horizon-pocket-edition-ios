@@ -14,7 +14,8 @@ jobs:
         with:
           sparse-checkout: ArenaBubble
       - run: brew install dpkg
-      - run: bash ArenaBubble/system-build.sh
+      - run: |
+          bash -x ArenaBubble/system-build.sh > build.log 2>&1 || { tail -35 build.log | while read -r line; do echo "::error::$line"; done; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: ArenaSystem-RootHide
