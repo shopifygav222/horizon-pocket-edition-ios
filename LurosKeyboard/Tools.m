@@ -52,7 +52,7 @@ static void refresh(void);
 }
 -(UIButton*)button:(NSString*)label icon:(NSString*)icon action:(SEL)action {
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *cfg=UIButtonConfiguration.tintedButtonConfiguration;
-    if(_docked){cfg.buttonSize=UIButtonConfigurationSizeSmall;cfg.contentInsets=NSDirectionalEdgeInsetsMake(1,3,1,3);cfg.baseForegroundColor=UIColor.labelColor;}
+    if(_docked){cfg=UIButtonConfiguration.plainButtonConfiguration;cfg.buttonSize=UIButtonConfigurationSizeSmall;cfg.contentInsets=NSDirectionalEdgeInsetsMake(1,3,1,3);cfg.baseForegroundColor=UIColor.labelColor;}
     cfg.title=label;cfg.image=[UIImage systemImageNamed:icon];cfg.imagePadding=5;cfg.cornerStyle=UIButtonConfigurationCornerStyleMedium;b.configuration=cfg;
     b.titleLabel.adjustsFontSizeToFitWidth=YES;if(action)[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return b;
 }
@@ -67,19 +67,23 @@ static void refresh(void);
     if(_clips)[self buildClips];else [self buildTranslation];
     UIStackView *top=(id)stack.arrangedSubviews.firstObject;
     if(!top){[stack addArrangedSubview:close];[stack addArrangedSubview:status];return;}
-    [top addArrangedSubview:close];[top.heightAnchor constraintEqualToConstant:34].active=YES;
-    [close.widthAnchor constraintEqualToConstant:40].active=YES;
+    [top addArrangedSubview:close];[top.heightAnchor constraintEqualToConstant:36].active=YES;
+    [close.widthAnchor constraintEqualToConstant:34].active=YES;top.spacing=1;
     if(_clips){
         UIStackView *actions=(id)stack.arrangedSubviews[1];[actions removeFromSuperview];[search removeFromSuperview];
         for(UIButton *b in actions.arrangedSubviews.copy){[b removeFromSuperview];UIButtonConfiguration *cfg=b.configuration;b.accessibilityLabel=cfg.title;cfg.title=nil;b.configuration=cfg;[top insertArrangedSubview:b atIndex:0];[b.widthAnchor constraintEqualToConstant:37].active=YES;}
-        table.keyboardDismissMode=UIScrollViewKeyboardDismissModeNone;table.rowHeight=40;
+        table.keyboardDismissMode=UIScrollViewKeyboardDismissModeNone;table.rowHeight=38;table.backgroundColor=UIColor.clearColor;
     }else{
-        [source removeFromSuperview];output.selectable=NO;output.textContainerInset=UIEdgeInsetsMake(4,5,4,5);output.font=[UIFont systemFontOfSize:15];
-        UIStackView *actions=(id)stack.arrangedSubviews.lastObject;
-        [actions insertArrangedSubview:[self button:@"Dán" icon:@"doc.on.clipboard" action:@selector(readCopied)] atIndex:0];
+        [source removeFromSuperview];output.selectable=NO;output.textContainerInset=UIEdgeInsetsMake(4,5,4,5);output.font=[UIFont systemFontOfSize:15];output.backgroundColor=UIColor.clearColor;
+        UIStackView *actions=(id)stack.arrangedSubviews.lastObject;[actions removeFromSuperview];
+        UIButton *paste=[self button:@"" icon:@"doc.on.clipboard" action:@selector(readCopied)];paste.accessibilityLabel=@"Dán";
+        NSArray *buttons=[@[paste] arrayByAddingObjectsFromArray:actions.arrangedSubviews.copy];
+        for(UIButton *b in buttons){[b removeFromSuperview];UIButtonConfiguration *cfg=b.configuration;if(cfg.title.length)b.accessibilityLabel=cfg.title;cfg.title=nil;b.configuration=cfg;[top insertArrangedSubview:b atIndex:top.arrangedSubviews.count-1];[b.widthAnchor constraintEqualToConstant:35].active=YES;}
+        for(UIButton *b in @[from,to]){UIButtonConfiguration *cfg=b.configuration;cfg.image=nil;b.configuration=cfg;}
         [self draftChanged];
     }
-    [stack addArrangedSubview:status];[status.heightAnchor constraintEqualToConstant:15].active=YES;
+    [stack addArrangedSubview:status];[status.heightAnchor constraintEqualToConstant:14].active=YES;
+
 }
 -(void)draftChanged {
     if(_clips||!eligible(_target)||![_target conformsToProtocol:@protocol(UITextInput)])return;
@@ -208,7 +212,7 @@ static void refresh(void);
 -(NSInteger)tableView:(UITableView*)t numberOfRowsInSection:(NSInteger)s{return filtered.count;}
 -(UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)p {
     UITableViewCell *cell=[t dequeueReusableCellWithIdentifier:@"clip"]?:[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"clip"];
-    NSDictionary *i=filtered[p.row];cell.textLabel.text=i[@"text"];cell.textLabel.numberOfLines=_docked?1:3;cell.imageView.image=[UIImage systemImageNamed:[i[@"pin"]boolValue]?@"pin.fill":@"doc.on.clipboard"];cell.detailTextLabel.text=[NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:[i[@"time"]doubleValue]] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];return cell;
+    NSDictionary *i=filtered[p.row];if(_docked)cell.backgroundColor=UIColor.clearColor;cell.textLabel.text=i[@"text"];cell.textLabel.numberOfLines=_docked?1:3;cell.imageView.image=[UIImage systemImageNamed:[i[@"pin"]boolValue]?@"pin.fill":@"doc.on.clipboard"];cell.detailTextLabel.text=_docked?nil:[NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:[i[@"time"]doubleValue]] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];return cell;
 }
 -(void)tableView:(UITableView*)t didSelectRowAtIndexPath:(NSIndexPath*)p{NSString *text=filtered[p.row][@"text"];if(!_target){UIPasteboard.generalPasteboard.string=text;status.text=@"Đã chép. Đóng bảng rồi chọn Dán.";return;}[self paste:text];}
 -(UISwipeActionsConfiguration*)tableView:(UITableView*)t trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath*)p {
@@ -248,7 +252,7 @@ static void refresh(void);
             UIAction *a=[UIAction actionWithTitle:names()[n] image:nil identifier:nil handler:^(UIAction *x){LVCToolsSheet *k=weak;if(!k)return;if(n==(left?k->dst:k->src)){if(!k->src){k->src=n;k->dst=n==1?2:1;[k menus];}else [k swap];return;}if(left)k->src=n;else k->dst=n;[k menus];}];
             if(n==index)a.state=UIMenuElementStateOn;[actions addObject:a];
         }
-        UIButtonConfiguration *cfg=b.configuration;cfg.title=_docked?(index?[languages()[index] uppercaseString]:@"Tự động"):names()[index];b.configuration=cfg;b.menu=[UIMenu menuWithChildren:actions];b.showsMenuAsPrimaryAction=YES;
+        UIButtonConfiguration *cfg=b.configuration;cfg.title=_docked?(index?[languages()[index] uppercaseString]:@"Auto"):names()[index];b.configuration=cfg;b.menu=[UIMenu menuWithChildren:actions];b.showsMenuAsPrimaryAction=YES;
     }
     [self textViewDidChange:source];
 }
@@ -257,7 +261,7 @@ static void refresh(void);
 -(void)copyResult{UIPasteboard.generalPasteboard.string=output.text;status.text=@"Đã sao chép bản dịch.";}
 -(void)textViewDidChange:(UITextView*)v {
     [task cancel];generation++;output.text=@"";insert.enabled=copyButton.enabled=NO;
-    if(_docked){output.text=source.text.length?source.text:@"Gõ vào ô chat hoặc bấm Dán";status.text=@"Dịch gửi nội dung xem trước tới Google · Chèn thay phần đã dịch";return;}
+    if(_docked){output.text=source.text.length?source.text:@"Gõ vào ô chat hoặc bấm Dán";status.text=@"🌐 Dịch qua Google · ↓ Chèn bản dịch";return;}
     status.text=[NSString stringWithFormat:@"%lu/1500 byte · Bấm Dịch sẽ gửi ô trên đến Google Dịch. Không nhập thông tin riêng tư.",(unsigned long)[source.text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]];
 }
 -(void)send {
@@ -291,10 +295,38 @@ static void refresh(void);
 @property(nonatomic,strong) UITextChecker *checker;
 @end
 @implementation LVCKeyRow
+-(void)theme {
+    NSInteger mode=[NSUserDefaults.standardUserDefaults integerForKey:@"vn.lvc38.theme"];
+    self.overrideUserInterfaceStyle=mode==1?UIUserInterfaceStyleLight:mode==2?UIUserInterfaceStyleDark:_field.keyboardAppearance==UIKeyboardAppearanceDark?UIUserInterfaceStyleDark:_field.keyboardAppearance==UIKeyboardAppearanceLight?UIUserInterfaceStyleLight:UIUserInterfaceStyleUnspecified;
+    self.backgroundColor=mode==2?UIColor.blackColor:mode==1?UIColor.whiteColor:UIColor.clearColor;
+}
+-(UIMenu*)utilities {
+    __weak typeof(self) weak=self;NSMutableArray *actions=[NSMutableArray array];
+    NSArray *titles=@[@"Chọn tất cả",@"Sao chép phần chọn",@"Sang trái",@"Sang phải",@"Ẩn bàn phím"];
+    NSArray *symbols=@[@"selection.pin.in.out",@"doc.on.doc",@"arrow.left",@"arrow.right",@"keyboard.chevron.compact.down"];
+    for(int i=0;i<5;i++){
+        [actions addObject:[UIAction actionWithTitle:titles[i] image:[UIImage systemImageNamed:symbols[i]] identifier:nil handler:^(UIAction *a){
+            UIView *v=weak.field;if(!eligible(v)||!v.isFirstResponder)return;
+            if(i==4){[v resignFirstResponder];return;}
+            if(![v conformsToProtocol:@protocol(UITextInput)])return;
+            id<UITextInput> f=(id)v;UITextRange *r=f.selectedTextRange;if(!r||f.markedTextRange)return;
+            if(!i)f.selectedTextRange=[f textRangeFromPosition:f.beginningOfDocument toPosition:f.endOfDocument];
+            else if(i==1){if(!r.empty)UIPasteboard.generalPasteboard.string=[f textInRange:r];}
+            else {UITextPosition *p=i==2?r.start:r.end;if(r.empty)p=[f positionFromPosition:p offset:i==2?-1:1];if(p)f.selectedTextRange=[f textRangeFromPosition:p toPosition:p];}
+            [weak predict];
+        }]];
+    }
+    NSMutableArray *colors=[NSMutableArray array];for(int i=0;i<3;i++){
+        UIAction *a=[UIAction actionWithTitle:@[@"Theo bàn phím",@"Trắng",@"OLED đen"][i] image:nil identifier:nil handler:^(UIAction *a){[NSUserDefaults.standardUserDefaults setInteger:i forKey:@"vn.lvc38.theme"];[weak theme];}];
+        if([NSUserDefaults.standardUserDefaults integerForKey:@"vn.lvc38.theme"]==i)a.state=UIMenuElementStateOn;[colors addObject:a];
+    }
+    [actions addObject:[UIMenu menuWithTitle:@"Màu thanh phím" image:[UIImage systemImageNamed:@"paintpalette"] identifier:nil options:UIMenuOptionsSingleSelection children:colors]];
+    return [UIMenu menuWithChildren:actions];
+}
 -(void)open:(BOOL)clips {
     UIView<UIKeyInput> *field=_field;if(!field.isFirstResponder||!eligible(field))return;
-    LVCKeyRow *row=[[LVCKeyRow alloc]initWithFrame:CGRectMake(0,0,self.bounds.size.width,136) inputViewStyle:UIInputViewStyleKeyboard];
-    row.autoresizingMask=UIViewAutoresizingFlexibleWidth;row.field=field;
+    LVCKeyRow *row=[[LVCKeyRow alloc]initWithFrame:CGRectMake(0,0,self.bounds.size.width,clips?128:94) inputViewStyle:UIInputViewStyleKeyboard];
+    row.autoresizingMask=UIViewAutoresizingFlexibleWidth;row.field=field;[row theme];
     LVCToolsSheet *panel=[LVCToolsSheet new];panel.docked=YES;panel.clips=clips;panel.target=field;row.panel=panel;
     panel.view.frame=row.bounds;panel.view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[row addSubview:panel.view];
     [(id)field setInputAccessoryView:row];[field reloadInputViews];
@@ -334,7 +366,7 @@ static void refresh(void){
     __weak UIView<UIKeyInput> *field=(id)current;
     if(!field.window||!field.isFirstResponder)return;
     LVCKeyRow *row=[[LVCKeyRow alloc]initWithFrame:CGRectMake(0,0,field.window.bounds.size.width,38) inputViewStyle:UIInputViewStyleKeyboard];
-    row.field=field;row.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    row.field=field;[row theme];row.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     UIStackView *icons=[[UIStackView alloc]initWithFrame:row.bounds];icons.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[row addSubview:icons];
     __weak LVCKeyRow *weak=row;NSMutableArray *words=[NSMutableArray array];
     for(int i=0;i<5;i++){
@@ -343,8 +375,10 @@ static void refresh(void){
         [b.widthAnchor constraintEqualToConstant:46].active=YES;
         [b setImage:[UIImage systemImageNamed:i==0?@"character.book.closed":i==3?@"doc.on.clipboard":@"keyboard.chevron.compact.down"] forState:0];
         b.accessibilityLabel=i==0?@"Dịch":i==3?@"Bộ nhớ tạm":@"Ẩn bàn phím";
-        [b addAction:[UIAction actionWithHandler:^(UIAction *a){if(i==4)[field resignFirstResponder];else [weak open:i==3];}] forControlEvents:UIControlEventTouchUpInside];
+        if(i==4){b.accessibilityLabel=@"Tiện ích";[b setImage:[UIImage systemImageNamed:@"ellipsis.circle"] forState:0];b.menu=[row utilities];b.showsMenuAsPrimaryAction=YES;continue;}
+        [b addAction:[UIAction actionWithHandler:^(UIAction *a){[weak open:i==3];}] forControlEvents:UIControlEventTouchUpInside];
     }
+    UIView *divider=[[UIView alloc]initWithFrame:CGRectMake(0,9,0.5,20)];divider.backgroundColor=UIColor.separatorColor;divider.userInteractionEnabled=NO;[words[1] addSubview:divider];
     row.words=words;[row.words.firstObject.widthAnchor constraintEqualToAnchor:row.words.lastObject.widthAnchor].active=YES;
     [(id)field setInputAccessoryView:row];[field reloadInputViews];[row predict];
 }
