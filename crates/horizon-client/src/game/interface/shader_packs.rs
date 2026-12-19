@@ -284,6 +284,15 @@ impl AutoProfile {
     }
 }
 
+fn eclipse_wave_defaults(name: &str) -> &'static [(&'static str, &'static str)] {
+    if !name.to_ascii_lowercase().starts_with("eclipse-horizon-fidelity-") {
+        return &[];
+    }
+    // Full interaction, but a local low-resolution simulation at 30 Hz on phones.
+    &[("WATER_INTERACTION", "2"), ("WATER_SIM_DISTANCE", "2"),
+      ("WATER_SIM_SCALE", "0"), ("WATER_SIM_FRAMERATE", "30")]
+}
+
 /// The pack's option values: the chosen `profile` (`LOW`), then what the player chose on the
 /// Shader Options page, which Auto's limits leave alone, then `HORIZON_SHADER_OPTIONS` lists
 /// values over it (`shadowDistance=64.0 SHADOW_QUALITY=0 !BLOOM`).
@@ -319,6 +328,15 @@ fn picked_values(
         ] {
             if !chosen.contains_key(option) {
                 values.cap(option, limit);
+            }
+        }
+        // Auto may select POTATO or VERY_LOW, which disable the player's wake.
+        // Only use values declared by this pack. Manual overrides are applied below.
+        if cfg!(target_os = "ios") {
+            for &(key, value) in eclipse_wave_defaults(name) {
+                if options.get(key).is_some_and(|o| o.values.iter().any(|v| v == value)) {
+                    values.set(key, value);
+                }
             }
         }
     } else if !profile.is_empty() {
