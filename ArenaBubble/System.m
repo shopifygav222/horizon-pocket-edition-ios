@@ -42,6 +42,10 @@ static UIButton *head;
 @interface NSObject (LVCHostAPI)
 + (id)sharedInstance;
 - (id)scenes;
+- (id)sceneWithIdentifier:(NSString *)identifier;
+- (void)enumerateScenesWithBlock:(void (^)(id))block;
+- (id)uiPresentationManager;
+- (id)createPresenterWithIdentifier:(NSString *)identifier;
 - (id)allScenes;
 - (id)applicationWithBundleIdentifier:(NSString *)bid;
 - (id)mainScene;
@@ -74,8 +78,9 @@ static NSString *const requester=@"vn.lvc38.arenasystem";
     CGRect r=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
     f.size.width=MIN(r.size.width,MAX(210,f.size.width));f.size.height=MIN(r.size.height,MAX(240,f.size.height));
     f.origin.x=MAX(r.origin.x,MIN(f.origin.x,CGRectGetMaxX(r)-f.size.width));f.origin.y=MAX(r.origin.y,MIN(f.origin.y,CGRectGetMaxY(r)-f.size.height));
+    if(!_host){f.size.height=100;f.size.width=MIN(290,r.size.width);_grip.hidden=YES;}
     _panel.frame=f;_bar.frame=CGRectMake(0,0,f.size.width,40);_grip.frame=CGRectMake(f.size.width-44,f.size.height-44,44,44);
-    _status.frame=CGRectInset(_panel.bounds,18,50);
+    _status.frame=CGRectMake(16,40,f.size.width-32,48);
     CGSize s=UIScreen.mainScreen.bounds.size;
     CGFloat scale=MIN(f.size.width/s.width,(f.size.height-40)/s.height);
     _host.bounds=(CGRect){CGPointZero,s};_host.transform=CGAffineTransformMakeScale(scale,scale);_host.center=CGPointMake(f.size.width/2,20+f.size.height/2);
@@ -84,21 +89,24 @@ static NSString *const requester=@"vn.lvc38.arenasystem";
     CGPoint d=[g translationInView:self.view];[g setTranslation:CGPointZero inView:self.view];CGRect f=_panel.frame;
     if(g.view==_grip){f.size.width+=d.x;f.size.height+=d.y;}else f=CGRectOffset(f,d.x,d.y);
     [self fit:f];[self touchPanel];
-    if(g.state==UIGestureRecognizerStateEnded)[NSUserDefaults.standardUserDefaults setObject:NSStringFromCGRect(_panel.frame) forKey:@"LVCPane"];
+    if(_host&&g.state==UIGestureRecognizerStateEnded)[NSUserDefaults.standardUserDefaults setObject:NSStringFromCGRect(_panel.frame) forKey:@"LVCPane8"];
 }
 - (void)openPanel {
     if(_panel)return;
-    head.hidden=YES;_panel=[UIView new];_panel.backgroundColor=[UIColor colorWithWhite:0.09 alpha:1];_panel.layer.cornerRadius=18;_panel.clipsToBounds=YES;[self.view addSubview:_panel];
-    _status=[UILabel new];_status.numberOfLines=0;_status.textColor=UIColor.whiteColor;_status.textAlignment=NSTextAlignmentCenter;_status.text=@"A01 · Không tìm thấy cửa sổ Reynard.";[_panel addSubview:_status];
-    UIButton *minus=[UIButton buttonWithType:UIButtonTypeSystem];[minus setImage:[UIImage systemImageNamed:@"minus.circle.fill"] forState:0];[minus addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
+    head.hidden=YES;_panel=[UIView new];_panel.backgroundColor=UIColor.clearColor;_panel.layer.cornerRadius=22;_panel.clipsToBounds=YES;[self.view addSubview:_panel];
+    UIVisualEffectView *glass=[[UIVisualEffectView alloc]initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial]];
+    glass.frame=_panel.bounds;glass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;glass.userInteractionEnabled=NO;[_panel addSubview:glass];
+    _panel.tintColor=UIColor.labelColor;
+    _status=[UILabel new];_status.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];_status.numberOfLines=0;_status.textColor=UIColor.secondaryLabelColor;_status.textAlignment=NSTextAlignmentCenter;_status.text=@"A01 · Không tìm thấy cửa sổ Reynard.";[_panel addSubview:_status];
+    UIButton *minus=[UIButton buttonWithType:UIButtonTypeSystem];[minus setImage:[UIImage systemImageNamed:@"minus"] forState:0];[minus addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
     _panel.layer.cornerCurve=kCACornerCurveContinuous;_panel.layer.borderColor=[UIColor colorWithWhite:1 alpha:.18].CGColor;_panel.layer.borderWidth=.5;
     UIButton *retry=[UIButton buttonWithType:UIButtonTypeSystem];[retry setImage:[UIImage systemImageNamed:@"arrow.clockwise"] forState:0];
     __weak typeof(self) weak=self;
     [retry addAction:[UIAction actionWithHandler:^(UIAction *a){[weak closePanel];[weak openPanel];}] forControlEvents:UIControlEventTouchUpInside];
     [retry.widthAnchor constraintEqualToConstant:44].active=YES;
-    UILabel *title=[UILabel new];title.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];title.text=@"    arena.ai";title.textColor=UIColor.whiteColor;
+    UILabel *title=[UILabel new];title.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];title.text=@"    Arena  ·  Reynard";title.textColor=UIColor.labelColor;
     _bar=[[UIStackView alloc]initWithArrangedSubviews:@[title,retry,minus]];[_panel addSubview:_bar];[minus.widthAnchor constraintEqualToConstant:48].active=YES;
-    _grip=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"arrow.down.right"]];_grip.contentMode=UIViewContentModeCenter;_grip.userInteractionEnabled=YES;_grip.backgroundColor=[UIColor colorWithWhite:0 alpha:.5];_grip.tintColor=UIColor.whiteColor;_grip.layer.cornerRadius=22;[_panel addSubview:_grip];
+    _grip=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"arrow.down.right" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightBold]]];_grip.contentMode=UIViewContentModeCenter;_grip.userInteractionEnabled=YES;_grip.backgroundColor=UIColor.clearColor;_grip.tintColor=UIColor.secondaryLabelColor;_grip.layer.cornerRadius=22;[_panel addSubview:_grip];
     for(UIView *v in @[_bar,_grip])[v addGestureRecognizer:[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(movePanel:)]];
     [self touchPanel];
     @try {
@@ -111,18 +119,33 @@ static NSString *const requester=@"vn.lvc38.arenasystem";
         id controller=[ac respondsToSelector:@selector(sharedInstance)]?[ac sharedInstance]:nil;
         id app=[controller respondsToSelector:@selector(applicationWithBundleIdentifier:)]?[controller applicationWithBundleIdentifier:@"com.minh-ton.Reynard"]:nil;
         id primary=[app respondsToSelector:@selector(mainScene)]?[app mainScene]:nil;
-        if(primary)scenes=@[primary];
-        if(!app&&!primary)_status.text=@"A02 · Không nhận diện được ID Reynard.";
-        for(id scene in scenes){
-            id process=[scene respondsToSelector:@selector(clientProcess)]?[scene clientProcess]:nil;
-            if(scene!=primary && (![process respondsToSelector:@selector(bundleIdentifier)]||![[process bundleIdentifier] isEqual:@"com.minh-ton.Reynard"]))continue;
-            _status.text=@"Không có context host tương thích. Không mở toàn màn hình.";
-            if([scene respondsToSelector:@selector(createScenePresenterWithIdentity:)]){
-                _presenter=[scene createScenePresenterWithIdentity:requester];
+        NSMutableOrderedSet *matches=[NSMutableOrderedSet orderedSet];
+        NSString *bid=@"com.minh-ton.Reynard";
+        NSString *prefix=[NSString stringWithFormat:@"sceneID:%@-",bid];
+        if(primary)[matches addObject:primary];
+        if([m respondsToSelector:@selector(sceneWithIdentifier:)]){
+            id direct=[m sceneWithIdentifier:[prefix stringByAppendingString:@"default"]];
+            if(direct)[matches addObject:direct];
+        }
+        void (^consider)(id)=^(id candidate){
+            id process=[candidate respondsToSelector:@selector(clientProcess)]?[candidate clientProcess]:nil;
+            NSString *identifier=[candidate respondsToSelector:@selector(identifier)]?[candidate identifier]:nil;
+            if(([process respondsToSelector:@selector(bundleIdentifier)]&&[[process bundleIdentifier] isEqual:bid])||([identifier isKindOfClass:NSString.class]&&[identifier hasPrefix:prefix]))[matches addObject:candidate];
+        };
+        for(id candidate in scenes)consider(candidate);
+        if([m respondsToSelector:@selector(enumerateScenesWithBlock:)])[m enumerateScenesWithBlock:consider];
+        if(!matches.count)_status.text=!m?@"S01 · FrontBoard không khả dụng":!app?@"S02 · Không nhận diện được Reynard":@"S03 · Chưa ghép được cửa sổ Reynard";
+        for(id scene in matches){
+            _status.text=@"S04 · Đã thấy Reynard, chưa gắn được màn hình";
+            id pm=[scene respondsToSelector:@selector(uiPresentationManager)]?[scene uiPresentationManager]:nil;
+            if([pm respondsToSelector:@selector(createPresenterWithIdentifier:)])_presenter=[pm createPresenterWithIdentifier:requester];
+            if(!_presenter&&[scene respondsToSelector:@selector(createScenePresenterWithIdentity:)])_presenter=[scene createScenePresenterWithIdentity:requester];
+            if(_presenter){
                 if([_presenter respondsToSelector:@selector(activate)]&&[_presenter respondsToSelector:@selector(presentationView)]){
                     [_presenter activate];UIView *content=[_presenter presentationView];
                     if([content isKindOfClass:UIView.class]){_host=content;[_panel insertSubview:content belowSubview:_bar];_status.hidden=YES;break;}
                 }
+                if([_presenter respondsToSelector:@selector(invalidate)])[_presenter invalidate];_presenter=nil;
             }
             id h=[scene respondsToSelector:@selector(contextHostManager)]?[scene contextHostManager]:nil;
             if(![h respondsToSelector:@selector(hostViewForRequester:enableAndOrderFront:)]||![h respondsToSelector:@selector(disableHostingForRequester:)])continue;
@@ -130,8 +153,12 @@ static NSString *const requester=@"vn.lvc38.arenasystem";
             if([v isKindOfClass:UIView.class]){_host=v;[_panel insertSubview:v belowSubview:_bar];_status.hidden=YES;}break;
         }
     } @catch(NSException *e){_status.text=[NSString stringWithFormat:@"Reynard: %@",e.name];}
-    NSString *saved=[NSUserDefaults.standardUserDefaults stringForKey:@"LVCPane"];
-    [self fit:saved?CGRectFromString(saved):CGRectMake(18,95,300,560)];
+    NSString *saved=[NSUserDefaults.standardUserDefaults stringForKey:@"LVCPane8"];
+    CGRect target=saved?CGRectFromString(saved):CGRectMake(18,95,320,675);
+    if(!_host)target=CGRectMake(head.center.x>self.view.bounds.size.width/2?self.view.bounds.size.width-302:12,head.center.y-50,290,100);
+    [self fit:target];
+    _panel.alpha=0;_panel.transform=CGAffineTransformMakeScale(.92,.92);
+    [UIView animateWithDuration:.2 animations:^{self.panel.alpha=1;self.panel.transform=CGAffineTransformIdentity;}];
 }
 
 - (void)drag:(UIPanGestureRecognizer *)g {
@@ -152,8 +179,9 @@ static NSString *const requester=@"vn.lvc38.arenasystem";
 }
 - (void)viewDidLoad {
     [super viewDidLoad];NSUserDefaults *p=NSUserDefaults.standardUserDefaults;CGFloat d=[p floatForKey:@"LVCDiameter"]?:56;
-    head=[UIButton buttonWithType:UIButtonTypeCustom];head.frame=CGRectMake(self.view.bounds.size.width-d-8,150,d,d);head.alpha=[p floatForKey:@"LVCOpacity"]?:1;head.layer.cornerRadius=d/2;head.backgroundColor=UIColor.systemRedColor;
-    [head setTitle:@"arena.ai" forState:0];head.titleLabel.font=[UIFont boldSystemFontOfSize:12];head.titleLabel.adjustsFontSizeToFitWidth=YES;
+    head=[UIButton buttonWithType:UIButtonTypeCustom];head.frame=CGRectMake(self.view.bounds.size.width-d-8,150,d,d);head.alpha=[p floatForKey:@"LVCOpacity"]?:1;head.layer.cornerRadius=d/2;head.backgroundColor=UIColor.labelColor;head.tintColor=UIColor.systemBackgroundColor;
+    head.layer.shadowOpacity=.22;head.layer.shadowRadius=8;head.layer.shadowOffset=CGSizeMake(0,3);
+    head.accessibilityLabel=@"Arena.ai";[head setImage:[UIImage systemImageNamed:@"bubble.left.and.bubble.right.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22]] forState:0];head.titleLabel.font=[UIFont boldSystemFontOfSize:12];head.titleLabel.adjustsFontSizeToFitWidth=YES;
     [head addGestureRecognizer:[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(drag:)]];
     [head addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(hold:)]];
     [head addAction:[UIAction actionWithHandler:^(UIAction *a){
