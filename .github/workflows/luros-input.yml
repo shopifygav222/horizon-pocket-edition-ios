@@ -18,5 +18,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Luros-Universal
-          path: LurosKeyboard/LurosInput_0.12.deb
+          path: LurosKeyboard/LurosInput_0.13.deb
           if-no-files-found: error

@@ -33,6 +33,7 @@ static NSInteger lastChange=-1;
 @end
 static __weak LVCToolsSheet *active;
 static void refresh(void);
+static void closeDock(UIView *field);
 @implementation LVCToolsSheet {
     UIStackView *stack;
     UITextView *source,*output;
@@ -111,7 +112,7 @@ static void refresh(void);
     if(_clips)[self buildClips];else [self buildTranslation];
     [stack addArrangedSubview:status];
 }
--(void)close{if(_docked){[(id)_target setInputAccessoryView:nil];refresh();return;}[self dismissViewControllerAnimated:YES completion:nil];}
+-(void)close{if(_docked){closeDock(_target);return;}[self dismissViewControllerAnimated:YES completion:nil];}
 -(void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];[task cancel];generation++;if(active==self){active=nil;dispatch_async(dispatch_get_main_queue(),^{if(self.target.isFirstResponder)refresh();});}}
 -(void)paste:(NSString*)value {
     UIView<UIKeyInput> *field=_target;
@@ -335,6 +336,27 @@ static void applyAppearance(UIView<UIKeyInput> *f,NSInteger mode){
 @property(nonatomic,strong) LVCToolsSheet *panel;
 @property(nonatomic,weak) UIView<UIKeyInput> *field;
 @end
+static LVCKeyRow *fallback;
+static CGRect keyboardRect;
+static void clearFallback(void){[fallback removeFromSuperview];fallback=nil;}
+static void closeDock(UIView *field){
+    if(fallback.field==field)clearFallback();
+    else if([field.inputAccessoryView isKindOfClass:LVCKeyRow.class]&&[field respondsToSelector:@selector(setInputAccessoryView:)])[(id)field setInputAccessoryView:nil];
+    refresh();
+}
+static void placeFallback(LVCKeyRow *row){
+    UIView *field=row.field;UIWindow *window=field.window;
+    CGRect kb=CGRectIntersection(window.bounds,[window convertRect:keyboardRect fromCoordinateSpace:window.screen.coordinateSpace]);
+    if(!window||CGRectIsEmpty(kb)||kb.size.height<80){clearFallback();return;}
+    CGFloat bottom=kb.origin.y;
+    CGRect editor=[field convertRect:field.bounds toView:window];
+    if(editor.size.height<130&&editor.origin.y<bottom&&CGRectGetMaxY(editor)>bottom-row.bounds.size.height-12)bottom=editor.origin.y-4;
+    CGFloat y=bottom-row.bounds.size.height;
+    if(y<window.safeAreaInsets.top){clearFallback();return;}
+    if(fallback!=row){clearFallback();fallback=row;[window addSubview:row];}
+    row.frame=CGRectMake(0,y,window.bounds.size.width,row.bounds.size.height);
+    if(row.backgroundColor==UIColor.clearColor)row.backgroundColor=UIColor.secondarySystemBackgroundColor;
+}
 @implementation LVCKeyRow
 -(void)theme {
     NSInteger mode=[NSUserDefaults.standardUserDefaults integerForKey:@"vn.lvc38.theme"];
@@ -347,6 +369,7 @@ static void applyAppearance(UIView<UIKeyInput> *f,NSInteger mode){
     row.autoresizingMask=UIViewAutoresizingFlexibleWidth;row.field=field;[row theme];
     LVCToolsSheet *panel=[LVCToolsSheet new];panel.docked=YES;panel.clips=clips;panel.target=field;row.panel=panel;
     panel.view.frame=row.bounds;panel.view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[row addSubview:panel.view];
+    if(self==fallback){placeFallback(row);return;}
     [(id)field setInputAccessoryView:row];[field reloadInputViews];
 }
 -(void)tool:(UIButton*)button {
@@ -374,7 +397,10 @@ static void applyAppearance(UIView<UIKeyInput> *f,NSInteger mode){
 static void refresh(void){
     if(active||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     current=nil;[UIApplication.sharedApplication sendAction:@selector(lvc38_currentInput:) to:nil from:nil forEvent:nil];
-    if(![current isKindOfClass:UIView.class]||![current respondsToSelector:@selector(setInputAccessoryView:)]||current.inputAccessoryView||!eligible(current))return;
+    if(![current isKindOfClass:UIView.class]||!eligible(current)||[current.inputAccessoryView isKindOfClass:LVCKeyRow.class]){clearFallback();return;}
+    BOOL useFallback=current.inputAccessoryView!=nil||![current respondsToSelector:@selector(setInputAccessoryView:)];
+    if(useFallback&&fallback.field==current){placeFallback(fallback);return;}
+    clearFallback();
     __weak UIView<UIKeyInput> *field=(id)current;
     if(!field.window||!field.isFirstResponder)return;
     LVCKeyRow *row=[[LVCKeyRow alloc]initWithFrame:CGRectMake(0,0,field.window.bounds.size.width,38) inputViewStyle:UIInputViewStyleKeyboard];
@@ -390,7 +416,9 @@ static void refresh(void){
         [b setImage:[UIImage systemImageNamed:symbols[i] withConfiguration:cfg]?:[UIImage systemImageNamed:@"textformat"] forState:0];
         [b addTarget:row action:@selector(tool:) forControlEvents:UIControlEventTouchUpInside];[icons addArrangedSubview:b];
     }
-    [(id)field setInputAccessoryView:row];[field reloadInputViews];
+    if(useFallback){placeFallback(row);return;}
+    [(id)field setInputAccessoryView:row];
+    if(field.inputAccessoryView==row)[field reloadInputViews];else placeFallback(row);
 }
 // Keep the application's own Copy menu and gesture recognizers intact.
 static char pressKey;
@@ -448,23 +476,26 @@ static void installPress(UIWindow *w){
 
 __attribute__((constructor))static void startTools(void){dispatch_async(dispatch_get_main_queue(),^{
     NSBundle *bundle=NSBundle.mainBundle;
-    if(![bundle.bundleURL.pathExtension isEqual:@"app"]||[bundle.bundleIdentifier hasPrefix:@"com.apple.springboard"]||[bundle.bundleIdentifier containsString:@"Keyboard"]||[bundle.bundleIdentifier containsString:@"WebKit"])return;
+    if(![bundle.bundleURL.pathExtension isEqual:@"app"]||[bundle.bundleIdentifier hasPrefix:@"com.apple.springboard"]||[bundle.bundleIdentifier hasPrefix:@"com.apple.WebKit."])return;
     NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
     [nc addObserverForName:UIPasteboardChangedNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){if([NSUserDefaults.standardUserDefaults boolForKey:autoKey]&&n.object==UIPasteboard.generalPasteboard)captureCopy();}];
     [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){installPress(n.object);}];
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class])installPress(((UIWindowScene*)scene).keyWindow);
     for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIKeyboardDidChangeFrameNotification,UIKeyboardDidShowNotification,UITextFieldTextDidBeginEditingNotification,UITextViewTextDidBeginEditingNotification]){
-        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){dispatch_async(dispatch_get_main_queue(),^{refresh();});}];
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){NSValue *rect=n.userInfo[UIKeyboardFrameEndUserInfoKey];if(rect)keyboardRect=rect.CGRectValue;dispatch_async(dispatch_get_main_queue(),^{refresh();});}];
+    }
+    for(NSString *name in @[UIKeyboardWillHideNotification,UIApplicationWillResignActiveNotification]){
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){keyboardRect=CGRectZero;clearFallback();}];
     }
     for(NSString *name in @[UITextFieldTextDidChangeNotification,UITextViewTextDidChangeNotification]){
         [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
-            UIResponder *f=n.object;if(![f isKindOfClass:UIView.class]||![f.inputAccessoryView isKindOfClass:LVCKeyRow.class])return;
+            UIResponder *f=n.object;if(fallback.field==f){[fallback.panel draftChanged];return;}if(![f isKindOfClass:UIView.class]||![f.inputAccessoryView isKindOfClass:LVCKeyRow.class])return;
             LVCKeyRow *row=(id)f.inputAccessoryView;if(row.panel)[row.panel draftChanged];
         }];
     }
     for(NSString *name in @[UITextFieldTextDidEndEditingNotification,UITextViewTextDidEndEditingNotification]){
         [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
-            UIResponder *f=n.object;NSNumber *original=objc_getAssociatedObject(f,&appearanceKey);if(original&&[f respondsToSelector:@selector(setKeyboardAppearance:)]){[(id)f setKeyboardAppearance:original.integerValue];objc_setAssociatedObject(f,&appearanceKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+            UIResponder *f=n.object;if(fallback.field==f)clearFallback();NSNumber *original=objc_getAssociatedObject(f,&appearanceKey);if(original&&[f respondsToSelector:@selector(setKeyboardAppearance:)]){[(id)f setKeyboardAppearance:original.integerValue];objc_setAssociatedObject(f,&appearanceKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
             if([f isKindOfClass:UIView.class]&&[f.inputAccessoryView isKindOfClass:LVCKeyRow.class])[(id)f setInputAccessoryView:nil];
         }];
     }
