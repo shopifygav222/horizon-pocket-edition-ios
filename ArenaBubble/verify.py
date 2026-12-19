@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib, plistlib, struct, subprocess, tempfile
 
-package = next(Path(__file__).parent.glob('ArenaBubble_0.2.0_iphoneos-arm64e.deb'))
+package = next(Path(__file__).parent.glob('ArenaBubble_0.3.0_iphoneos-arm64e.deb'))
 assert subprocess.check_output(['dpkg-deb','-f',package,'Architecture']).strip()==b'iphoneos-arm64e'
 with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['dpkg-deb','-x',package,tmp],check=True)

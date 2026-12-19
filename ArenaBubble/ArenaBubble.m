@@ -104,23 +104,46 @@ static BOOL ABArena(NSURL *url) {
     NSUserDefaults *p=NSUserDefaults.standardUserDefaults;
     CGFloat d=[p floatForKey:@"ABSize"];
     _head.bounds=CGRectMake(0,0,d,d);_head.layer.cornerRadius=[p boolForKey:@"ABSquare"]?10:d/2;
+    _head.titleLabel.font=[UIFont boldSystemFontOfSize:d*0.21];
     _head.alpha=[p floatForKey:@"ABAlpha"];
     _wall.frame=_head.bounds;_wall.layer.cornerRadius=_head.layer.cornerRadius;
     _badge.frame=CGRectMake(d-12,0,13,13);
     [self setNeedsLayout];
 }
+- (void)quick:(UILongPressGestureRecognizer *)g {
+    if(g.state==UIGestureRecognizerStateBegan)[self sliders];
+}
+- (void)adjust:(UISlider *)slider {
+    [NSUserDefaults.standardUserDefaults setFloat:slider.value forKey:slider.accessibilityIdentifier];
+    [self styleBubble];
+}
+- (void)sliders {
+    UIViewController *sheet=[UIViewController new];
+    sheet.view.backgroundColor=UIColor.secondarySystemBackgroundColor;
+    UIStackView *stack=[UIStackView new];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=6;
+    stack.translatesAutoresizingMaskIntoConstraints=NO;[sheet.view addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[[stack.topAnchor constraintEqualToAnchor:sheet.view.safeAreaLayoutGuide.topAnchor constant:24],[stack.leftAnchor constraintEqualToAnchor:sheet.view.leftAnchor constant:24],[stack.rightAnchor constraintEqualToAnchor:sheet.view.rightAnchor constant:-24]]];
+    for(NSArray *row in @[@[@"ABSize",@"Kích thước bong bóng",@"circle",@44,@88],@[@"ABAlpha",@"Độ hiện",@"sun.max",@0.2,@1],@[@"ABScale",@"Cửa sổ chat",@"rectangle.expand.vertical",@0.65,@1],@[@"ABSpeed",@"Độ nhạy kéo",@"hand.draw",@0.5,@2]]){
+        UILabel *label=[UILabel new];label.text=row[1];
+        UIStackView *header=[[UIStackView alloc] initWithArrangedSubviews:@[[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:row[2]] ?: [UIImage systemImageNamed:@"rectangle"]],label]];
+        header.spacing=10;header.alignment=UIStackViewAlignmentCenter;[stack addArrangedSubview:header];
+        UISlider *s=[UISlider new];s.minimumValue=[row[3] floatValue];s.maximumValue=[row[4] floatValue];s.accessibilityIdentifier=row[0];s.accessibilityLabel=row[1];s.value=[NSUserDefaults.standardUserDefaults floatForKey:row[0]];
+        [s addTarget:self action:@selector(adjust:) forControlEvents:UIControlEventValueChanged];[stack addArrangedSubview:s];
+    }
+    UIButton *tab=[UIButton buttonWithType:UIButtonTypeSystem];[tab setTitle:@"Nhắn ở thẻ Reynard đang mở" forState:UIControlStateNormal];
+    [tab addAction:[UIAction actionWithHandler:^(UIAction *a){[self collapse];[[self presenter] dismissViewControllerAnimated:YES completion:nil];}] forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:tab];
+    sheet.sheetPresentationController.prefersGrabberVisible=YES;
+    sheet.sheetPresentationController.detents=@[UISheetPresentationControllerDetent.mediumDetent,UISheetPresentationControllerDetent.largeDetent];
+    [[self presenter] presentViewController:sheet animated:YES completion:nil];
+}
 - (void)settings {
     [self active];
     NSUserDefaults *p=NSUserDefaults.standardUserDefaults;
-    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Arena Bubble 0.2" message:@"Chạm để đổi mức • Tự đóng sau 5 phút không dùng" preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Arena Bubble 0.3" message:@"Giữ bong bóng để kéo chỉnh • Tự đóng sau 5 phút không dùng" preferredStyle:UIAlertControllerStyleActionSheet];
     void (^add)(NSString *,dispatch_block_t)=^(NSString *label,dispatch_block_t action){
         [a addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *v){action();[self styleBubble];}]];
     };
-    for(NSArray *entry in @[@[@"ABAlpha",@"Độ hiện bong bóng",@[@1,@0.75,@0.5,@0.3]],@[@"ABSize",@"Kích thước nút (pt)",@[@52,@60,@68,@44]],@[@"ABScale",@"Tỷ lệ cửa sổ",@[@1,@0.9,@0.8]],@[@"ABSpeed",@"Độ nhạy kéo",@[@1,@1.25,@1.5,@0.75]]]){
-        NSString *key=entry[0];NSArray *values=entry[2];NSNumber *cur=[p objectForKey:key];
-        NSNumber *next=values[([values indexOfObject:cur]+1)%values.count];
-        add([NSString stringWithFormat:@"%@: %@ → %@",entry[1],cur,next],^{[p setObject:next forKey:key];});
-    }
+    add(@"Kích thước, độ mờ và cảm ứng",^{[self sliders];});
     add([p boolForKey:@"ABSquare"]?@"Đổi thành hình tròn":@"Đổi thành hình vuông",^{[p setBool:![p boolForKey:@"ABSquare"] forKey:@"ABSquare"];});
     add(@"Chọn ảnh nền bong bóng",^{[self chooseImage];});
     if(_wall.image)add(@"Xoá ảnh nền",^{self.wall.image=nil;[p removeObjectForKey:@"ABImage"];});
@@ -190,6 +213,10 @@ static BOOL ABArena(NSURL *url) {
         [self button:@"xmark" label:@"Đóng và giải phóng bộ nhớ" action:@selector(discard)]]];
     _bar.distribution=UIStackViewDistributionFillEqually; [_panel addSubview:_bar];
     _head=[self button:@"bubble.left.and.bubble.right.fill" label:@"Mở Arena.ai" action:@selector(expand)];
+    [_head setImage:nil forState:UIControlStateNormal];
+    [_head setTitle:@"arena.ai" forState:UIControlStateNormal];
+    _head.titleLabel.font=[UIFont boldSystemFontOfSize:12];_head.titleLabel.adjustsFontSizeToFitWidth=YES;
+    [_head addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(quick:)]];
     _head.bounds=CGRectMake(0,0,52,52); _head.layer.cornerRadius=26;
     _head.backgroundColor=[UIColor colorWithRed:0.87 green:0.12 blue:0.2 alpha:1];
     _head.layer.shadowOpacity=0.36; _head.layer.shadowRadius=6; _head.layer.shadowOffset=CGSizeMake(0,3);
