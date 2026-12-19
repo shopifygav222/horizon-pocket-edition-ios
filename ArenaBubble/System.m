@@ -3,7 +3,10 @@
 #define Toggle "vn.lvc38.arena.toggle"
 #define State "vn.lvc38.arena.state"
 #ifdef MODULE
-@interface LVCArenaControl : UIViewController
+@protocol CCUIContentModule <NSObject>
+- (UIViewController *)contentViewController;
+@end
+@interface LVCArenaControl : UIViewController <CCUIContentModule>
 @end
 @implementation LVCArenaControl
 - (UIViewController *)contentViewController {return self;}
@@ -20,6 +23,10 @@
 @interface LVCArenaWindow:UIWindow
 @end
 @implementation LVCArenaWindow
+- (void)sendEvent:(UIEvent *)event {
+    if(event.allTouches.anyObject.phase==UITouchPhaseBegan && [self.rootViewController respondsToSelector:NSSelectorFromString(@"touchPanel")]) [self.rootViewController performSelector:@selector(touchPanel)];
+    [super sendEvent:event];
+}
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
     UIView *v=[super hitTest:p withEvent:e];return v==self||v==self.rootViewController.view?nil:v;
 }
@@ -27,8 +34,78 @@
 static LVCArenaWindow *overlay;
 static UIButton *head;
 @interface LVCArenaHost:UIViewController
+@property(nonatomic,strong) UIView *panel,*host,*grip,*bar;
+@property(nonatomic,strong) UILabel *status;
+@property(nonatomic,strong) id manager;
+@property(nonatomic,strong) NSTimer *idle;
 @end
+@interface NSObject (LVCHostAPI)
++ (id)sharedInstance;
+- (id)scenes;
+- (id)clientProcess;
+- (NSString *)bundleIdentifier;
+- (id)contextHostManager;
+- (void)enableHostingForRequester:(NSString *)name orderFront:(BOOL)front;
+- (UIView *)hostViewForRequester:(NSString *)name enableAndOrderFront:(BOOL)front;
+- (void)disableHostingForRequester:(NSString *)name;
+- (BOOL)isUILocked;
+@end
+static NSString *const requester=@"vn.lvc38.arenasystem";
 @implementation LVCArenaHost
+- (void)closePanel {
+    [_idle invalidate];_idle=nil;
+    [_host removeFromSuperview];_host=nil;
+    @try { [_manager disableHostingForRequester:requester]; } @catch(NSException *e){ NSLog(@"Arena: release %@",e.name); }
+    _manager=nil;[_panel removeFromSuperview];_panel=nil;_bar=nil;_grip=nil;_status=nil;head.hidden=NO;
+}
+- (void)touchPanel {
+    [_idle invalidate];__weak typeof(self) weak=self;
+    _idle=[NSTimer scheduledTimerWithTimeInterval:300 repeats:NO block:^(NSTimer *t){[weak closePanel];}];
+}
+- (void)fit:(CGRect)f {
+    CGRect r=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
+    f.size.width=MIN(r.size.width,MAX(210,f.size.width));f.size.height=MIN(r.size.height,MAX(240,f.size.height));
+    f.origin.x=MAX(r.origin.x,MIN(f.origin.x,CGRectGetMaxX(r)-f.size.width));f.origin.y=MAX(r.origin.y,MIN(f.origin.y,CGRectGetMaxY(r)-f.size.height));
+    _panel.frame=f;_bar.frame=CGRectMake(0,0,f.size.width,40);_grip.frame=CGRectMake(f.size.width-44,f.size.height-44,44,44);
+    _status.frame=CGRectInset(_panel.bounds,18,50);
+    CGSize s=UIScreen.mainScreen.bounds.size;
+    CGFloat scale=MIN(f.size.width/s.width,(f.size.height-40)/s.height);
+    _host.bounds=(CGRect){CGPointZero,s};_host.transform=CGAffineTransformMakeScale(scale,scale);_host.center=CGPointMake(f.size.width/2,20+f.size.height/2);
+}
+- (void)movePanel:(UIPanGestureRecognizer *)g {
+    CGPoint d=[g translationInView:self.view];[g setTranslation:CGPointZero inView:self.view];CGRect f=_panel.frame;
+    if(g.view==_grip){f.size.width+=d.x;f.size.height+=d.y;}else f=CGRectOffset(f,d.x,d.y);
+    [self fit:f];[self touchPanel];
+    if(g.state==UIGestureRecognizerStateEnded)[NSUserDefaults.standardUserDefaults setObject:NSStringFromCGRect(_panel.frame) forKey:@"LVCPane"];
+}
+- (void)openPanel {
+    if(_panel)return;
+    head.hidden=YES;_panel=[UIView new];_panel.backgroundColor=[UIColor colorWithWhite:0.09 alpha:1];_panel.layer.cornerRadius=18;_panel.clipsToBounds=YES;[self.view addSubview:_panel];
+    _status=[UILabel new];_status.numberOfLines=0;_status.textColor=UIColor.whiteColor;_status.textAlignment=NSTextAlignmentCenter;_status.text=@"Mở Arena.ai trong Reynard trước, về Home rồi thử lại.";[_panel addSubview:_status];
+    UIButton *minus=[UIButton buttonWithType:UIButtonTypeSystem];[minus setImage:[UIImage systemImageNamed:@"minus.circle.fill"] forState:0];[minus addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
+    UILabel *title=[UILabel new];title.text=@"   arena.ai  ·  Reynard";title.textColor=UIColor.whiteColor;
+    _bar=[[UIStackView alloc]initWithArrangedSubviews:@[title,minus]];[_panel addSubview:_bar];[minus.widthAnchor constraintEqualToConstant:48].active=YES;
+    _grip=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"arrow.down.right"]];_grip.contentMode=UIViewContentModeCenter;_grip.userInteractionEnabled=YES;_grip.backgroundColor=UIColor.systemBlueColor;[_panel addSubview:_grip];
+    for(UIView *v in @[_bar,_grip])[v addGestureRecognizer:[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(movePanel:)]];
+    [self touchPanel];
+    @try {
+        Class c=NSClassFromString(@"FBSceneManager");id m=[c respondsToSelector:@selector(sharedInstance)]?[c sharedInstance]:nil;
+        id scenes=[m respondsToSelector:@selector(scenes)]?[m scenes]:nil;
+        if([scenes isKindOfClass:NSDictionary.class])scenes=[scenes allValues];
+        for(id scene in scenes){
+            id process=[scene respondsToSelector:@selector(clientProcess)]?[scene clientProcess]:nil;
+            if(![process respondsToSelector:@selector(bundleIdentifier)]||![[process bundleIdentifier] isEqual:@"com.minh-ton.Reynard"])continue;
+            _status.text=@"Không có context host tương thích. Không mở toàn màn hình.";
+            id h=[scene respondsToSelector:@selector(contextHostManager)]?[scene contextHostManager]:nil;
+            if(![h respondsToSelector:@selector(hostViewForRequester:enableAndOrderFront:)]||![h respondsToSelector:@selector(disableHostingForRequester:)])continue;
+            _manager=h;UIView *v=[h hostViewForRequester:requester enableAndOrderFront:YES];
+            if([v isKindOfClass:UIView.class]){_host=v;[_panel insertSubview:v belowSubview:_bar];_status.hidden=YES;}break;
+        }
+    } @catch(NSException *e){_status.text=[NSString stringWithFormat:@"Reynard: %@",e.name];}
+    NSString *saved=[NSUserDefaults.standardUserDefaults stringForKey:@"LVCPane"];
+    [self fit:saved?CGRectFromString(saved):CGRectMake(18,95,300,560)];
+}
+
 - (void)drag:(UIPanGestureRecognizer *)g {
     CGPoint t=[g translationInView:self.view];[g setTranslation:CGPointZero inView:self.view];
     CGRect r=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);CGFloat d=head.bounds.size.width/2;
@@ -53,7 +130,7 @@ static UIButton *head;
     [head addGestureRecognizer:[[UILongPressGestureRecognizer alloc]initWithTarget:self action:@selector(hold:)]];
     [head addAction:[UIAction actionWithHandler:^(UIAction *a){
         [[overlay viewWithTag:381] removeFromSuperview];
-        [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"reynard://open?url=https%3A%2F%2Farena.ai%2F"] options:@{} completionHandler:nil];
+        [(LVCArenaHost *)overlay.rootViewController openPanel];
     }] forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:head];
 }
 @end
@@ -62,10 +139,18 @@ static void update(void){
     if(enabled&&!overlay)for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class] && ((UIWindowScene *)scene).screen==UIScreen.mainScreen){
         overlay=[[LVCArenaWindow alloc]initWithWindowScene:(UIWindowScene *)scene];overlay.windowLevel=UIWindowLevelAlert+1;overlay.rootViewController=[LVCArenaHost new];break;
     }
-    overlay.hidden=!enabled;
+    if(enabled&&!overlay && UIApplication.sharedApplication.windows.count){
+        overlay=[[LVCArenaWindow alloc]initWithFrame:UIScreen.mainScreen.bounds];overlay.windowLevel=UIWindowLevelAlert+1;overlay.rootViewController=[LVCArenaHost new];
+    }
+    Class c=NSClassFromString(@"SBLockScreenManager");id lock=[c respondsToSelector:@selector(sharedInstance)]?[c sharedInstance]:nil;
+    BOOL locked=![lock respondsToSelector:@selector(isUILocked)]||[lock isUILocked];
+    overlay.hidden=!enabled||locked;
+    if(overlay.hidden)[(LVCArenaHost *)overlay.rootViewController closePanel];
 }
 __attribute__((constructor))static void setup(void){dispatch_async(dispatch_get_main_queue(),^{
     [NSUserDefaults.standardUserDefaults registerDefaults:@{@"LVCArenaOn":@YES}];
+    int lockToken;notify_register_dispatch("com.apple.springboard.lockstate",&lockToken,dispatch_get_main_queue(),^(int t){update();});
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{update();});
     int token;notify_register_dispatch(Toggle,&token,dispatch_get_main_queue(),^(int t){NSUserDefaults *p=NSUserDefaults.standardUserDefaults;[p setBool:![p boolForKey:@"LVCArenaOn"] forKey:@"LVCArenaOn"];update();});
     [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){update();}];update();
 });}
