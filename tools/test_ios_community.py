@@ -50,6 +50,23 @@ class CommunityTests(unittest.TestCase):
             self.assertEqual(files['src/lib.rs'], source)
             self.assertEqual(adapt_for_ios(result), result)
 
+    def test_runtime_manifest_preserves_identity_and_attribution(self):
+        for key, extra in [('musica@1.16.0', b''),
+                           ('gliders@0.1.3', b'ported_from = { id = "vc_gliders" }\n')]:
+            name, version = key.split('@')
+            raw = (f'id = "{name}"\nversion = "{version}"\n'.encode() + extra
+                   + b'[native]\ngame = "26.3"\n')
+            fixed = sdk.runtime_manifest(key, raw)
+            parsed = tomllib.loads(fixed.decode())
+            self.assertEqual((parsed['id'], parsed['version']), (name, version))
+            self.assertEqual(sdk.runtime_manifest(key, fixed), fixed)
+            self.assertEqual(sdk.runtime_manifest('unrelated@1.0', raw), raw)
+            if extra:
+                self.assertNotIn('ported_from', parsed)
+                self.assertIn(b'# ' + extra, fixed)
+            else:
+                self.assertRegex(parsed['native']['mixins'], r'^[a-f0-9]{40}$')
+
     def test_reject_changed_archive_before_extraction(self):
         key = 'musica@1.16.0'
         with patch('urllib.request.urlopen', return_value=io.BytesIO(b'not upstream')):
