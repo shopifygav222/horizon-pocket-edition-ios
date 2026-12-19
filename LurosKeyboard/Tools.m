@@ -237,38 +237,47 @@ static void refresh(void);
     }];task.priority=NSURLSessionTaskPriorityHigh;[task resume];
 }
 @end
-static UIStackView *strip;
-static CGRect keyboardFrame;
 static void showTools(BOOL clips,UIView<UIKeyInput> *field){
-    if(active||!strip.window)return;
+    if(active||!field.window)return;
     if(field&&(!eligible(field)||!field.isFirstResponder))return;
-    UIViewController *vc=strip.window.rootViewController;while(vc.presentedViewController)vc=vc.presentedViewController;
+    UIViewController *vc=field.window.rootViewController;while(vc.presentedViewController)vc=vc.presentedViewController;
     if(!vc||vc.isBeingDismissed||[vc isKindOfClass:UIAlertController.class])return;
     LVCToolsSheet *sheet=[LVCToolsSheet new];sheet.target=field;sheet.clips=clips;active=sheet;
     sheet.sheetPresentationController.prefersGrabberVisible=YES;
-    [sheet loadViewIfNeeded];[strip removeFromSuperview];strip=nil;[vc presentViewController:sheet animated:YES completion:nil];
+    [sheet loadViewIfNeeded];[vc presentViewController:sheet animated:YES completion:nil];
 }
+@interface LVCKeyRow:UIInputView
+@end
+@implementation LVCKeyRow
+@end
 static void refresh(void){
-    [strip removeFromSuperview];strip=nil;if(active||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    if(active||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     current=nil;[UIApplication.sharedApplication sendAction:@selector(lvc38_currentInput:) to:nil from:nil forEvent:nil];
-    if([current respondsToSelector:@selector(isSecureTextEntry)]&&[(id)current isSecureTextEntry])return;
-    if([current conformsToProtocol:@protocol(UIKeyInput)]&&[current respondsToSelector:@selector(isSecureTextEntry)]&&!eligible(current))return;
-    __weak UIView<UIKeyInput> *field=[current isKindOfClass:UIView.class]&&eligible(current)?(id)current:nil;
-    UIWindow *w=field.window;
-    if(!w)for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
-        if(scene.activationState==UISceneActivationStateForegroundActive&&[scene isKindOfClass:UIWindowScene.class]){w=((UIWindowScene*)scene).keyWindow;if(w)break;}
+    if(![current isKindOfClass:UIView.class]||![current respondsToSelector:@selector(setInputAccessoryView:)]||current.inputAccessoryView||!eligible(current))return;
+    __weak UIView<UIKeyInput> *field=(id)current;
+    if(!field.window||!field.isFirstResponder)return;
+    LVCKeyRow *row=[[LVCKeyRow alloc]initWithFrame:CGRectMake(0,0,field.window.bounds.size.width,40) inputViewStyle:UIInputViewStyleKeyboard];
+    row.autoresizingMask=UIViewAutoresizingFlexibleWidth;
+    UIStackView *icons=[[UIStackView alloc]initWithFrame:row.bounds];icons.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    icons.distribution=UIStackViewDistributionFillEqually;[row addSubview:icons];
+    NSArray *symbols=@[@"character.book.closed",@"doc.on.clipboard",@"chevron.left",@"chevron.right",@"keyboard.chevron.compact.down"];
+    NSArray *labels=@[@"Dịch",@"Bộ nhớ tạm",@"Sang trái",@"Sang phải",@"Ẩn bàn phím"];
+    for(int i=0;i<5;i++){
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.accessibilityLabel=labels[i];b.tintColor=UIColor.labelColor;
+        UIImageSymbolConfiguration *config=[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium];
+        [b setImage:[UIImage systemImageNamed:symbols[i] withConfiguration:config]?:[UIImage systemImageNamed:@"globe"] forState:0];
+        [b addAction:[UIAction actionWithHandler:^(UIAction *a){
+            UIView<UIKeyInput> *f=field;if(!f.isFirstResponder||!eligible(f))return;
+            if(i<2){showTools(i==1,f);return;}
+            if(i==4){[f resignFirstResponder];return;}
+            if(![f conformsToProtocol:@protocol(UITextInput)])return;
+            id<UITextInput> input=(id)f;UITextRange *range=input.selectedTextRange;if(!range||input.markedTextRange)return;
+            UITextPosition *p=i==2?range.start:range.end;
+            if(range.empty)p=[input positionFromPosition:p offset:i==2?-1:1];
+            if(p)input.selectedTextRange=[input textRangeFromPosition:p toPosition:p];
+        }] forControlEvents:UIControlEventTouchUpInside];[icons addArrangedSubview:b];
     }
-    if(!w.rootViewController)return;
-    CGRect kb=CGRectIntersection(w.bounds,[w convertRect:keyboardFrame fromCoordinateSpace:w.screen.coordinateSpace]);
-    if(CGRectIsEmpty(kb)||kb.size.height<=w.safeAreaInsets.bottom)kb=w.rootViewController.view.keyboardLayoutGuide.layoutFrame;
-    if(kb.size.height<=w.safeAreaInsets.bottom||CGRectGetMinY(kb)<50)return;
-    CGFloat top=MAX(w.safeAreaInsets.top,CGRectGetMinY(kb)-92);
-    strip=[UIStackView new];strip.spacing=4;strip.translatesAutoresizingMaskIntoConstraints=NO;strip.backgroundColor=UIColor.secondarySystemBackgroundColor;strip.layer.cornerRadius=18;
-    for(int i=0;i<2;i++){
-        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *cfg=UIButtonConfiguration.plainButtonConfiguration;cfg.image=[UIImage systemImageNamed:i?@"doc.on.clipboard":@"globe"];cfg.imagePadding=5;cfg.title=i?@"Bộ nhớ tạm":@"Dịch";b.configuration=cfg;
-        [b addAction:[UIAction actionWithHandler:^(UIAction *a){showTools(i,field);}] forControlEvents:UIControlEventTouchUpInside];[strip addArrangedSubview:b];
-    }
-    [w addSubview:strip];[NSLayoutConstraint activateConstraints:@[[strip.centerXAnchor constraintEqualToAnchor:w.centerXAnchor],[strip.topAnchor constraintEqualToAnchor:w.topAnchor constant:top],[strip.heightAnchor constraintEqualToConstant:38]]];
+    [(id)field setInputAccessoryView:row];[field reloadInputViews];
 }
 // Keep the application's own Copy menu and gesture recognizers intact.
 static char pressKey;
@@ -298,7 +307,7 @@ static char pressKey;
     if(!vc||vc.isBeingDismissed||[vc isKindOfClass:UIAlertController.class])return;
     LVCToolsSheet *sheet=[LVCToolsSheet new];sheet.target=(id)v;active=sheet;
     // Capture the current selection only after the explicit Translate tap.
-    [sheet loadViewIfNeeded];[strip removeFromSuperview];strip=nil;
+    [sheet loadViewIfNeeded];
     [vc presentViewController:sheet animated:YES completion:nil];
 }
 -(void)pressed:(UILongPressGestureRecognizer*)g{
@@ -330,9 +339,11 @@ __attribute__((constructor))static void startTools(void){dispatch_async(dispatch
     [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){installPress(n.object);}];
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class])installPress(((UIWindowScene*)scene).keyWindow);
     for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIKeyboardDidChangeFrameNotification,UIKeyboardDidShowNotification,UITextFieldTextDidBeginEditingNotification,UITextViewTextDidBeginEditingNotification]){
-        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){NSValue *frame=n.userInfo[UIKeyboardFrameEndUserInfoKey];if(frame)keyboardFrame=frame.CGRectValue;dispatch_async(dispatch_get_main_queue(),^{refresh();});}];
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){dispatch_async(dispatch_get_main_queue(),^{refresh();});}];
     }
-    for(NSString *name in @[UIKeyboardWillHideNotification,UIApplicationWillResignActiveNotification]){
-        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){keyboardFrame=CGRectZero;[strip removeFromSuperview];strip=nil;}];
+    for(NSString *name in @[UITextFieldTextDidEndEditingNotification,UITextViewTextDidEndEditingNotification]){
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            UIResponder *f=n.object;if([f isKindOfClass:UIView.class]&&[f.inputAccessoryView isKindOfClass:LVCKeyRow.class])[(id)f setInputAccessoryView:nil];
+        }];
     }
 });}
