@@ -4656,14 +4656,22 @@ impl Game<'_> {
         self.entity_reach = self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0);
         self.block_reach = self.interaction_range("minecraft:block_interaction_range", 4.5, 5.0);
         if self.pending_mod_action.is_some() && self.playing() && self.player.is_some()
+            && self.lan_acting.is_none() && !self.mod_screen_blocked()
             && let Some((id, action)) = self.pending_mod_action.take()
-            && self.native_on(&id)
         {
-            if id == "ans_beyond" {
-                self.native_mod_screen_open(&id);
+            // Never forward an unhandled shortcut to chat or the server.
+            let handled = self.native_on(&id) && if id == "ans_beyond" {
+                self.native_mod_screen_open(&id)
             } else {
-                // Local hook only: never send a menu shortcut to a server.
-                self.client_mod_command(&action);
+                self.client_mod_command(&action)
+            };
+            if !handled {
+                let reason = if horizon_client::lang::code().starts_with("vi") {
+                    "Mod đã tắt hoặc không nhận thao tác"
+                } else {
+                    "Mod disabled or action not handled"
+                };
+                self.chat_line(horizon_client::text::Text::literal(format!("[{id}] {reason}: {action}")));
             }
         }
         self.tick_debug_keys()?;

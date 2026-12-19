@@ -32,8 +32,8 @@ fn shortcuts(id: &str) -> &'static [(&'static str, &'static str, &'static str)] 
         "building_generator" => &[("buildgen", "Building editor", "Thiết kế công trình"), ("buildgen here", "Move preview in front", "Đặt bản xem trước ở phía trước")],
         "cpm_horizon" => &[("modelmenu", "Gestures", "Cử chỉ"), ("modelnext", "Next model", "Mẫu tiếp theo"), ("modelshow", "Show / hide models", "Hiện / ẩn mô hình")],
         "voicechat_client" => &[("svc", "Voice & microphone", "Giọng nói và micro"), ("svc mute", "Mute microphone", "Tắt micro")],
-        "gliders" => &[("glide", "Open / fold glider", "Mở / gập dù")],
-        "iceandfire_rust" => &[("dragon fire", "Dragon breath", "Rồng phun lửa"), ("dragon bite", "Dragon bite", "Rồng cắn"), ("dragon down", "Descend", "Hạ độ cao")],
+        "gliders" => &[("glide", "Equipped glider: open / fold", "Đeo dù trước · Mở / gập")],
+        "iceandfire_rust" => &[("dragon fire", "Mounted: breath (1 s)", "Cưỡi rồng: phun lửa 1 giây"), ("dragon bite", "Mounted: bite", "Cưỡi rồng: cắn"), ("dragon down", "Mounted: descend (1 s)", "Cưỡi rồng: hạ thấp 1 giây")],
         _ => &[],
     }
 }
@@ -728,9 +728,9 @@ impl Game<'_> {
             }
             let selected = self.pending_mod_action.as_ref().is_some_and(|(id, cmd)| id == mod_id && cmd == action);
             let status = match (vi, selected) {
-                (true, true) => "Đã chọn · Nhấn để huỷ",
+                (true, true) => "Về game để chạy · Nhấn huỷ",
                 (true, false) => "Chọn",
-                (false, true) => "Queued · Tap to cancel",
+                (false, true) => "Resume to run · Tap to cancel",
                 (false, false) => "Select",
             };
             settings.insert(0, NativeSetting {
@@ -814,6 +814,12 @@ impl Game<'_> {
                 return true;
             }
             if shortcuts(&id).iter().any(|item| item.0 == action) {
+                if !self.native_on(&id) {
+                    self.ui.options.mods_note = Some(if vietnamese() {
+                        format!("{id}: Bật mod trước khi sử dụng")
+                    } else { format!("{id}: Enable this mod first") });
+                    return true;
+                }
                 let next = (id, action.to_owned());
                 self.pending_mod_action = (self.pending_mod_action.as_ref() != Some(&next)).then_some(next);
             }

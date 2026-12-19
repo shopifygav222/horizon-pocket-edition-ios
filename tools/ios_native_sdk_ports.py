@@ -2439,6 +2439,20 @@ def _mobile_commands(files, key):
         else:
             call = f'host.consume_click(ID, {binding})'
             body = body.replace(call, f'(ios_take({i}) || {call})')
+    if key[0] == 'iceandfire_rust':
+        # A menu tap has no key-up. Hold continuous rider inputs for one second,
+        # not a single tick. Release on pause or leaving the world. Bite stays an edge.
+        body = body.replace('pub fn client_tick(host: &mut dyn ClientHost) {', r'''
+static IOS_RIDE: std::sync::Mutex<(u8, u8)> = std::sync::Mutex::new((0, 0));
+pub fn client_tick(host: &mut dyn ClientHost) {
+    if !host.playing() || host.local_player().is_none() {
+        *IOS_RIDE.lock().unwrap_or_else(|e| e.into_inner()) = (0, 0);
+        crate::IOS_ACTION.store(0, std::sync::atomic::Ordering::Relaxed);
+    }''')
+        body = body.replace('if crate::ios_take(1) { keys |= input::BREATH; }',
+            'let mut held = IOS_RIDE.lock().unwrap_or_else(|e| e.into_inner());\n        if crate::ios_take(1) { held.0 = 20; }\n        if held.0 > 0 { held.0 -= 1; keys |= input::BREATH; }')
+        body = body.replace('if crate::ios_take(3) { keys |= input::DOWN; }',
+            'if crate::ios_take(3) { held.1 = 20; }\n        if held.1 > 0 { held.1 -= 1; keys |= input::DOWN; }\n        drop(held);')
     files[path] = body.encode()
     lib = files['src/lib.rs'].decode().replace(anchor, anchor + '''
     fn command(&self, _: &mut dyn mod_api::ClientHost, event: &mut mod_api::CommandEvent<'_>) -> mod_api::Flow {

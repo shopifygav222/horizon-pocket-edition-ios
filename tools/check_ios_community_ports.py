@@ -14,6 +14,20 @@ def check():
     for key in ios_community.PINS:
         package = adapt_for_ios(ios_community.sdk_files(key, sdk.members))
         sdk.plan(package)
+        mod = key.split('@')[0]
+        if mod in ('musica', 'gliders', 'iceandfire_rust', 'cpm_horizon'):
+            ui = (hooks.parents[2] / 'horizon-client/src/game/starling/auto_settings.rs').read_text()
+            rows = ui.split(f'"{mod}" => &[', 1)[1].split('],', 1)[0]
+            commands = re.findall(r'\("([^"\n]+)"', rows)
+            rust = b'\n'.join(data for path, data in package.items() if path.endswith('.rs'))
+            if not commands:
+                missing.append(f'{key}: no touch actions')
+            for command in commands:
+                case = re.search(rb'"' + re.escape(command.encode()) + rb'" => (\d+),', package['src/lib.rs'])
+                if not case or b'ios_take(' + case[1] + b')' not in rust:
+                    missing.append(f'{key}: no tick consumer for {command}')
+            if mod == 'iceandfire_rust' and not all(x in rust for x in (b'held.0 = 20', b'held.1 = 20', b'IOS_RIDE.lock()')):
+                missing.append(f'{key}: missing continuous riding controls')
         # A second pass must not inject duplicate Rust helpers. Check the actual
         # pinned sources, not just reduced fixtures for individual replacements.
         if adapt_for_ios(package) != package:

@@ -212,7 +212,7 @@ impl Game<'_> {
     /// A mod's own screen cannot open now: over the title screen, a book, a
     /// sign editor, a dialog or a prompt, with no player or a
     /// world loading, or on a guest's behalf.
-    fn mod_screen_blocked(&self) -> bool {
+    pub(in crate::game) fn mod_screen_blocked(&self) -> bool {
         self.title.is_some()
             || self.lan_acting.is_some()
             || self.player.is_none()
