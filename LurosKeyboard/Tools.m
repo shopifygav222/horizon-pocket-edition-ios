@@ -21,8 +21,8 @@ static NSURL *store(void){
     NSURL *dir=[NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
     return [dir URLByAppendingPathComponent:@"vn.lvc38.clips.json"];
 }
-static NSArray *languages(void){return @[@"vi",@"en",@"ja",@"ko",@"zh-CN",@"fr",@"de",@"th",@"es"];}
-static NSArray *names(void){return @[@"Tiếng Việt",@"English",@"日本語",@"한국어",@"中文",@"Français",@"Deutsch",@"ไทย",@"Español"];}
+#import <sqlite3.h>
+#import "Languages.h"
 @interface LVCToolsSheet:UIViewController<UITableViewDataSource,UITableViewDelegate,UITextViewDelegate>
 @property(nonatomic,weak) UIView<UIKeyInput> *target;
 @property(nonatomic) BOOL clips;
@@ -35,7 +35,12 @@ static void refresh(void);
     UITextField *search;
     UILabel *status;
     UITableView *table;
-    NSMutableArray *items;
+    sqlite3 *db;
+    NSInteger page,ttl;
+    NSTimer *timer;
+    UIButton *expiry,*prev,*next;
+    NSURLSession *session;
+    NSCache *cache;
     NSArray *filtered;
     UIButton *from,*to,*insert,*copyButton;
     NSInteger src,dst;
@@ -80,34 +85,78 @@ static void refresh(void);
     }];
 }
 -(void)buildClips {
-    NSData *d=[NSData dataWithContentsOfURL:store()];id list=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;
-    items=[NSMutableArray array];if([list isKindOfClass:NSArray.class])for(id item in list)if([item isKindOfClass:NSDictionary.class]&&[item[@"text"]isKindOfClass:NSString.class]&&[item[@"pin"]isKindOfClass:NSNumber.class]&&[item[@"time"]isKindOfClass:NSNumber.class])[items addObject:item];
+    if(![self openClips]){status.text=@"Không mở được bộ nhớ tạm.";return;}
+    ttl=[[NSUserDefaults.standardUserDefaults objectForKey:@"vn.lvc38.ttl"]?:@86400 integerValue];
+    expiry=[self button:@"" icon:@"timer" action:nil];[self expiryMenu];
+    prev=[self button:@"" icon:@"chevron.left" action:@selector(prevPage)];next=[self button:@"" icon:@"chevron.right" action:@selector(nextPage)];
+    UIStackView *controls=[[UIStackView alloc]initWithArrangedSubviews:@[prev,expiry,next]];controls.spacing=6;[stack addArrangedSubview:controls];
+    for(UIButton *b in @[prev,next])[b.widthAnchor constraintEqualToConstant:46].active=YES;
+    __weak typeof(self) weak=self;timer=[NSTimer scheduledTimerWithTimeInterval:60 repeats:YES block:^(NSTimer *t){[weak refresh];}];
     [self row:@[[self button:@"Lưu từ iOS" icon:@"plus" action:@selector(saveClip)],[self button:@"Xoá" icon:@"trash" action:@selector(clearClips)]]];
     search=[UITextField new];search.placeholder=@"Tìm trong các đoạn đã lưu";search.borderStyle=UITextBorderStyleRoundedRect;search.clearButtonMode=UITextFieldViewModeAlways;[search addTarget:self action:@selector(filter) forControlEvents:UIControlEventEditingChanged];[stack addArrangedSubview:search];
     table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStylePlain];table.layer.cornerRadius=14;table.dataSource=self;table.delegate=self;table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;[stack addArrangedSubview:table];[self refresh];
 }
--(void)filter {
-    NSMutableArray *matches=[NSMutableArray array];for(NSDictionary *item in items)if(!search.text.length||[item[@"text"] localizedStandardContainsString:search.text])[matches addObject:item];filtered=matches;[table reloadData];
-    status.text=[NSString stringWithFormat:@"%lu/30 · Riêng app này · Vuốt trái để ghim hoặc xoá.\nMục chưa ghim hết hạn sau 24 giờ khi mở lại.",(unsigned long)items.count];
+-(void)dealloc { [timer invalidate];if(db)sqlite3_close(db);[session invalidateAndCancel]; }
+-(BOOL)write:(const char*)sql item:(NSDictionary*)item {
+    sqlite3_stmt *q=NULL;
+    if(!db||sqlite3_prepare_v2(db,sql,-1,&q,NULL)!=SQLITE_OK)return NO;
+    if(item){sqlite3_bind_text(q,1,[item[@"text"] UTF8String],-1,SQLITE_TRANSIENT);sqlite3_bind_double(q,2,[item[@"time"] doubleValue]);sqlite3_bind_int(q,3,[item[@"pin"]boolValue]);}
+    BOOL ok=sqlite3_step(q)==SQLITE_DONE;sqlite3_finalize(q);return ok;
 }
+-(BOOL)saveItem:(NSDictionary*)item {
+    return [self write:"INSERT OR REPLACE INTO clips(text,time,pin) VALUES(?1,?2,?3)" item:item];
+}
+-(BOOL)openClips {
+    NSURL *url=[store().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"vn.lvc38.clips.sqlite"];
+    if(sqlite3_open_v2(url.fileSystemRepresentation,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FILEPROTECTION_COMPLETE,NULL)!=SQLITE_OK)return NO;
+    [url setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    if(sqlite3_exec(db,"PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS clips(text TEXT PRIMARY KEY,time REAL NOT NULL,pin INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS byDate ON clips(pin DESC,time DESC);",NULL,NULL,NULL)!=SQLITE_OK)return NO;
+    NSData *d=[NSData dataWithContentsOfURL:store()];if(!d)return YES;
+    id list=[NSJSONSerialization JSONObjectWithData:d options:0 error:nil];if(![list isKindOfClass:NSArray.class])return NO;
+    if(![self write:"BEGIN" item:nil])return NO;
+    for(id i in list)if(![i isKindOfClass:NSDictionary.class]||![i[@"text"]isKindOfClass:NSString.class]||![i[@"time"]isKindOfClass:NSNumber.class]||![i[@"pin"]isKindOfClass:NSNumber.class]||![self saveItem:i]){[self write:"ROLLBACK" item:nil];return NO;}
+    return [self write:"COMMIT" item:nil]&&[NSFileManager.defaultManager removeItemAtURL:store() error:nil];
+}
+-(void)expiryMenu {
+    NSArray *labels=@[@"Không tự xoá",@"1 giờ",@"1 ngày",@"3 ngày",@"1 tuần"];
+    NSArray *values=@[@0,@3600,@86400,@259200,@604800];
+    NSMutableArray *actions=[NSMutableArray array];__weak typeof(self) weak=self;
+    for(int i=0;i<values.count;i++){
+        NSInteger seconds=[values[i] integerValue];
+        UIAction *a=[UIAction actionWithTitle:labels[i] image:nil identifier:nil handler:^(UIAction *x){
+            LVCToolsSheet *k=weak;if(!k)return;
+            void (^apply)(void)=^{k->ttl=seconds;[NSUserDefaults.standardUserDefaults setInteger:seconds forKey:@"vn.lvc38.ttl"];[k expiryMenu];[k refresh];};
+            if(!seconds||(k->ttl&&seconds>=k->ttl)){apply();return;}
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Đổi thời hạn?" message:@"Các mục chưa ghim quá hạn sẽ bị xoá ngay." preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Áp dụng" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){apply();}]];[k presentViewController:alert animated:YES completion:nil];
+        }];
+        if(ttl==seconds){a.state=UIMenuElementStateOn;UIButtonConfiguration *cfg=expiry.configuration;cfg.title=seconds?[@"Tự xoá sau " stringByAppendingString:labels[i]]:labels[i];expiry.configuration=cfg;}
+        [actions addObject:a];
+    }expiry.menu=[UIMenu menuWithChildren:actions];expiry.showsMenuAsPrimaryAction=YES;
+}
+-(void)filter{page=0;[self refresh];}
+-(void)prevPage{if(page)page--;[self refresh];}
+-(void)nextPage{page++;[self refresh];}
 -(void)refresh {
-    for(NSDictionary *item in items.copy)if(![item[@"pin"]boolValue]&&NSDate.date.timeIntervalSince1970-[item[@"time"]doubleValue]>=86400)[items removeObject:item];
-    [items sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"pin" ascending:NO],[NSSortDescriptor sortDescriptorWithKey:@"time" ascending:NO]]];[self filter];
-    NSError *error=nil;NSData *d=[NSJSONSerialization dataWithJSONObject:items options:0 error:&error];
-    if(!items.count){if([NSFileManager.defaultManager fileExistsAtPath:store().path]&&![NSFileManager.defaultManager removeItemAtURL:store() error:&error])status.text=@"Không xoá được tệp lưu.";return;}
-    if(![d writeToURL:store() options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:&error])status.text=@"Không lưu được. Kiểm tra bộ nhớ máy.";
-    else [store() setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    if(ttl&&![self write:"DELETE FROM clips WHERE pin=0 AND time<=?2" item:@{@"time":@(NSDate.date.timeIntervalSince1970-ttl)}]){status.text=@"Không dọn được dữ liệu.";return;}
+    sqlite3_stmt *q=NULL;
+    if(sqlite3_prepare_v2(db,"SELECT text,time,pin FROM clips WHERE ?1='' OR instr(lower(text),lower(?1))>0 ORDER BY pin DESC,time DESC LIMIT 51 OFFSET ?2",-1,&q,NULL)!=SQLITE_OK){status.text=@"Không đọc được lịch sử.";return;}
+    sqlite3_bind_text(q,1,(search.text?:@"").UTF8String,-1,SQLITE_TRANSIENT);sqlite3_bind_int64(q,2,page*50);
+    NSMutableArray *rows=[NSMutableArray array];while(sqlite3_step(q)==SQLITE_ROW)[rows addObject:@{@"text":[NSString stringWithUTF8String:(const char*)sqlite3_column_text(q,0)],@"time":@(sqlite3_column_double(q,1)),@"pin":@(sqlite3_column_int(q,2))}];sqlite3_finalize(q);
+    if(!rows.count&&page){page=0;[self refresh];return;}
+    next.enabled=rows.count>50;prev.enabled=page>0;if(next.enabled)[rows removeLastObject];filtered=rows;[table reloadData];
+    status.text=[NSString stringWithFormat:@"Trang %ld · Riêng app này · Vuốt trái để ghim hoặc xoá. Mục ghim không hết hạn.",(long)page+1];
 }
 -(void)saveClip {
     NSString *s=UIPasteboard.generalPasteboard.string;if(!s.length||s.length>10000){status.text=@"Cần văn bản 1–10.000 ký tự và quyền dán.";return;}
-    BOOL pin=NO;for(NSDictionary *i in items.copy)if([s isEqual:i[@"text"]]){pin=[i[@"pin"]boolValue];[items removeObject:i];}
-    if(items.count>=30){if([items.lastObject[@"pin"]boolValue]){status.text=@"Đã ghim đủ 30 mục.";return;}[items removeLastObject];}
-    [items addObject:@{@"text":s,@"time":@(NSDate.date.timeIntervalSince1970),@"pin":@(pin)}];search.text=@"";[self refresh];
+    if(![self write:"INSERT INTO clips VALUES(?1,?2,?3) ON CONFLICT(text) DO UPDATE SET time=excluded.time" item:@{@"text":s,@"time":@(NSDate.date.timeIntervalSince1970),@"pin":@NO}]){status.text=@"Không lưu được. Kiểm tra dung lượng.";return;}
+    search.text=@"";[self filter];
 }
 -(void)clearClips {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Xoá nội dung đã lưu?" message:nil preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Giữ mục ghim" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){for(NSDictionary *i in self->items.copy)if(![i[@"pin"]boolValue])[self->items removeObject:i];[self refresh];}]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Xoá tất cả" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self->items removeAllObjects];[self refresh];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Giữ mục ghim" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self write:"DELETE FROM clips WHERE pin=0" item:nil];[self refresh];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Xoá tất cả" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self write:"DELETE FROM clips" item:nil];[self refresh];}]];
     [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
 }
 -(NSInteger)tableView:(UITableView*)t numberOfRowsInSection:(NSInteger)s{return filtered.count;}
@@ -118,12 +167,14 @@ static void refresh(void);
 -(void)tableView:(UITableView*)t didSelectRowAtIndexPath:(NSIndexPath*)p{[self paste:filtered[p.row][@"text"]];}
 -(UISwipeActionsConfiguration*)tableView:(UITableView*)t trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath*)p {
     NSDictionary *i=filtered[p.row];BOOL pin=[i[@"pin"]boolValue];
-    UIContextualAction *del=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Xoá" handler:^(UIContextualAction *a,UIView *v,void(^done)(BOOL)){[self->items removeObject:i];done(YES);[self refresh];}];
-    UIContextualAction *keep=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:pin?@"Bỏ ghim":@"Ghim" handler:^(UIContextualAction *a,UIView *v,void(^done)(BOOL)){[self->items removeObject:i];[self->items addObject:@{@"text":i[@"text"],@"pin":@(!pin),@"time":@(NSDate.date.timeIntervalSince1970)}];done(YES);[self refresh];}];
+    UIContextualAction *del=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Xoá" handler:^(UIContextualAction *a,UIView *v,void(^done)(BOOL)){[self write:"DELETE FROM clips WHERE text=?1" item:i];done(YES);[self refresh];}];
+    UIContextualAction *keep=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:pin?@"Bỏ ghim":@"Ghim" handler:^(UIContextualAction *a,UIView *v,void(^done)(BOOL)){[self saveItem:@{@"text":i[@"text"],@"pin":@(!pin),@"time":@(NSDate.date.timeIntervalSince1970)}];done(YES);[self refresh];}];
     UISwipeActionsConfiguration *c=[UISwipeActionsConfiguration configurationWithActions:@[del,keep]];c.performsFirstActionWithFullSwipe=NO;return c;
 }
 -(void)buildTranslation {
-    src=0;dst=1;
+    src=0;dst=1;cache=[NSCache new];cache.countLimit=24;
+    NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;cfg.timeoutIntervalForRequest=10;cfg.HTTPCookieStorage=nil;cfg.URLCache=nil;
+    session=[NSURLSession sessionWithConfiguration:cfg];
     from=[self button:@"" icon:@"chevron.down" action:nil];to=[self button:@"" icon:@"chevron.down" action:nil];
     UIButton *swap=[self button:@"" icon:@"arrow.left.arrow.right" action:@selector(swap)];
     UIStackView *pair=[[UIStackView alloc]initWithArrangedSubviews:@[from,swap,to]];pair.spacing=6;[from.widthAnchor constraintEqualToAnchor:to.widthAnchor].active=YES;[swap.widthAnchor constraintEqualToConstant:50].active=YES;[stack addArrangedSubview:pair];
@@ -147,40 +198,43 @@ static void refresh(void);
     __weak typeof(self) weak=self;
     for(UIButton *b in @[from,to]){
         BOOL left=b==from;NSInteger index=left?src:dst;NSMutableArray *actions=[NSMutableArray array];
-        for(NSInteger n=0;n<names().count;n++){
-            UIAction *a=[UIAction actionWithTitle:names()[n] image:nil identifier:nil handler:^(UIAction *x){LVCToolsSheet *k=weak;if(!k)return;if(n==(left?k->dst:k->src)){[k swap];return;}if(left)k->src=n;else k->dst=n;[k menus];}];
+        for(NSInteger n=left?0:1;n<names().count;n++){
+            UIAction *a=[UIAction actionWithTitle:names()[n] image:nil identifier:nil handler:^(UIAction *x){LVCToolsSheet *k=weak;if(!k)return;if(n==(left?k->dst:k->src)){if(!k->src){k->src=n;k->dst=n==1?2:1;[k menus];}else [k swap];return;}if(left)k->src=n;else k->dst=n;[k menus];}];
             if(n==index)a.state=UIMenuElementStateOn;[actions addObject:a];
         }
         UIButtonConfiguration *cfg=b.configuration;cfg.title=names()[index];b.configuration=cfg;b.menu=[UIMenu menuWithChildren:actions];b.showsMenuAsPrimaryAction=YES;
     }
     [self textViewDidChange:source];
 }
--(void)swap{NSInteger old=src;src=dst;dst=old;if(output.text.length)source.text=output.text;[self menus];}
+-(void)swap{NSInteger old=src?: (dst==1?2:1);src=dst;dst=old;if(output.text.length)source.text=output.text;[self menus];}
 -(void)useResult{[self paste:output.text];}
 -(void)copyResult{UIPasteboard.generalPasteboard.string=output.text;status.text=@"Đã sao chép bản dịch.";}
 -(void)textViewDidChange:(UITextView*)v {
     [task cancel];generation++;output.text=@"";insert.enabled=copyButton.enabled=NO;
-    status.text=[NSString stringWithFormat:@"%lu/500 byte · Bấm Dịch sẽ gửi ô trên đến MyMemory. Không nhập thông tin riêng tư.",(unsigned long)[source.text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]];
+    status.text=[NSString stringWithFormat:@"%lu/1500 byte · Bấm Dịch sẽ gửi ô trên đến Google Dịch. Không nhập thông tin riêng tư.",(unsigned long)[source.text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]];
 }
 -(void)send {
     [self textViewDidChange:source];NSString *s=source.text;
-    if(!s.length||[s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>500){status.text=@"Nhập từ 1 đến 500 byte ở ô trên.";return;}
-    [source resignFirstResponder];NSUInteger ticket=generation;status.text=@"Đang dịch qua MyMemory…";
-    NSURLComponents *c=[NSURLComponents componentsWithString:@"https://api.mymemory.translated.net/get"];
-    c.queryItems=@[[NSURLQueryItem queryItemWithName:@"q" value:s],[NSURLQueryItem queryItemWithName:@"langpair" value:[NSString stringWithFormat:@"%@|%@",languages()[src],languages()[dst]]]];
+    if(!s.length||[s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>1500){status.text=@"Nhập từ 1 đến 1500 byte ở ô trên.";return;}
+    [source resignFirstResponder];NSUInteger ticket=generation;status.text=@"Đang dịch qua Google Dịch…";
+    NSArray *key=@[@(src),@(dst),s];NSString *hit=[cache objectForKey:key];
+    if(hit){output.text=hit;copyButton.enabled=YES;insert.enabled=eligible(_target);status.text=@"Bản dịch trong phiên này.";return;}
+    NSURLComponents *c=[NSURLComponents componentsWithString:@"https://translate.googleapis.com/translate_a/single"];
+    c.queryItems=@[[NSURLQueryItem queryItemWithName:@"client" value:@"gtx"],[NSURLQueryItem queryItemWithName:@"dt" value:@"t"],[NSURLQueryItem queryItemWithName:@"sl" value:languages()[src]],[NSURLQueryItem queryItemWithName:@"tl" value:languages()[dst]],[NSURLQueryItem queryItemWithName:@"q" value:s]];
     c.percentEncodedQuery=[c.percentEncodedQuery stringByReplacingOccurrencesOfString:@"+" withString:@"%2B"];
-    NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;cfg.timeoutIntervalForRequest=15;cfg.HTTPCookieStorage=nil;cfg.URLCache=nil;
-    NSURLSession *session=[NSURLSession sessionWithConfiguration:cfg];__weak typeof(self) weak=self;
+    __weak typeof(self) weak=self;
     task=[session dataTaskWithURL:c.URL completionHandler:^(NSData *d,NSURLResponse *r,NSError *err){
         id obj=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;
-        id data=[obj isKindOfClass:NSDictionary.class]?obj[@"responseData"]:nil;
-        id text=[data isKindOfClass:NSDictionary.class]?data[@"translatedText"]:nil;
-        BOOL ok=[text isKindOfClass:NSString.class]&&[text length]&&[obj[@"responseStatus"] respondsToSelector:@selector(integerValue)]&&[obj[@"responseStatus"] integerValue]==200;
+        id parts=[obj isKindOfClass:NSArray.class]?[obj firstObject]:nil;
+        NSMutableString *text=[NSMutableString string];
+        if([parts isKindOfClass:NSArray.class])for(id part in parts)if([part isKindOfClass:NSArray.class]&&[[part firstObject] isKindOfClass:NSString.class])[text appendString:[part firstObject]];
+        BOOL ok=text.length&&[(NSHTTPURLResponse*)r statusCode]==200;
         dispatch_async(dispatch_get_main_queue(),^{LVCToolsSheet *k=weak;if(!k||ticket!=k->generation)return;
-            k->status.text=ok?@"Kiểm tra bản dịch trước khi chèn.":err?@"Lỗi mạng. Bấm Dịch để thử lại.":@"MyMemory không trả bản dịch. Kiểm tra cặp ngôn ngữ hoặc hạn mức.";
+            k->status.text=ok?@"Kiểm tra bản dịch trước khi chèn.":err?@"Lỗi mạng. Bấm Dịch để thử lại.":@"Google Dịch không trả bản dịch. Kiểm tra cặp ngôn ngữ hoặc hạn mức.";
+            if(ok)[k->cache setObject:text.copy forKey:key];
             k->output.text=ok?text:@"";k->copyButton.enabled=ok;k->insert.enabled=ok&&eligible(k.target);
         });
-    }];[task resume];[session finishTasksAndInvalidate];
+    }];task.priority=NSURLSessionTaskPriorityHigh;[task resume];
 }
 @end
 static UIStackView *strip;
