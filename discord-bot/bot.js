@@ -1,14 +1,16 @@
 import {Client, GatewayIntentBits as I} from 'discord.js';
 import {DatabaseSync} from 'node:sqlite';
 import {decide,scope,memory} from './core.js';
+import {commands} from './commands.js';
 const env = process.env;
 const gemini = Boolean(env.GEMINI_API_KEY);
 const apiKey = env.GEMINI_API_KEY || env.OPENAI_API_KEY;
 const endpoint = gemini ? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' : 'https://api.openai.com/v1/chat/completions';
-if (!env.DISCORD_TOKEN || !apiKey || !env.CHANNEL_IDS) throw Error('Missing bot configuration');
+if (!env.DISCORD_TOKEN || !env.CHANNEL_IDS) throw Error('Missing bot configuration');
 const channels = new Set(env.CHANNEL_IDS.split(',').map(x=>x.trim()));
 const client = new Client({intents:[I.Guilds,I.GuildMessages,I.MessageContent],allowedMentions:{parse:[],repliedUser:false}});
-const store = memory(new DatabaseSync(env.DB_PATH || 'memory.sqlite'));
+const db = new DatabaseSync(env.DB_PATH || 'memory.sqlite');
+const store = memory(db), command = commands(db), cooldown = new Set();
 store.prune();
 setInterval(store.prune,3600000).unref();
 const last = new Map(), busy = new Set();
@@ -22,6 +24,19 @@ async function handle(m) {
     store.forget(id);
     return m.reply('Đã xoá bộ nhớ của mày trong kênh này.');
   }
+  if (text.startsWith('!') || (!apiKey && direct)) {
+    if (cooldown.has(id)) return;
+    cooldown.add(id);
+    setTimeout(()=>cooldown.delete(id),2000).unref();
+    const result = command(m,text.startsWith('!') ? text : '!help',id);
+    if (!result) return;
+    const reply = await m.reply(result);
+    if (result.startsWith('📊 **Bình chọn:**')) {
+      for (const emoji of ['👍','👎']) await reply.react(emoji);
+    }
+    return;
+  }
+  if (!apiKey) return;
   const elapsed = Date.now() - (last.get(channel) || 0);
   if (!text || busy.has(channel) || elapsed < 5000 || !decide(text,direct,elapsed,Math.random())) return;
   busy.add(channel);

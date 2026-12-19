@@ -1,4 +1,5 @@
 # luros Discord (Node 22.13+)
+Chế độ lệnh không AI: chỉ đặt DISCORD_TOKEN và CHANNEL_IDS trong .env, bỏ cả hai khóa AI. Bật Message Content Intent. Gõ !help. !poll cần Add Reactions. Danh sách việc lưu theo người và kênh tới khi !clearlist; lệnh và phản hồi hiển thị công khai trong kênh.
 Tên bot: `luros`
 
 Tiểu sử (Developer Portal → General Information → Description):
