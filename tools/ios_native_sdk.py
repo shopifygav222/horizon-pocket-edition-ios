@@ -44,8 +44,10 @@ import zipfile
 from pathlib import Path
 
 try:
+    import ios_community
     from ios_native_sdk_ports import adapt_for_ios
 except ImportError:  # pragma: no cover - imported as `tools.ios_native_sdk`
+    from tools import ios_community
     from tools.ios_native_sdk_ports import adapt_for_ios
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -581,7 +583,13 @@ def add(index: Path, out: Path, wanted: list[str]) -> None:
     plans = []
     for mod_id, version in sorted(asked):
         try:
-            raw_files = rebase_manifest_root(members(package_bytes(index, mod_id, version)))
+            key = f"{mod_id}@{version}"
+            if key in ios_community.PINS:
+                if any((mod_id, version) in projects(path)[1] for path in (index, BUNDLED_INDEX)):
+                    raise Refused(f"{key}: revoked")
+                raw_files = ios_community.sdk_files(key, members)
+            else:
+                raw_files = rebase_manifest_root(members(package_bytes(index, mod_id, version)))
             build_files = adapt_for_ios(raw_files)
             p = plan(build_files)
             if (p["id"], p["version"]) != (mod_id, version):

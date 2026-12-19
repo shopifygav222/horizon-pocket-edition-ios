@@ -10,6 +10,7 @@ on:
         options: [ans_beyond, punchy]
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     uses: ./.github/workflows/ios.yml
@@ -17,4 +18,5 @@ jobs:
       deliver: true
       runner: macos-15-intel
       edition: shared-worlds-mods
-      mods: connected_textures footsteps freecam freelook bridgingmod_pe horizon_physics zoom treefall vein_miner rightharvest liteminer accurate_block_placement wrench orbital ${{ inputs.animation }}
+      mods: connected_textures footsteps freecam freelook bridgingmod_pe horizon_physics zoom treefall vein_miner rightharvest liteminer accurate_block_placement wrench orbital gui_tween shooting_star ${{ inputs.animation }}
+      catalog_mods: musica@1.16.0,building_generator@0.8.0,cpm_horizon@0.4.1,iceandfire_rust@2.1.13-horizon.2

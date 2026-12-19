@@ -83,6 +83,20 @@ CARGO_TARGET_DIR=$cache/materialize-target cargo run --quiet --locked --offline 
 # markers go (Starling's native_mixins_source.py).
 python3 "$source/packaging/android/native_mixins_source.py" "$work/source"
 
+# The old world_primitives hook has been replaced by typed world geometry.
+if [ -d "$bundles/shooting_star" ]; then
+  python3 - "$work/source/crates/horizon-client/src/game/modding/native_custom_geometry.rs" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+anchor = '        draw.begin_stage(*last);'
+if text.count(anchor) != 1:
+    sys.exit('The Shooting Star: AfterLevel geometry hook changed')
+path.write_text(text.replace(anchor, anchor + '\n        crate::game::shooting_star_mobile::draw(self, draw);'))
+PY
+fi
+
 # The bundles, each pinned to the commit built here when it pins one (Starling's commits are not
 # Horizon's; a mod that calls what Starling changed fails in the compiler, which names it).
 mkdir "$work/mods"
