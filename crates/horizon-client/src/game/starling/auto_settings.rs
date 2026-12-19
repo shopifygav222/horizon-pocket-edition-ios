@@ -512,6 +512,12 @@ fn colour(text: &str) -> Option<u32> {
 
 /// An entry as a row of the page.
 fn setting_of(file: &str, entry: &Entry) -> Option<NativeSetting> {
+    // These are already wired to the native hand controls, not generic text rows.
+    if file == "ans_beyond.txt" && entry.path.len() == 1
+        && matches!(entry.path[0].as_str(), "held_items" | "first_person_items_follow_arm")
+    {
+        return None;
+    }
     let value = match &entry.value {
         Value::Bool(b) => NativeSettingValue::Toggle(*b),
         Value::Int(i) => {

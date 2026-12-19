@@ -1186,14 +1186,16 @@ pub fn frame(game: &mut super::Game<'_>) {
 
 /// `native_client_resources_reloaded`: packs changed, read the data again.
 pub fn reload() {
-    HOST.with(|h| {
-        let mut host = h.borrow_mut();
-        host.lib.clear();
-        // A pack may bring textures of other sizes.
-        host.sprite_sizes.clear();
-    });
+    // Host caches even a missing settings file. A live install must invalidate
+    // the parsed bundles, poses, sound map and settings as one generation.
+    HOST.with(|h| *h.borrow_mut() = Host::default());
+    SETTINGS_READ.with(|r| *r.borrow_mut() = false);
+    CFG.with(|c| c.borrow_mut().3 = false);
+    WALK.with(|w| *w.borrow_mut() = (0.0, 0.0, 0.0));
     SIZES_KNOWN.with(|k| k.set(false));
-    MENU.with(|m| m.borrow_mut().rows = None);
+    SKIN_OK.with(|k| k.set(false));
+    SKIN_KINDS.with(|k| k.borrow_mut().clear());
+    MENU.with(|m| *m.borrow_mut() = MenuState::default());
 }
 
 /// Options > Mods: the settings page lists A&B's pack settings, each a
@@ -1918,8 +1920,9 @@ fn pack_rows(game: &super::Game<'_>) -> Vec<PackRow> {
     }
     let src = Resources(horizon_client::client_resources::ClientResources::new(game.options.resources.clone()));
     let read = |p: &str| src.read(p).and_then(|b| String::from_utf8(b).ok()).and_then(|t| ans_beyond_engine::json::parse(&t).ok());
-    let lang = read("assets/ans/lang/en_us.json");
-    let text = |k: &str| lang.as_ref().and_then(|l| l.get(k)).and_then(|v| v.as_str()).map(str::to_string);
+    let lang = read(&format!("assets/ans/lang/{}.json", horizon_client::lang::code()));
+    let english = read("assets/ans/lang/en_us.json");
+    let text = |k: &str| lang.as_ref().and_then(|l| l.get(k)).or_else(|| english.as_ref().and_then(|l| l.get(k))).and_then(|v| v.as_str()).map(str::to_string);
     let mut rows = Vec::new();
     if let Some(defs) = read("assets/ans/entity/_settings.json") {
         for (id, v) in defs.entries() {
