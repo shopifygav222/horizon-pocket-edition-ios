@@ -18,6 +18,13 @@ def check():
         # pinned sources, not just reduced fixtures for individual replacements.
         if adapt_for_ios(package) != package:
             missing.append(f'{key}: SDK adaptation is not idempotent')
+        if key.startswith('musica@'):
+            source = package['src/lib.rs']
+            for marker in (b'SettingSpec::toggle("external_audio"', b'if external { None } else { host.play_local_sound',
+                           b'start: external.then', b'if p.external { return; }', b'"lyrics pause" =>',
+                           b'player.now.as_mut().filter(|p| p.external)', b'lock(&self.menu).opened()'):
+                if marker not in source:
+                    missing.append(f'{key}: missing external lyrics or original UI adapter: {marker!r}')
         if key.startswith('gliders@'):
             if (b'mod horizon_pe_typed_payloads' not in package['src/lib.rs']
                     or b'token.send(host, peer, notice)' not in package['src/server.rs']

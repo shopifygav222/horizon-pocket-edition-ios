@@ -25,7 +25,10 @@ const ACTION: &str = "horizon_pe.auto.action.";
 fn shortcuts(id: &str) -> &'static [(&'static str, &'static str, &'static str)] {
     match id {
         "ans_beyond" => &[("animations", "Animation studio", "Tuỳ chỉnh hoạt ảnh")],
-        "musica" => &[("lyrics", "Music & lyrics", "Nhạc và lời bài hát"), ("lyrics list", "Playlist", "Danh sách phát"), ("lyrics play", "Play / stop", "Phát / dừng"), ("lyrics next", "Next track", "Bài tiếp theo"), ("lyrics previous", "Previous track", "Bài trước"), ("lyrics toggle", "Show / hide lyrics", "Hiện / ẩn lời bài hát")],
+        "musica" => &[("lyrics", "Music & lyrics", "Nhạc và lời bài hát"), ("lyrics list", "Playlist", "Danh sách phát"), ("lyrics play", "Play / stop", "Phát / dừng"), ("lyrics next", "Next track", "Bài tiếp theo"), ("lyrics previous", "Previous track", "Bài trước"), ("lyrics toggle", "Show / hide lyrics", "Hiện / ẩn lời bài hát"),
+            ("lyrics sooner", "Lyrics 100 ms earlier", "Lời sớm hơn 100 ms"),
+            ("lyrics later", "Lyrics 100 ms later", "Lời trễ hơn 100 ms"),
+            ("lyrics pause", "Pause / resume external lyrics", "Tạm dừng / tiếp tục lời nhạc ngoài")],
         "building_generator" => &[("buildgen", "Building editor", "Thiết kế công trình"), ("buildgen here", "Move preview in front", "Đặt bản xem trước ở phía trước")],
         "cpm_horizon" => &[("modelmenu", "Gestures", "Cử chỉ"), ("modelnext", "Next model", "Mẫu tiếp theo"), ("modelshow", "Show / hide models", "Hiện / ẩn mô hình")],
         "voicechat_client" => &[("svc", "Voice & microphone", "Giọng nói và micro"), ("svc mute", "Mute microphone", "Tắt micro")],

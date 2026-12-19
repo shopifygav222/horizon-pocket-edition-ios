@@ -2193,6 +2193,29 @@ def _adapt_musica(files: dict[str, bytes]) -> None:
     src = src.replace('fn camera_roll(', 'fn camera_shake(').replace(
         'event: &mut CameraRollEvent', "event: &mut CameraShakeEvent<'_>"
     ).replace('event.roll += amp * swing;', 'event.shake.roll += amp * swing;')
+    # Keep upstream playlist, LRC rendering and menu. External mode uses a
+    # manually started lyric clock; it cannot read another app's playback.
+    src = src.replace('        for s in settings() {', '''        let _ = r.register_setting(SettingSpec::toggle("external_audio", "External music • LRC only", false)
+            .tooltip("Start lyrics manually alongside another app. No audio or automatic song detection."));
+        for s in settings() {''', 1)
+    src = src.replace('struct Playing {', 'struct Playing {\n    external: bool,', 1)
+    src = src.replace('        let sound = host.play_local_sound(&play, 0);', '''        let external = host.setting_bool("external_audio").unwrap_or(false);
+        let sound = if external { None } else { host.play_local_sound(&play, 0) };''')
+    src = src.replace('Playing { song, sound, fade_in: smooth,',
+                      'Playing { song, sound, external, start: external.then(|| host.millis()), fade_in: smooth && !external,')
+    src = src.replace('        match (paused, p.pause_at) {', '''        if p.external { return; }
+        match (paused, p.pause_at) {''')
+    src = src.replace('        let state = p.sound.and_then(|s| s.state(host));', '''        if p.external {
+            if p.song.duration.is_some_and(|end| p.ms(now) >= end) { self.stop(host); }
+            return;
+        }
+        let state = p.sound.and_then(|s| s.state(host));''')
+    src = src.replace('        player.tick(&*host);', '''        if ios_external_pause() && let Some(p) = player.now.as_mut().filter(|p| p.external) {
+            if let Some(at) = p.pause_at.take() {
+                p.paused += host.millis().saturating_sub(at);
+            } else { p.pause_at = Some(host.millis()); }
+        }
+        player.tick(&*host);''', 1)
     files['src/lib.rs'] = (src + _MUSICA_IOS).encode()
 
 
@@ -2347,7 +2370,8 @@ def _mobile_commands(files, key):
     specs = {
         ('musica', '1.16.0'): ('Musica', 'src/lib.rs', {
             'lyrics': '"menu"', 'lyrics play': '"play"', 'lyrics next': '"next"',
-            'lyrics previous': '"previous"', 'lyrics list': '"playlist"', 'lyrics toggle': '"lyrics"'}),
+            'lyrics previous': '"previous"', 'lyrics list': '"playlist"', 'lyrics toggle': '"lyrics"',
+            'lyrics sooner': '"sooner"', 'lyrics later': '"later"', 'lyrics pause': 'external_pause'}),
         ('cpm_horizon', '0.4.1'): ('Mod', 'src/lib.rs', {
             'modelmenu': 'KEY_MENU', 'modelnext': 'KEY_NEXT', 'modelshow': 'KEY_SHOW'}),
         ('gliders', '0.1.3'): ('GlidersMod', 'src/client.rs', {'glide': 'jump'}),
@@ -2367,7 +2391,9 @@ def _mobile_commands(files, key):
     body = files[path].decode()
     for i, (cmd, binding) in enumerate(actions.items(), 1):
         cases += f'            "{cmd}" => {i},\n'
-        if binding == 'jump':
+        if binding == 'external_pause':
+            body = body.replace('ios_external_pause()', f'ios_take({i})')
+        elif binding == 'jump':
             body = body.replace('let pressed = held && !state.jump_down;',
                                 'let pressed = crate::ios_take(1) || (held && !state.jump_down);')
         elif path == 'src/dragon/controls.rs':
