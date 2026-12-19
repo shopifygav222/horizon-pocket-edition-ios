@@ -52,3 +52,17 @@ class AnimationProfiles(unittest.TestCase):
         for item in manifest['injection']:
             self.assertNotIn(item.get('hook'), retired)
             self.assertTrue((bundle / item['helper']).is_file())
+
+
+class MobileHud(unittest.TestCase):
+    def test_stage_hud(self):
+        import runpy
+        root = pathlib.Path(__file__).resolve().parents[1]
+        adapt = runpy.run_path(str(root / 'packaging/ios/gui_tween.py'))['adapt']
+        src = root / 'crates/horizon-client/src'
+        game, hooks = adapt((src / 'game.rs').read_text(), (src / 'game/native_hooks/shared.rs').read_text())
+        self.assertIn('gui_tween_mobile::hotbar(g, &mut draws)', game)
+        self.assertIn('gui_tween_mobile::item(slot', game)
+        self.assertLess(hooks.index('gui_tween_mobile::layer'), hooks.index('self.native_gui_layer_post(layer, batch)'))
+        with self.assertRaises(ValueError):
+            adapt(game, hooks)

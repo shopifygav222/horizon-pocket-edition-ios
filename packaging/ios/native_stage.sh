@@ -83,6 +83,10 @@ CARGO_TARGET_DIR=$cache/materialize-target cargo run --quiet --locked --offline 
 # markers go (Starling's native_mixins_source.py).
 python3 "$source/packaging/android/native_mixins_source.py" "$work/source"
 
+if [ -d "$bundles/gui_tween" ]; then
+  python3 "$here/gui_tween.py" "$work/source"
+fi
+
 # Actions & Beyond predates the paired living/player pre hooks. Give registered
 # renderers (e.g. CPM) first refusal, then draw A&B before falling back to vanilla.
 if [ -d "$bundles/ans_beyond" ]; then
@@ -100,6 +104,12 @@ anchor = '        draw.begin_stage(*last);'
 if text.count(anchor) != 1:
     sys.exit('The Shooting Star: AfterLevel geometry hook changed')
 path.write_text(text.replace(anchor, anchor + '\n        crate::game::shooting_star_mobile::draw(self, draw);'))
+path = path.parents[1] / 'native_hooks/shared.rs'
+text = path.read_text()
+anchor = '        let posed = posed_camera(view, position, yaw, pitch);'
+if text.count(anchor) != 1:
+    sys.exit('The Shooting Star: camera hook changed')
+path.write_text(text.replace(anchor, '        crate::game::shooting_star_mobile::pose(self, &mut position, &mut yaw, &mut pitch);\n' + anchor))
 PY
 fi
 

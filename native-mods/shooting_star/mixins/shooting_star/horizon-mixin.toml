@@ -6,6 +6,10 @@ priority = 100
 [compatibility]
 horizon_revision = "66f3981f522b24c250b21523a70080965b940424"
 
+[[crate]]
+id = "engine"
+path = "engine"
+
 [[module]]
 id = "mobile"
 file = "crates/horizon-client/src/game.rs"
@@ -43,3 +47,10 @@ bindings = [
   { name = "mod_id", ty = "&str", value = "mod_id" },
   { name = "button", ty = "usize", value = "button" },
 ]
+
+[[injection]]
+id = "level_unload"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_client_level_unload"
+helper = "clear.rs"
+bindings = [{ name = "dimension", ty = "&str", value = "dimension" }]

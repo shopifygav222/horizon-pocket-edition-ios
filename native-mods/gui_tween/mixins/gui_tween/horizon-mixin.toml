@@ -6,6 +6,10 @@ priority = 100
 [compatibility]
 horizon_revision = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
 
+[[crate]]
+id = "engine"
+path = "engine"
+
 [[module]]
 id = "mobile"
 file = "crates/horizon-client/src/game.rs"
@@ -36,3 +40,27 @@ target = "horizon_client::game::screen_backgrounds::Game<'_>::draw_screen_with_p
 kind = "HEAD"
 helper = "end.rs"
 bindings = [{ name = "batch", ty = "&mut HudBatch", value = "&mut *batch" }]
+
+[[injection]]
+id = "settings"
+hook = "settings"
+hook_version = 1
+kind = "HEAD"
+helper = "settings.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "mod_id", ty = "&str", value = "mod_id" },
+  { name = "buttons", ty = "&mut Vec<String>", value = "&mut *buttons" },
+]
+
+[[injection]]
+id = "click"
+hook = "settings_click"
+hook_version = 1
+kind = "HEAD"
+helper = "click.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "mod_id", ty = "&str", value = "mod_id" },
+  { name = "button", ty = "usize", value = "button" },
+]
