@@ -2026,7 +2026,51 @@ def _normalize_text_newlines(files: dict[str, bytes]) -> dict[str, bytes]:
     return out
 
 
+def _adapt_cpm(files: dict[str, bytes]) -> None:
+    # The SDK exposes HUD visibility and event.corners.place, but not debug chart occupancy.
+    files['src/lib.rs'] = files['src/lib.rs'].replace(
+        b'!host.native_corner_shown(Corner::TopLeft)',
+        b'!matches!(host.hud_mode(), mod_api::HudMode::AllVisible)',
+    )
+
+
+def _adapt_ice_fire(files: dict[str, bytes]) -> None:
+    # The iOS SDK has path navigation but not direct MoveControl or transient AI pause.
+    # Stop navigation while paused: setting NoAI instead would persist across world saves
+    # and suppress the mod's own dragon tick. Resume leaves path selection to the brain.
+    replacements = {
+        b'.set_wanted_position(host, ': b'.move_to(host, ',
+        b'''if brain.ai_paused != paused {
+        let _ = mob.set_ai_paused(host, paused);''': b'''if paused { let _ = mob.stop(host); }
+    if brain.ai_paused != paused {''',
+        b'brain.ai_paused = mob.ai_paused(&*host).unwrap_or(false);': b'brain.ai_paused = false;',
+        b'''if brain.paused != Some(day) {
+        let _ = mob.set_ai_paused(host, day);''': b'''if day { let _ = mob.stop(host); }
+    if brain.paused != Some(day) {''',
+        b'mob.set_ai_paused(host, true)': b'mob.stop(host)',
+        # No damage-type tag lookup in this SDK. Match vanilla projectile damage IDs.
+        b'''host.registry_entry("minecraft:damage_type", damage_type)
+        .and_then(|e| host.registry_entry_in_tag(&e, "minecraft:is_projectile"))
+        .unwrap_or(false)''': b'''let _ = host;
+    matches!(damage_type.strip_prefix("minecraft:").unwrap_or(damage_type),
+        "arrow" | "trident" | "mob_projectile" | "fireworks" | "fireball" |
+        "unattributed_fireball" | "wither_skull" | "thrown" | "wind_charge")''',
+        b'draw.fill_gradient([0.0, 0.0, size[0], size[1]], 0xC010_1010, 0xD010_1010);': b'''for band in 0..17u32 {
+        let y = |i: u32| (size[1] * i as f32 / 17.0).round();
+        draw.fill([0.0, y(band), size[0], y(band + 1) - y(band)],
+            0xC010_1010 + (band << 24));
+    }''',
+    }
+    for name, source in files.items():
+        if name.startswith('src/') and name.endswith('.rs'):
+            for old, new in replacements.items():
+                source = source.replace(old, new)
+            files[name] = source
+
+
 ADAPTERS = {
+    ("cpm_horizon", "0.4.1"): _adapt_cpm,
+    ("iceandfire_rust", "2.1.13-horizon.2"): _adapt_ice_fire,
     ("universal_viewer", "0.2.1"): _adapt_universal_viewer,
     ("freecam_plus", "2.0.1"): _adapt_freecam_plus,
     ("living_hands", "1.0.1"): _adapt_living_hands,

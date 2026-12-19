@@ -10,6 +10,20 @@ from tools import ios_native_sdk as sdk
 
 
 class CommunityTests(unittest.TestCase):
+    def test_build_324_sdk_fallbacks(self):
+        from tools.ios_native_sdk_ports import adapt_for_ios
+        for project, version, source, expected in (
+            ('cpm_horizon', '0.4.1', b'!host.native_corner_shown(Corner::TopLeft)', b'host.hud_mode()'),
+            ('iceandfire_rust', '2.1.13-horizon.2', b'mob.set_wanted_position(host, at, 1.0)', b'mob.move_to('),
+            ('iceandfire_rust', '2.1.13-horizon.2', b'mob.set_ai_paused(host, true)', b'mob.stop(host)'),
+        ):
+            files = {'horizon-mod.toml': f'id="{project}"\nversion="{version}"'.encode(),
+                     'src/lib.rs': source}
+            result = adapt_for_ios(files)
+            self.assertIn(expected, result['src/lib.rs'])
+            self.assertEqual(files['src/lib.rs'], source)
+            self.assertEqual(adapt_for_ios(result), result)
+
     def test_reject_changed_archive_before_extraction(self):
         key = 'musica@1.16.0'
         with patch('urllib.request.urlopen', return_value=io.BytesIO(b'not upstream')):
