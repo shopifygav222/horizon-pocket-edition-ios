@@ -14,6 +14,12 @@ def check():
     for key in ios_community.PINS:
         package = adapt_for_ios(ios_community.sdk_files(key, sdk.members))
         sdk.plan(package)
+        # These calls are now implemented by Starling. Never silently prune them again.
+        for mod_id, marker in [('gliders', b'sound.set_position(window, at)'),
+                               ('cpm_horizon', b'host.native_corner_shown(Corner::TopLeft)'),
+                               ('iceandfire_rust', b'.is_solid_render(')]:
+            if key.startswith(mod_id + '@') and not any(marker in data for name, data in package.items() if name.endswith('.rs')):
+                missing.append(f'{key}: missing original SDK call {marker!r}')
         mod = key.split('@')[0]
         if mod in ('musica', 'gliders', 'iceandfire_rust', 'cpm_horizon'):
             ui = (hooks.parents[2] / 'horizon-client/src/game/starling/auto_settings.rs').read_text()
@@ -61,7 +67,7 @@ def check():
                 continue
             source = data.decode()
             if key.startswith('iceandfire_rust@'):
-                for obsolete in re.findall(r'GuiEntity::existing\(|\.is_solid_render\(|\b(?:p|player)\.set_velocity\(', source):
+                for obsolete in re.findall(r'GuiEntity::existing\(|\b(?:p|player)\.set_velocity\(', source):
                     missing.append(f'{key}/{name}: obsolete API {obsolete}')
             if key.startswith('building_generator@') and 'let ident = key.id(&*host);\n                if host.item_key(&ident)' in source:
                 missing.append(f'{key}/{name}: item_key expects an Identifier, not a String')
@@ -69,7 +75,7 @@ def check():
                 if hook not in declared:
                     missing.append(f'{key}/{name}: unsupported hook {hook}')
             for call in re.findall(
-                r'\.(native_corner_shown|set_ai_paused|ai_paused|set_wanted_position|'
+                r'\.(set_ai_paused|ai_paused|set_wanted_position|'
                 r'registry_entries|registry_entry|registry_entry_in_tag|fill_gradient|'
                 r'all_keybinds|set_keybind|push_clip|pop_clip|blur_behind|request_screenshot)\(', source
             ):

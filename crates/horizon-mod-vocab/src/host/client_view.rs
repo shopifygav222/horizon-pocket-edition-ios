@@ -17,6 +17,10 @@ pub trait ClientViewClientHost {
     #[access(ClientSetup)]
     fn hud_mode(&self) -> HudMode;
     /// Side: client.
+    /// Whether the debug display leaves this HUD corner available.
+    #[access(ClientSetup)]
+    fn native_corner_shown(&self, corner: Corner) -> bool;
+    /// Side: client.
     /// Select HUD and hand visibility, including after vanilla F1 input handling.
     /// Other first-person hand restrictions and render cancellation still apply.
     #[access(ClientSetup)]

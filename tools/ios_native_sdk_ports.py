@@ -2026,14 +2026,6 @@ def _normalize_text_newlines(files: dict[str, bytes]) -> dict[str, bytes]:
     return out
 
 
-def _adapt_cpm(files: dict[str, bytes]) -> None:
-    # The SDK exposes HUD visibility and event.corners.place, but not debug chart occupancy.
-    files['src/lib.rs'] = files['src/lib.rs'].replace(
-        b'!host.native_corner_shown(Corner::TopLeft)',
-        b'!matches!(host.hud_mode(), mod_api::HudMode::AllVisible)',
-    )
-
-
 # entity_set_velocity explicitly refuses players. The SDK's push path updates
 # server motion and sends SetEntityMotion; convert absolute targets to deltas.
 _ICE_PLAYER_MOTION = b'''
@@ -2044,16 +2036,6 @@ fn ios_player_motion(host: &mut dyn mod_api::ServerHost, player: mod_api::Player
 }
 '''
 
-# No occlusion shapes in this SDK. Use a full block-local collision box rather
-# than treating all non-replaceable blocks (including fences) as solid cubes.
-_ICE_SHAPES = {
-    'src/creature/siren.rs': ('level', 'host', 'pos'),
-    'src/dragon/melee.rs': ('level', 'host', 'p'),
-    'src/ice_spikes.rs': ('level', '&*host', 'below'),
-    'src/world/myrmex_hive.rs': ('self.level', '&*self.host', 'pos'),
-}
-
-
 def _ice_motion_and_shapes(files: dict[str, bytes]) -> None:
     import re
     motion = re.compile(rb'\b(p|player)\.set_velocity\(host, ')
@@ -2063,14 +2045,6 @@ def _ice_motion_and_shapes(files: dict[str, bytes]) -> None:
             continue
         src, count = motion.subn(rb'crate::ios_player_motion(host, \1, ', src)
         changed |= count > 0
-        if path in _ICE_SHAPES:
-            level, host, pos = _ICE_SHAPES[path]
-            old = 'self.host' if level == 'self.level' else 'host'
-            src = src.replace(
-                f'{old}.block_states().is_solid_render(s)'.encode(),
-                (f'{level}.block_shape({host}, s, {pos}, mod_api::BlockShapeKind::Collision)'
-                 '.map(|boxes| boxes.iter().any(|b| *b == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]))').encode(),
-            )
         files[path] = src.replace(b'GuiEntity::existing(', b'GuiEntity::Existing(')
     if changed:
         files['src/lib.rs'] += _ICE_PLAYER_MOTION
@@ -2509,7 +2483,7 @@ ADAPTERS = {
     ("voicechat_client", "0.4.0"): _adapt_svc_client,
     ("musica", "1.16.0"): _adapt_musica,
     ("building_generator", "0.8.0"): _adapt_building_generator,
-    ("cpm_horizon", "0.4.1"): _adapt_cpm,
+    ("cpm_horizon", "0.4.1"): lambda files: None,  # Only add the touch bindings.
     ("iceandfire_rust", "2.1.13-horizon.2"): _adapt_ice_fire,
     ("universal_viewer", "0.2.1"): _adapt_universal_viewer,
     ("freecam_plus", "2.0.1"): _adapt_freecam_plus,

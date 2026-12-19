@@ -224,6 +224,10 @@ impl Game<'_> {
         self.pack.assets.registry.state(state)?;
         Some(self.res.facts().get(state).replaceable)
     }
+    pub(super) fn block_state_is_solid_render(&self, state: BlockStateId) -> Option<bool> {
+        self.pack.assets.registry.state(state)?;
+        Some(self.res.facts().get(state).solid_render)
+    }
     /// `BlockBehaviour.Properties.destroyTime`, as `BlockState.getDestroySpeed` reads it:
     /// stone 1.5, obsidian 50, bedrock -1 (it can't be broken). None for an unknown state.
     pub(super) fn block_state_destroy_speed(&self, state: BlockStateId) -> Option<f32> {
