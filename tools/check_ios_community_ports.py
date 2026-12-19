@@ -14,6 +14,18 @@ def check():
     for key in ios_community.PINS:
         package = adapt_for_ios(ios_community.sdk_files(key, sdk.members))
         sdk.plan(package)
+        # A second pass must not inject duplicate Rust helpers. Check the actual
+        # pinned sources, not just reduced fixtures for individual replacements.
+        if adapt_for_ios(package) != package:
+            missing.append(f'{key}: SDK adaptation is not idempotent')
+        if key.startswith('iceandfire_rust@'):
+            motion = package['src/lib.rs'].count(b'fn ios_player_motion(')
+            if motion != 1:
+                missing.append(f'{key}: expected one player motion adapter, got {motion}')
+        if key.startswith('building_generator@'):
+            picker = package['src/client_ui.rs']
+            if b'host.block_keys()' not in picker or b'Identifier::parse(&key.id(&*host))' not in picker:
+                missing.append(f'{key}: missing typed block picker adapter')
         for name, data in package.items():
             if not name.endswith('.rs'):
                 continue
