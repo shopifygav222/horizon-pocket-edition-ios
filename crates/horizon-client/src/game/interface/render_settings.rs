@@ -132,6 +132,14 @@ impl Game<'_> {
     }
 
     pub(super) fn apply_settings(&mut self) {
+        #[cfg(target_os = "ios")]
+        if horizon_client_render::jetsam::limit_small_view(
+            &mut self.settings,
+            horizon_client_render::system_stats::device_ram(),
+            horizon_client_render::system_stats::available_now(),
+        ) {
+            log::warn!("Horizon: limited view, simulation and resolution for iOS memory pressure");
+        }
         #[cfg(target_os = "android")]
         crate::android::apply_display_settings(&self.settings);
         self.bind_mod_mappings();
@@ -346,7 +354,13 @@ impl Game<'_> {
             renderer.release_idle_frame_target();
         }
         horizon_threads::release_free_memory();
-        let shed = jetsam::shed_step(&mut self.settings);
+        let shed = if cfg!(target_os = "ios")
+            && jetsam::limit_small_view(&mut self.settings, system_stats::device_ram(), Some(headroom))
+        {
+            Some("limited view, simulation and resolution".to_owned())
+        } else {
+            jetsam::shed_step(&mut self.settings)
+        };
         self.jetsam.level = want;
         self.jetsam.last_step = Some(now);
         if let Some(what) = shed {
