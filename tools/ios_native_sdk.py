@@ -567,6 +567,20 @@ def package_bytes(index: Path, mod_id: str, version: str) -> bytes:
     return fetch(find(index, mod_id, version))
 
 
+def runtime_manifest(key: str, data: bytes) -> bytes:
+    """Adapt only known metadata differences in the verified iOS packages."""
+    if key == 'musica@1.16.0' and 'mixins' not in tomllib.loads(data.decode())['native']:
+        script = (ROOT / 'packaging/android/native_build.sh').read_text()
+        rev = re.search(r'^MIXINS_REV=([0-9a-f]{40})$', script, re.M)
+        if not rev or data.count(b'[native]') != 1:
+            raise Refused('Missing Starling mixins revision or native section')
+        data = data.replace(b'[native]', b'[native]\nmixins = "' + rev[1].encode() + b'"', 1)
+    if key == 'gliders@0.1.3':
+        # Keep attribution in the shipped file; this engine rejects unknown TOML fields.
+        data = re.sub(rb'(?m)^ported_from\s*=', b'# ported_from =', data)
+    return data
+
+
 def add(index: Path, out: Path, wanted: list[str]) -> None:
     asked = []
     for item in wanted:
@@ -599,7 +613,10 @@ def add(index: Path, out: Path, wanted: list[str]) -> None:
                 raise Refused(f"{mod_id} {version}: the package says it is {p['id']} {p['version']}")
         except Refused as why:
             sys.exit(f"ios_native_sdk: {why}")
-        # The package as it came, for the app: the engine reads a built mod's manifest and content.
+        # The engine parses this separately from the build-time SDK crate.
+        if key in ios_community.PINS:
+            raw_files = dict(raw_files)
+            raw_files['horizon-mod.toml'] = runtime_manifest(key, raw_files['horizon-mod.toml'])
         for name, data in raw_files.items():
             target = out / "horizon-native-mods" / mod_id / name
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -582,6 +582,15 @@ impl ModList {
         if m.native.is_some() {
             self.available_only.remove(&m.id);
             if self.disabled.remove(&m.id) {
+                let other = match m.id.as_str() {
+                    "punchy" => Some("ans_beyond"),
+                    "ans_beyond" => Some("punchy"),
+                    _ => None,
+                };
+                if let Some(other) = other.filter(|id| self.installed.iter().any(|r| r.native.is_some() && r.id == *id)) {
+                    self.enabled.remove(other);
+                    self.disabled.insert(other.into());
+                }
                 self.enabled.insert(m.id.clone());
             } else {
                 self.enabled.remove(&m.id);

@@ -16,11 +16,18 @@ class AnimationProfiles(unittest.TestCase):
         return mods.fetch({'projects': []}, self.out, ids)
 
     def test_exclusive(self):
-        for other in ('punchy', 'lively_hands', 'actions_stuff_pe'):
+        for other in ('lively_hands', 'actions_stuff_pe'):
             with self.assertRaisesRegex(SystemExit, 'Conflicting'):
                 self.fetch('ans_beyond', other)
         with self.assertRaisesRegex(SystemExit, 'retired'):
             self.fetch('punchy_pe')
+
+    def test_dual_animation_reaches_verified_download(self):
+        with patch.object(mods, 'download', side_effect=mods.Refused('offline')) as get:
+            report = self.fetch('punchy', 'ans_beyond')
+            get.assert_called_once()
+            self.assertEqual(report['fetched'][0]['id'], 'ans_beyond')
+            self.assertEqual(report['refused'][0]['id'], 'punchy')
 
     def test_actions(self):
         self.fetch('ans_beyond')

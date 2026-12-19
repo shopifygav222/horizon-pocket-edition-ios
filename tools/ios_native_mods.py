@@ -168,7 +168,7 @@ def fetch(index, out, ids):
     hands = set(ids) & {"ans_beyond", "punchy", "punchy_pe", "actions_stuff_pe", "lively_hands"}
     if "punchy_pe" in hands:
         raise SystemExit("Legacy Punchy PE retired: choose punchy instead")
-    if hands & {"punchy", "ans_beyond"} and len(hands) > 1:
+    if hands & {"punchy", "ans_beyond"} and len(hands) > 1 and hands != {"ans_beyond", "punchy"}:
         raise SystemExit("Conflicting hand animations: " + ", ".join(sorted(hands)))
     if len(ids) > MAX_MODS:
         raise SystemExit(f"{len(ids)} mods: at most {MAX_MODS} go in one build")

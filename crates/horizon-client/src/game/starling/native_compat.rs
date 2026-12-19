@@ -416,6 +416,14 @@ impl Game<'_> {
             .mods
             .installed
             .retain(|row| !mods.iter().any(|m| m.id == row.id));
+        // Both hooks can ship together, but only one may own the hands.
+        if mods.iter().any(|m| m.id == "punchy") && mods.iter().any(|m| m.id == "ans_beyond")
+            && self.on("punchy") && self.on("ans_beyond")
+        {
+            let off = if self.settings.mods.enabled.contains("ans_beyond") { "punchy" } else { "ans_beyond" };
+            self.settings.mods.enabled.remove(off);
+            self.settings.mods.disabled.insert(off.into());
+        }
         for m in mods {
             let mut settings = self.old_native_settings(&m.id);
             // Horizon PE: and its config files' values, or its On switch (auto_settings.rs).

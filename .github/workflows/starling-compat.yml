@@ -13,7 +13,7 @@ jobs:
       runner: stage-only
       deliver: false
       edition: shared-worlds-mods
-      mods: connected_textures footsteps freecam freelook bridgingmod_pe horizon_physics zoom treefall vein_miner rightharvest liteminer accurate_block_placement wrench orbital gui_tween shooting_star ans_beyond
+      mods: connected_textures footsteps freecam freelook bridgingmod_pe horizon_physics zoom treefall vein_miner rightharvest liteminer accurate_block_placement wrench orbital gui_tween shooting_star ans_beyond punchy
   check:
     needs: stage
     runs-on: macos-15-intel
@@ -44,6 +44,24 @@ jobs:
           tar -xzf "$RUNNER_TEMP/staged/staged-source.tar.gz" -C "$RUNNER_TEMP/integration"
           cd "$RUNNER_TEMP/integration"
           python3 tools/ios_native_sdk.py add packaging/ios/registry/index.json "$RUNNER_TEMP/catalog" $(python3 -c 'import json; print(*json.load(open("tools/ios_community.json")))')
+      - name: Validate shipped SDK packages with the actual runtime loader
+        run: |
+          cd "$RUNNER_TEMP/integration"
+          mkdir -p crates/horizon-mod-package/examples
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path('crates/horizon-ios-game/src/built_mods.rs').read_text()
+          records = src[src.index('static BUILT:'):].split('];', 1)[0] + '];'
+          Path('crates/horizon-mod-package/examples/ios_inventory.rs').write_text(records.replace('mod_platform::', 'mod_vocab::') + """
+          fn main() {
+              let exe = std::env::args().nth(1).unwrap();
+              let loaded = horizon_mod_package::runtime::Runtime::load(std::path::Path::new(&exe), BUILT)
+                  .unwrap_or_else(|e| panic!("{e}"));
+              assert_eq!(loaded.packages().len(), 7);
+          }
+          """)
+          PY
+          cargo run -p horizon-mod-package --example ios_inventory -- "$RUNNER_TEMP/catalog/HorizonPE"
       - name: Type-check integrated iPhone game and mod crates without building an IPA
         run: |
           set -o pipefail

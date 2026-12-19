@@ -8,10 +8,10 @@ on:
         type: boolean
         default: false
       animation:
-        description: 'One animation runtime per IPA. Punchy requires permission for distribution.'
+        description: 'Select bundled animations; only one active at a time. Punchy requires permission for distribution.'
         type: choice
         required: true
-        options: [ans_beyond, punchy]
+        options: ['punchy ans_beyond', ans_beyond, punchy]
 permissions:
   contents: read
   actions: read
