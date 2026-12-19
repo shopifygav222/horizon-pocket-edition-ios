@@ -9,6 +9,11 @@ PINS = json.loads(Path(__file__).with_name('ios_community.json').read_text())
 
 def source(key, members):
     pin = PINS[key]
+    if 'local' in pin:
+        data = (Path(__file__).resolve().parents[1] / pin['local']).read_bytes()
+        if len(data) != pin['size'] or hashlib.sha256(data).hexdigest() != pin['sha256']:
+            raise ValueError(f'{key}: local source digest mismatch')
+        return members(data)
     url = f"https://codeload.github.com/{pin['repo']}/zip/{pin['commit']}"
     with urllib.request.urlopen(url, timeout=120) as response:
         data = response.read(pin['size'] + 1)

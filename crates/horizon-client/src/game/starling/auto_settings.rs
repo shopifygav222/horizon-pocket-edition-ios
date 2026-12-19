@@ -726,6 +726,15 @@ impl Game<'_> {
             });
         }
         let dir = Self::auto_config_dir();
+        if mod_id == "kungfukitty" && !dir.is_symlink() {
+            use std::io::Write;
+            let path = dir.join("kungfukitty-server.toml");
+            if !path.exists() && std::fs::create_dir_all(&dir).is_ok()
+                && let Ok(mut file) = std::fs::File::create_new(path)
+            {
+                let _ = file.write_all(b"# Protect and assist owner. Restart the world after changing.\nwolfLikeCats = true\n");
+            }
+        }
         let mut shown = 0;
         for file in owned_files(&dir, mod_id) {
             let path = dir.join(&file);

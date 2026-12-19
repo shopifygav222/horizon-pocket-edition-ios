@@ -34,5 +34,10 @@
     "commit": "9b71dc7f4ab5e218e971c31dc8094a1ec88a3498",
     "size": 470154,
     "sha256": "9173aa72eddb1fbf933ae9deb05b47a8def2f689b27910077be829b3317d4095"
+  },
+  "kungfukitty@0.0.3": {
+    "local": "mods/horizon/kungfukitty-0.0.3.hmod",
+    "size": 23673,
+    "sha256": "c3351d1ddaf3560ac7975106c6289602af9edf1c2fbd640a1940300170ddb0d7"
   }
 }

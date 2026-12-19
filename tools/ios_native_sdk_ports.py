@@ -2421,7 +2421,21 @@ fn ios_take(action: u8) -> bool {
 ''').encode()
 
 
+def _adapt_kitty(files):
+    # The iOS process survives leaving a world. Never retain a server's entity
+    # IDs or config verdict across a subsequent integrated-server startup.
+    src = files['src/lib.rs']
+    if b'fn server_stopping(' not in src:
+        anchor = b'impl Hooks for Mod {'
+        files['src/lib.rs'] = src.replace(anchor, anchor + b'''
+    fn server_stopping(&self, _: &mut dyn ServerHost, _: &mut mod_api::ServerStoppingEvent) {
+        *self.lock() = Shared::default();
+    }
+''', 1)
+
+
 ADAPTERS = {
+    ("kungfukitty", "0.0.3"): _adapt_kitty,
     ("gliders", "0.1.3"): _adapt_gliders,
     ("voicechat_client", "0.4.0"): _adapt_svc_client,
     ("musica", "1.16.0"): _adapt_musica,
