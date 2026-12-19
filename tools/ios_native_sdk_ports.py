@@ -2428,6 +2428,26 @@ def _adapt_kitty(files):
     if b'fn server_stopping(' not in src:
         anchor = b'impl Hooks for Mod {'
         files['src/lib.rs'] = src.replace(anchor, anchor + b'''
+    fn register_configs(&self, _: HostSide, event: &mut mod_api::RegisterConfigsEvent<'_>) {
+        event.configs.push(mod_api::Config::new(config::MOD_ID, mod_api::ConfigKind::Server,
+            &config::example_file_contents()));
+    }
+    fn config_loading(&self, _: HostSide, event: &mut mod_api::ConfigLoadingEvent<'_>) {
+        if event.config.mod_id == config::MOD_ID && event.config.file == CONFIG_FILE_NAME {
+            let parsed = config::parse(&event.config.text);
+            let mut state = self.lock();
+            state.engine.set_config(parsed.config);
+            state.config_resolved = true;
+        }
+    }
+    fn config_reloading(&self, _: HostSide, event: &mut mod_api::ConfigReloadingEvent<'_>) {
+        if event.config.mod_id == config::MOD_ID && event.config.file == CONFIG_FILE_NAME {
+            let parsed = config::parse(&event.config.text);
+            let mut state = self.lock();
+            state.engine.set_config(parsed.config);
+            state.config_resolved = true;
+        }
+    }
     fn server_stopping(&self, _: &mut dyn ServerHost, _: &mut mod_api::ServerStoppingEvent) {
         *self.lock() = Shared::default();
     }

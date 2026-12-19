@@ -31,3 +31,26 @@ fn parse_setting() {
     assert!(config::parse(&config::example_file_contents()).config.wolf_like_cats);
     assert!(!config::parse("wolfLikeCats = false").config.wolf_like_cats);
 }
+#[test]
+fn bounded_queue_releases_unloaded_entities() {
+    let mut engine = Retaliator::new(config::ServerConfig { wolf_like_cats: false });
+    for id in 10..1010 {
+        let hit = DamageObservation { victim: id, victim_kind: "minecraft:cat", causing: Some(2), direct: Some(2), health_damage: 1. };
+        engine.stage_damage(&hit);
+    }
+    assert_eq!(engine.staged_len(), retaliation::MAX_STAGED);
+    assert_eq!(engine.dropped() as usize, 1000 - retaliation::MAX_STAGED);
+    engine.forget(2);
+    assert!(engine.is_idle());
+}
+#[test]
+fn live_owner_toggle() {
+    let mut engine = Retaliator::new(config::ServerConfig::default());
+    let hit = DamageObservation { victim: 1, victim_kind: "minecraft:player", causing: Some(2), direct: Some(2), health_damage: 1. };
+    engine.set_config(config::parse("wolfLikeCats = false").config);
+    engine.stage_damage(&hit);
+    assert_eq!(engine.staged_len(), 0);
+    engine.set_config(config::parse("wolfLikeCats = true").config);
+    engine.stage_damage(&hit);
+    assert_eq!(engine.staged_len(), 1);
+}

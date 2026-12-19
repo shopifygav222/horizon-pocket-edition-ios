@@ -732,7 +732,7 @@ impl Game<'_> {
             if !path.exists() && std::fs::create_dir_all(&dir).is_ok()
                 && let Ok(mut file) = std::fs::File::create_new(path)
             {
-                let _ = file.write_all(b"# Protect and assist owner. Restart the world after changing.\nwolfLikeCats = true\n");
+                let _ = file.write_all(b"# Protect and assist owner. Off: self-defense only.\nwolfLikeCats = true\n");
             }
         }
         let mut shown = 0;
