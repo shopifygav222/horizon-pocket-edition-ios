@@ -1816,7 +1816,7 @@ struct Game<'a> {
     /// Horizon's own shader pack, while one is picked (`game/modding/native_shaders.rs`).
     native_shaders: native_shaders::NativeShaders,
     /// Native client mods' claimed items, unpolled events and key mappings (game/modding/native_claimed_items.rs).
-    ans_download: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    ans_download: Option<std::sync::mpsc::Receiver<std::result::Result<String, String>>>,
     pending_mod_action: Option<(String, String)>,
     native_input: native_claimed_items::ModInput,
     /// The native lifecycle bookkeeping.

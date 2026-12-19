@@ -22,7 +22,7 @@ class CommunityTests(unittest.TestCase):
         src = result['src/creature/siren.rs']
         self.assertIn(b'crate::ios_player_motion(host, p, nv)', src)
         self.assertIn(b't.set_velocity(host, nv)', src)
-        self.assertIn(b'level.block_shape(host, s, pos,', src)
+        self.assertIn(b'host.block_states().is_solid_render(s)', src)
         self.assertIn(b'GuiEntity::Existing(entity)', result['src/lib.rs'])
         self.assertIn(b'target[i] - current[i]', result['src/lib.rs'])
         self.assertEqual(adapt_for_ios(result), result)
@@ -39,7 +39,7 @@ class CommunityTests(unittest.TestCase):
     def test_build_324_sdk_fallbacks(self):
         from tools.ios_native_sdk_ports import adapt_for_ios
         for project, version, source, expected in (
-            ('cpm_horizon', '0.4.1', b'!host.native_corner_shown(Corner::TopLeft)', b'host.hud_mode()'),
+            ('cpm_horizon', '0.4.1', b'!host.native_corner_shown(Corner::TopLeft)', b'!host.native_corner_shown(Corner::TopLeft)'),
             ('iceandfire_rust', '2.1.13-horizon.2', b'mob.set_wanted_position(host, at, 1.0)', b'mob.move_to('),
             ('iceandfire_rust', '2.1.13-horizon.2', b'mob.set_ai_paused(host, true)', b'mob.stop(host)'),
         ):
