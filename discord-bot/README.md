@@ -28,3 +28,10 @@ Chạy `docker compose up -d --build`, kiểm tra `docker compose logs --tail=30
 
 ## Cập nhật profile luros một lần
 Sau khi đặt DISCORD_TOKEN trong .env, chạy `node --env-file=.env profile.js` hoặc `docker compose run --rm --build luros node profile.js`. Ghi đè avatar, banner và mô tả ứng dụng với hai URL công khai, không phải tài khoản liên kết đã xác minh.
+
+## Cộng đồng và thống kê
+Bật **Server Members Intent** và **Message Content Intent** trước khi chạy. Mời với bot + applications.commands. Cấp xem, gửi, đọc lịch sử, đính kèm tệp và thêm cảm xúc ở các kênh trong CHANNEL_IDS. Để xoá tin rác cần Quản lý tin nhắn; đuổi/cấm/tạm tắt tiếng cần từng quyền tương ứng và vai trò cao hơn đối tượng. Phiếu hỗ trợ cần Quản lý kênh và quyền thiết lập ghi đè vai trò. Không cần cấp Quản trị viên cho bot.
+
+- Quản lý máy chủ chạy `/caidat` tại kênh nhận báo cáo. Chạy lại ở kênh khác sẽ chuyển kênh. Các nút bật/tắt chào mừng, tự trả lời, lọc tin thứ 6 trở đi trong 5 giây và đổi màu ảnh. `/phantich` xuất ảnh ngay. Bắt đầu từ mốc tròn trăm kế tiếp sau lần cấu hình đầu tiên. Không dựng lại lịch sử trước đó. Khi bot trở lại, các mốc bỏ lỡ dựa trên tổng hiện tại, không phải ảnh chụp lịch sử.
+- `/menu` mở nút tương tác, `!trogiup` xem lệnh thường. `!hotro` tạo kênh dành cho người mở, bot và quản trị viên có quyền Administrator. Dùng nút đóng để xoá kênh. `!tangqua 30 Tên quà` chọn ngẫu nhiên một người đã bấm tham gia sau 30 phút, người tổ chức tự trao quà.
+- SQLite lưu tổng vào/ra theo ngày, mã người dùng và tiến trình trò chơi theo máy chủ, phiếu đang mở và lượt bốc thăm. Tin nhắn từ 4 ký tự trở lên được cộng 2 điểm tối đa mỗi phút. Chỉ triển khai một tiến trình cho một cơ sở dữ liệu. Không cần API AI cho các tính năng này.
