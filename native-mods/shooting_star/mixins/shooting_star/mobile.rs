@@ -15,13 +15,30 @@ thread_local! {
     static ACTIVE: Cell<Option<(Skill, i32, [f64; 3], u8)>> = const { Cell::new(None) };
 }
 
-pub(super) fn buttons(out: &mut Vec<String>) {
+const OPTIONS: [(&str, &str, f32, f32, f32, f32); 3] = [
+    ("camera_weight", "Cinematic camera (%)", 0., 100., 5., 100.),
+    ("blast_scale", "Impact radius (%)", 10., 100., 5., 100.),
+    ("line_width", "Effect line width", 1., 5., 0.5, 2.),
+];
+fn option(game: &super::Game<'_>, i: usize) -> f32 {
+    let (key, _, lo, hi, _, default) = OPTIONS[i];
+    game.native_setting("shooting_star", key).and_then(|s| s.parse::<f32>().ok())
+        .filter(|n| n.is_finite()).unwrap_or(default).clamp(lo, hi)
+}
+thread_local! {
+    static STYLE: Cell<[f32;3]> = const { Cell::new([100.,100.,2.]) };
+}
+pub(super) fn buttons(game: &super::Game<'_>, out: &mut Vec<String>) {
     out.extend(Skill::ALL.map(|s| match remaining(s) {
         0 => s.title().to_owned(),
         secs => format!("{} ({secs}s)", s.title()),
     }));
     out.push(["Impact: visuals only", "Impact: damage", "Impact: damage + break blocks"][MODE.get() as usize].into());
     out.push("Cancel skill and pending impacts".into());
+    for (i, (key,label,lo,hi,step,_)) in OPTIONS.into_iter().enumerate() {
+        let value = option(game, i);
+        out.push(format!("{key}\x1f{lo}\x1f{hi}\x1f{step}\x1f{label}: {value}"));
+    }
 }
 
 fn remaining(skill: Skill) -> u64 {
@@ -60,6 +77,7 @@ pub(super) fn draw(game: &super::Game<'_>, draw: &mut WorldGeometry) {
         let mut casts = CASTS.get();
         casts[skill.index() as usize] = Some(Instant::now());
         CASTS.set(casts);
+        STYLE.set(std::array::from_fn(|i| option(game, i)));
         let subject = Subject { feet, target, forward: [-s, 0., c] };
         FILM.replace(Some((starling_stellar::film(skill, target), subject)));
         ACTIVE.set(Some((skill, 0, target, MODE.get())));
@@ -73,8 +91,9 @@ pub(super) fn draw(game: &super::Game<'_>, draw: &mut WorldGeometry) {
         return;
     }
     let color = skill.color() | (((1.0 - t) * 255.) as u32) << 24;
+    let width = STYLE.get()[2];
     let mut line = |a, b| {
-        let _ = draw.lines(&[WorldLine::new(a, b, color, 2., WorldDepth::Tested)]);
+        let _ = draw.lines(&[WorldLine::new(a, b, color, width, WorldDepth::Tested)]);
     };
     if skill == Skill::SevenStars {
 
@@ -152,7 +171,7 @@ pub(super) fn pose(game: &super::Game<'_>, pos: &mut [f64;3], yaw: &mut f32, pit
         let t = age as f32 + game.frame_world_partial_tick().clamp(0., 1.) as f32;
         if film.finished(t) { return; }
         if let Some(shot) = film.pose(t, subject, &Terrain(game)) {
-            let view = cutscenes::blend(*pos, *yaw, *pitch, &shot, film.weight(t, None));
+            let view = cutscenes::blend(*pos, *yaw, *pitch, &shot, film.weight(t, None) * STYLE.get()[0] / 100.);
             *pos = view.position;
             *yaw = view.yaw();
             *pitch = view.pitch();
@@ -173,7 +192,7 @@ pub(super) fn tick(game: &mut super::Game<'_>) {
     let Some((center, power)) = starling_stellar::impact(skill, age + 1, at) else { return };
     use super::explosion::BlockInteraction;
     let blocks = if mode == 2 { BlockInteraction::DestroyWithDecay } else { BlockInteraction::Keep };
-    if let Err(err) = game.server_explode(center, power, blocks, false) {
+    if let Err(err) = game.server_explode(center, power * STYLE.get()[1] / 100., blocks, false) {
         log::warn!("Shooting Star impact: {err}");
     }
 }

@@ -1,4 +1,5 @@
 fn tween_toggle(game: &mut crate::game::Game<'_>, mod_id: &str, button: usize) {
+    if mod_id == "gui_tween" { crate::game::gui_tween_mobile::reset(game, button); }
     if mod_id == "gui_tween"
         && let Some(&(key, _)) = crate::game::gui_tween_mobile::CONTROLS.get(button)
     {

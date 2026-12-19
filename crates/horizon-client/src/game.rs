@@ -1816,6 +1816,7 @@ struct Game<'a> {
     /// Horizon's own shader pack, while one is picked (`game/modding/native_shaders.rs`).
     native_shaders: native_shaders::NativeShaders,
     /// Native client mods' claimed items, unpolled events and key mappings (game/modding/native_claimed_items.rs).
+    pending_mod_action: Option<(String, String)>,
     native_input: native_claimed_items::ModInput,
     /// The native lifecycle bookkeeping.
     native_lifecycle: native_lifecycle::NativeLifecycle,
@@ -4653,6 +4654,17 @@ impl Game<'_> {
         // picks: the attribute carries creative's and a server's modifiers.
         self.entity_reach = self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0);
         self.block_reach = self.interaction_range("minecraft:block_interaction_range", 4.5, 5.0);
+        if self.pending_mod_action.is_some() && self.playing() && self.player.is_some()
+            && let Some((id, action)) = self.pending_mod_action.take()
+            && self.native_on(&id)
+        {
+            if id == "ans_beyond" {
+                self.native_mod_screen_open(&id);
+            } else {
+                // Local hook only: never send a menu shortcut to a server.
+                self.client_mod_command(&action);
+            }
+        }
         self.tick_debug_keys()?;
         self.tick_debug_charts();
         self.tick_tutorial();
@@ -11547,6 +11559,7 @@ impl<'a> Game<'a> {
             recipe_tables: Default::default(),
             panel: Default::default(),
             native_shaders: Default::default(),
+            pending_mod_action: None,
             native_input: Default::default(),
             native_lifecycle: Default::default(),
             resident_entities: Default::default(),
