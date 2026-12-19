@@ -1,0 +1,36 @@
+"""Preflight pinned SDK build copies against known incompatible API calls and hook names."""
+import re
+from pathlib import Path
+
+import ios_community
+import ios_native_sdk as sdk
+from ios_native_sdk_ports import adapt_for_ios
+
+
+def check():
+    hooks = Path(__file__).resolve().parents[1] / 'crates/horizon-mod-vocab/src/hooks'
+    declared = set(re.findall(r'fn (\w+)\(', '\n'.join(p.read_text() for p in hooks.glob('*.rs'))))
+    missing = []
+    for key in ios_community.PINS:
+        package = adapt_for_ios(ios_community.sdk_files(key, sdk.members))
+        sdk.plan(package)
+        for name, data in package.items():
+            if not name.endswith('.rs'):
+                continue
+            source = data.decode()
+            for hook in re.findall(r'fn (\w+)\(&self,[^\n]+Event\b', source):
+                if hook not in declared:
+                    missing.append(f'{key}/{name}: unsupported hook {hook}')
+            for call in re.findall(
+                r'\.(native_corner_shown|set_ai_paused|ai_paused|set_wanted_position|'
+                r'registry_entries|registry_entry|registry_entry_in_tag|fill_gradient|'
+                r'all_keybinds|set_keybind|push_clip|pop_clip|blur_behind|request_screenshot)\(', source
+            ):
+                missing.append(f'{key}/{name}: unsupported method {call}')
+        print(f'{key}: planned {len(package)} files')
+    if missing:
+        raise SystemExit('\n'.join(missing))
+
+
+if __name__ == '__main__':
+    check()

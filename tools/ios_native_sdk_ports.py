@@ -2068,7 +2068,83 @@ def _adapt_ice_fire(files: dict[str, bytes]) -> None:
             files[name] = source
 
 
+def _adapt_building_generator(files: dict[str, bytes]) -> None:
+    path = 'src/client_ui.rs'
+    files[path] = files[path].replace(
+        b'if need_world_blocks\n            && let Some(entries) = host.registry_entries("minecraft:block")\n        {',
+        b'if need_world_blocks {\n            let entries = host.block_keys();',
+    ).replace(b'for ident in entries {\n                if host.item_key(&ident)',
+              b'for key in entries {\n                let ident = key.id(&*host);\n                if host.item_key(&ident)')
+
+
+_MUSICA_IOS = r'''
+#[derive(Clone)]
+struct RegisteredKeyBind {
+    owner: &'static str,
+    id: &'static str,
+    key: String,
+    modifiers: u32,
+}
+fn ios_bindings(host: &dyn ClientHost) -> Vec<RegisteredKeyBind> {
+    KEYS.iter().filter_map(|&(id, _)| {
+        let (key, modifiers) = host.mod_key(ID, id)?;
+        Some(RegisteredKeyBind {owner: ID, id, key, modifiers: modifiers.bits})
+    }).collect()
+}
+fn ios_gradient(draw: &mut dyn DrawContext, [x,y,w,h]: [f32;4], a:u32, b:u32) {
+    let n = h.ceil().clamp(1., 16.) as u32;
+    for i in 0..n {
+        let t = i as f32 / (n - 1).max(1) as f32;
+        let alpha = (a >> 24) as f32 * (1. - t) + (b >> 24) as f32 * t;
+        let band = h / n as f32;
+        draw.fill([x, y + i as f32 * band, w, band], ((alpha.round() as u32) << 24) | mix(a, b, t));
+    }
+}
+'''
+
+
+def _adapt_musica(files: dict[str, bytes]) -> None:
+    src = files['src/lib.rs'].decode()
+    if 'fn ios_bindings(' in src:
+        return
+
+    def span(start, stop, replacement):
+        nonlocal src
+        i = src.index(start)
+        j = src.index(stop, i)
+        src = src[:i] + replacement + src[j:]
+
+    # Only the game controls page can change mappings in this SDK. Do not claim
+    # success for unsupported photo capture or writes to the controls registry.
+    span('fn rebind_keys(', 'fn key(id:', '''fn rebind_keys(_: &mut dyn ClientHost, changes: &[(&'static str, String, u32)]) -> Option<String> {
+    (!changes.is_empty()).then(|| tr!("musica.ui.keys.failed").to_string())
+}
+
+''')
+    span('let msg = match host.request_screenshot()', 'lock(&self.player).toast(msg);',
+         'let msg = tr!("musica.ui.photo.failed");\n            ')
+    span('let corner = |r: bool| if r { mod_api::Corner::TopRight', '            }\n            let x = if right',
+         'hidden = !matches!(host.hud_mode(), HudMode::AllVisible);\n')
+    # No scissor stack: progress the highlighted word by character rather than
+    # drawing its whole highlight at the first syllable. Preview already fits pw.
+    span('let zw = ww * f.zoom;', '                    }\n                }\n                // Bounce:',
+         '''let count = (word.chars().count() as f32 * done).ceil() as usize;
+                        let prefix: String = word.chars().take(count).collect();
+                        paint_zoom(draw, &prefix, wx, wy, s, f.zoom, argb(f.rgb, line_alpha), true);
+''')
+    src = src.replace('let _ = draw.push_clip([px, py, pw, ph]);', '').replace('let _ = draw.pop_clip();', '')
+    src = src.replace('draw.blur_behind();', '').replace('draw.fill_gradient(', 'ios_gradient(draw, ')
+    src = src.replace('host.all_keybinds()', 'ios_bindings(host)')
+    src = src.replace('let mut right = host.setting_choice', 'let right = host.setting_choice')
+    src = src.replace('fn camera_roll(', 'fn camera_shake(').replace(
+        'event: &mut CameraRollEvent', "event: &mut CameraShakeEvent<'_>"
+    ).replace('event.roll += amp * swing;', 'event.shake.roll += amp * swing;')
+    files['src/lib.rs'] = (src + _MUSICA_IOS).encode()
+
+
 ADAPTERS = {
+    ("musica", "1.16.0"): _adapt_musica,
+    ("building_generator", "0.8.0"): _adapt_building_generator,
     ("cpm_horizon", "0.4.1"): _adapt_cpm,
     ("iceandfire_rust", "2.1.13-horizon.2"): _adapt_ice_fire,
     ("universal_viewer", "0.2.1"): _adapt_universal_viewer,
