@@ -297,12 +297,6 @@ impl Game<'_> {
     /// saved, so a calmer start restores the player's file.
     pub(crate) fn tick_jetsam_guard(&mut self) {
         use horizon_client_render::{jetsam, system_stats};
-        if !self.settings.horizon.jetsam_guard {
-            #[cfg(target_os = "ios")]
-            self.streaming.constrain_mesh_queue(false);
-            self.jetsam.level = 0;
-            return;
-        }
         let Some(headroom) = system_stats::available_now() else {
             return;
         };
@@ -313,10 +307,16 @@ impl Game<'_> {
         // Start reducing producer pressure before sacrificing viewing distance.
         // Hysteresis avoids repeatedly dropping the recycling pool at the threshold.
         #[cfg(target_os = "ios")]
-        if pressure > 0 || headroom < 256 << 20 {
+        if pressure > 0 || headroom < 512 << 20 {
             self.streaming.constrain_mesh_queue(true);
-        } else if headroom >= 384 << 20 {
+        } else if headroom >= 704 << 20 {
             self.streaming.constrain_mesh_queue(false);
+        }
+        // Queue backpressure protects allocations even when the player opts
+        // out of automatic quality changes.
+        if !self.settings.horizon.jetsam_guard {
+            self.jetsam.level = 0;
+            return;
         }
         let want = jetsam::level_for(headroom, jetsam::floors(self.settings.horizon.ram_budget))
             .max(if pressure >= 2 { 3 } else { pressure });
@@ -380,15 +380,15 @@ impl Game<'_> {
             mib(system_stats::heap_now()),
             mib(system_stats::available_now())
         );
-        if !self.settings.horizon.jetsam_guard {
-            return;
-        }
         #[cfg(target_os = "ios")]
         {
             self.streaming.constrain_mesh_queue(true);
             if let Some(r) = &mut self.renderer {
                 r.release_idle_frame_target();
             }
+        }
+        if !self.settings.horizon.jetsam_guard {
+            return;
         }
         // UIKit can deliver a burst for one pressure event. Avoid repeating
         // renderer changes before the first release is reflected in headroom.

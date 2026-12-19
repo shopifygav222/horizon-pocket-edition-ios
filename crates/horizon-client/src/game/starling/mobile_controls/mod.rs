@@ -1864,6 +1864,16 @@ impl Game<'_> {
             self.mobile.ui.cursor_initialized = false;
         }
         self.mobile.ui.mouse_buttons_pos = self.mobile.controls.settings.mouse_buttons_pos;
+        self.sync_mobile_viewport();
+    }
+
+    fn sync_mobile_viewport(&mut self) {
+        #[cfg(target_os = "ios")]
+        if let Some(r) = self.renderer.as_ref() {
+            let size = [r.config.width, r.config.height];
+            self.sync_interface_cursor(size);
+        }
+        #[cfg(not(target_os = "ios"))]
         if let Some(b) = self.gui_batch() {
             self.mobile
                 .ui
@@ -1875,12 +1885,8 @@ impl Game<'_> {
     pub(super) fn android_sync_pointer(&mut self) {
         self.mobile.ui.pointer_off = !self.mobile.controls.settings.virtual_mouse_enabled;
         let in_menu = self.pad_in_menu() || (cfg!(target_os = "ios") && self.catalog_open());
-        if self.mobile.ui.virtual_mouse
-            && let Some(b) = self.gui_batch()
-        {
-            self.mobile
-                .ui
-                .sync_viewport_cursor(&mut self.cursor, [b.width, b.height]);
+        if self.mobile.ui.virtual_mouse {
+            self.sync_mobile_viewport();
         }
         let want = self.mobile.ui.compute_virtual_mouse_visibility(
             &self.mobile.controls,

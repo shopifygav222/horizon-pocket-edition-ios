@@ -2327,12 +2327,24 @@ impl Streaming {
         };
         let room = capacity.saturating_sub(self.meshing.len() + self.upload_backlog);
         nearest_first(&mut candidates, room);
+        // Candidates are columns, but each section holds a separate mesh job.
+        // On iOS charge every job, not just the first one in each column.
+        let mut remaining = if cfg!(target_os = "ios") { room } else { usize::MAX };
         for (_, x, z, sections) in candidates.drain(..) {
+            if remaining == 0 {
+                break;
+            }
             let Some(region) = Self::region(world, x, z) else {
                 continue;
             };
             world.dirty_sections.take_column(x, z);
             for sy in sections.iter().map(|sy| sy as i32) {
+                if remaining == 0 {
+                    // take_column removed these too. Retry them on a later frame.
+                    world.dirty_sections.insert((x, sy, z));
+                    continue;
+                }
+                remaining -= 1;
                 let first = self.meshed.insert((x, z));
                 self.sequence += 1;
                 self.meshing.insert((x, sy, z), self.sequence);
