@@ -23,12 +23,13 @@ static NSURL *store(void){
 }
 #import <sqlite3.h>
 #import "Languages.h"
+#import "Arena.h"
 static NSString *const autoKey=@"vn.lvc38.autoSave";
 static NSString *const savedNote=@"vn.lvc38.didSave";
 static NSInteger lastChange=-1;
 @interface LVCToolsSheet:UIViewController<UITableViewDataSource,UITableViewDelegate,UITextViewDelegate>
 @property(nonatomic,weak) UIView<UIKeyInput> *target;
-@property(nonatomic) BOOL clips,docked;
+@property(nonatomic) BOOL clips,docked,ai;
 -(void)draftChanged;
 @end
 static __weak LVCToolsSheet *active;
@@ -106,7 +107,7 @@ static void closeDock(UIView *field);
     if(_docked){[self compact];return;}
     UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],[stack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],[stack.topAnchor constraintEqualToAnchor:safe.topAnchor constant:16],[stack.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8]]];
-    UILabel *title=[UILabel new];title.font=[UIFont boldSystemFontOfSize:24];title.text=_clips?@"Bộ nhớ tạm":@"Dịch văn bản";
+    UILabel *title=[UILabel new];title.font=[UIFont boldSystemFontOfSize:24];title.text=_ai?@"Arena AI":_clips?@"Bộ nhớ tạm":@"Dịch văn bản";
     UIStackView *header=[[UIStackView alloc]initWithArrangedSubviews:@[title,[self button:@"" icon:@"xmark" action:@selector(close)]]];[stack addArrangedSubview:header];
     status=[UILabel new];status.font=[UIFont systemFontOfSize:13];status.numberOfLines=2;status.textColor=UIColor.secondaryLabelColor;
     if(_clips)[self buildClips];else [self buildTranslation];
@@ -245,7 +246,8 @@ static void closeDock(UIView *field);
 -(void)buildTranslation {
     src=0;dst=1;cache=[NSCache new];cache.countLimit=24;
     NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;cfg.timeoutIntervalForRequest=10;cfg.HTTPCookieStorage=nil;cfg.URLCache=nil;
-    session=[NSURLSession sessionWithConfiguration:cfg];
+    if(_ai){cfg.timeoutIntervalForRequest=90;cfg.URLCredentialStorage=nil;}
+    session=[NSURLSession sessionWithConfiguration:cfg delegate:_ai?[LVCArenaTransport new]:nil delegateQueue:nil];
     from=[self button:@"" icon:@"chevron.down" action:nil];to=[self button:@"" icon:@"chevron.down" action:nil];
     UIButton *swap=[self button:@"" icon:@"arrow.left.arrow.right" action:@selector(swap)];
     UIStackView *pair=[[UIStackView alloc]initWithArrangedSubviews:@[from,swap,to]];pair.spacing=6;[from.widthAnchor constraintEqualToAnchor:to.widthAnchor].active=YES;[swap.widthAnchor constraintEqualToConstant:50].active=YES;[stack addArrangedSubview:pair];
@@ -258,7 +260,77 @@ static void closeDock(UIView *field);
     }
     insert=[self button:@"Chèn" icon:@"arrow.down" action:@selector(useResult)];copyButton=[self button:@"Chép" icon:@"doc.on.doc" action:@selector(copyResult)];
     if(!_docked&&!source.text.length)[stack insertArrangedSubview:[self button:@"Dán văn bản đã sao chép" icon:@"doc.on.clipboard" action:@selector(readCopied)] atIndex:2];
+    if(_ai){
+        [pair removeFromSuperview];
+        [stack insertArrangedSubview:[self button:@"Cấu hình API" icon:@"gearshape" action:@selector(configureAI)] atIndex:1];
+        [self row:@[[self button:@"Gửi" icon:@"sparkles" action:@selector(askAI)],copyButton,insert]];
+        [self textViewDidChange:source];return;
+    }
     [self row:@[[self button:@"Dịch" icon:@"globe" action:@selector(send)],copyButton,insert]];[self menus];
+}
+-(void)configureAI {
+    NSDictionary *profile=lvcProfile();
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Arena AI" message:@"Nhập URL HTTPS đầy đủ của Chat Completions và mã model. Chỉ dùng trong ứng dụng tin cậy. Khoá lưu riêng cho ứng dụng này." preferredStyle:UIAlertControllerStyleAlert];
+    for(NSString *field in @[@"url",@"model",@"key"]){
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *f){
+            f.autocapitalizationType=UITextAutocapitalizationTypeNone;
+            f.autocorrectionType=UITextAutocorrectionTypeNo;
+            f.secureTextEntry=[field isEqualToString:@"key"];
+            f.placeholder=f.secureTextEntry?@"API key":[field isEqualToString:@"url"]?@"https://…/v1/chat/completions":@"Model ID";
+            if(!f.secureTextEntry)f.text=profile[field];
+        }];
+    }
+    __weak UIAlertController *form=alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    if(profile)[alert addAction:[UIAlertAction actionWithTitle:@"Xoá cấu hình" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+        [self textViewDidChange:self->source];
+        self->status.text=SecItemDelete((__bridge CFDictionaryRef)lvcAccount())==errSecSuccess?@"Đã xoá khoá.":@"Không xoá được khoá.";
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        NSArray<UITextField*> *fields=form.textFields;
+        NSCharacterSet *ws=NSCharacterSet.whitespaceAndNewlineCharacterSet;
+        NSString *url=[fields[0].text stringByTrimmingCharactersInSet:ws];
+        NSString *model=[fields[1].text stringByTrimmingCharactersInSet:ws];
+        NSString *key=[fields[2].text stringByTrimmingCharactersInSet:ws];
+        NSURL *u=[NSURL URLWithString:url];
+        if(![u.scheme.lowercaseString isEqualToString:@"https"]||!u.host.length||u.user||u.password||u.query||u.fragment||!model.length||!key.length||[key rangeOfCharacterFromSet:ws].location!=NSNotFound){
+            self->status.text=@"Kiểm tra URL HTTPS, mã model và khoá mới.";return;
+        }
+        [self textViewDidChange:self->source];
+        self->status.text=lvcSaveProfile(@{@"url":url,@"model":model,@"key":key})?@"Đã lưu trong Keychain. Bấm Gửi để hỏi AI.":@"Không thể lưu vào Keychain của ứng dụng.";
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+-(void)askAI {
+    NSDictionary *profile=lvcProfile();
+    if(!profile){[self configureAI];return;}
+    NSString *prompt=source.text;
+    if(!prompt.length||prompt.length>12000){status.text=@"Nhập từ 1 đến 12.000 ký tự.";return;}
+    [self textViewDidChange:source];[source resignFirstResponder];
+    NSURL *url=[NSURL URLWithString:profile[@"url"]];
+    if(![url.scheme.lowercaseString isEqualToString:@"https"]||!url.host.length)return;
+    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod=@"POST";
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:[@"Bearer " stringByAppendingString:profile[@"key"]] forHTTPHeaderField:@"Authorization"];
+    request.HTTPBody=[NSJSONSerialization dataWithJSONObject:@{@"model":profile[@"model"],@"messages":@[@{@"role":@"user",@"content":prompt}],@"stream":@NO} options:0 error:NULL];
+    NSUInteger ticket=generation;
+    status.text=[NSString stringWithFormat:@"Đang hỏi %@…",url.host];
+    __weak typeof(self) weak=self;
+    task=[session dataTaskWithRequest:request completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
+        NSInteger code=[(NSHTTPURLResponse*)response statusCode];
+        id root=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
+        id choices=[root isKindOfClass:NSDictionary.class]?root[@"choices"]:nil;
+        id choice=[choices isKindOfClass:NSArray.class]?[choices firstObject]:nil;
+        id msg=[choice isKindOfClass:NSDictionary.class]?choice[@"message"]:nil;
+        id content=[msg isKindOfClass:NSDictionary.class]?msg[@"content"]:nil;
+        BOOL ok=!error&&code==200&&[content isKindOfClass:NSString.class]&&[content length]>0;
+        dispatch_async(dispatch_get_main_queue(),^{
+            LVCToolsSheet *k=weak;if(!k||ticket!=k->generation)return;
+            k->output.text=ok?content:@"";k->copyButton.enabled=ok;k->insert.enabled=ok&&eligible(k.target);
+            k->status.text=ok?@"Kiểm tra câu trả lời trước khi chèn.":error?@"Lỗi kết nối.":code==401?@"Khoá bị từ chối.":code==429?@"Đã chạm hạn mức.":[NSString stringWithFormat:@"HTTP %ld · Kiểm tra URL, model và định dạng Chat Completions.",(long)code];
+        });
+    }];[task resume];
 }
 -(void)readCopied {
     NSString *text=UIPasteboard.generalPasteboard.string;
@@ -279,9 +351,10 @@ static void closeDock(UIView *field);
 }
 -(void)swap{NSInteger old=src?: (dst==1?2:1);src=dst;dst=old;if(output.text.length)source.text=output.text;[self menus];}
 -(void)useResult{[self paste:output.text];}
--(void)copyResult{UIPasteboard.generalPasteboard.string=output.text;status.text=@"Đã sao chép bản dịch.";}
+-(void)copyResult{UIPasteboard.generalPasteboard.string=output.text;status.text=@"Đã sao chép.";}
 -(void)textViewDidChange:(UITextView*)v {
     [task cancel];generation++;output.text=@"";insert.enabled=copyButton.enabled=NO;
+    if(_ai){status.text=@"Chỉ gửi nội dung ô trên khi bấm Gửi. Không nhập thông tin riêng tư.";return;}
     if(_docked){output.text=source.text.length?source.text:@"Gõ vào ô chat hoặc bấm Dán";status.text=@"🌐 Dịch qua Google · ↓ Chèn bản dịch";return;}
     status.text=[NSString stringWithFormat:@"%lu/1500 byte · Bấm Dịch sẽ gửi ô trên đến Google Dịch. Không nhập thông tin riêng tư.",(unsigned long)[source.text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]];
 }
@@ -377,6 +450,13 @@ static void placeFallback(LVCKeyRow *row){
     if(!v.isFirstResponder||!eligible(v))return;
     NSInteger t=button.tag;
     if(t<2){[self open:t==1];return;}
+    if(t==8){
+        UIViewController *vc=v.window.rootViewController;
+        while(vc.presentedViewController)vc=vc.presentedViewController;
+        if(!vc||active||[vc isKindOfClass:UIAlertController.class])return;
+        LVCToolsSheet *sheet=[LVCToolsSheet new];sheet.ai=YES;sheet.target=v;active=sheet;
+        [sheet loadViewIfNeeded];[vc presentViewController:sheet animated:YES completion:nil];return;
+    }
     if(t==7){[v resignFirstResponder];return;}
     if(t==6){
         NSUserDefaults *p=NSUserDefaults.standardUserDefaults;
@@ -408,8 +488,8 @@ static void refresh(void){
     row.field=field;[row theme];row.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     UIStackView *icons=[[UIStackView alloc]initWithFrame:row.bounds];icons.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[row addSubview:icons];
     icons.distribution=UIStackViewDistributionFillEqually;
-    NSArray *symbols=@[@"character.book.closed",@"doc.on.clipboard",@"selection.pin.in.out",@"doc.on.doc",@"chevron.left",@"chevron.right",@"circle.lefthalf.filled",@"keyboard.chevron.compact.down"];
-    NSArray *titles=@[@"Dịch",@"Bộ nhớ tạm",@"Chọn tất cả",@"Chép phần chọn",@"Trái",@"Phải",@"Đổi màu",@"Ẩn bàn phím"];
+    NSArray *symbols=@[@"character.book.closed",@"doc.on.clipboard",@"selection.pin.in.out",@"doc.on.doc",@"chevron.left",@"chevron.right",@"circle.lefthalf.filled",@"keyboard.chevron.compact.down",@"sparkles"];
+    NSArray *titles=@[@"Dịch",@"Bộ nhớ tạm",@"Chọn tất cả",@"Chép phần chọn",@"Trái",@"Phải",@"Đổi màu",@"Ẩn bàn phím",@"Arena AI"];
     for(int i=0;i<symbols.count;i++){
         UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.tag=i;b.tintColor=UIColor.labelColor;b.accessibilityLabel=titles[i];
         UIImageSymbolConfiguration *cfg=[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];

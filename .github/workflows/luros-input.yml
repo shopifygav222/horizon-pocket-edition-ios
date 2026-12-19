@@ -1,7 +1,7 @@
 name: Luros Input universal DEB
 on:
   push:
-    paths: ['.github/workflows/luros-input.yml', 'LurosKeyboard/Tools.m', 'LurosKeyboard/tweak.sh']
+    paths: ['.github/workflows/luros-input.yml', 'LurosKeyboard/Tools.m', 'LurosKeyboard/Arena.h', 'LurosKeyboard/tweak.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,5 +18,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Luros-Universal
-          path: LurosKeyboard/LurosInput_0.13.deb
+          path: LurosKeyboard/LurosInput_0.14.deb
           if-no-files-found: error
