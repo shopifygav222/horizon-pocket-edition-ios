@@ -1,0 +1,19 @@
+name: Arena System DEB
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ArenaBubble
+      - run: brew install dpkg
+      - run: bash ArenaBubble/system-build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArenaSystem-RootHide
+          path: ArenaBubble/ArenaSystem_*.deb
+          if-no-files-found: error

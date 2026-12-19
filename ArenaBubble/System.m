@@ -59,12 +59,13 @@ static UIButton *head;
 @end
 static void update(void){
     BOOL enabled=[NSUserDefaults.standardUserDefaults boolForKey:@"LVCArenaOn"];
-    if(enabled&&!overlay)for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class]){
+    if(enabled&&!overlay)for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class] && ((UIWindowScene *)scene).screen==UIScreen.mainScreen){
         overlay=[[LVCArenaWindow alloc]initWithWindowScene:(UIWindowScene *)scene];overlay.windowLevel=UIWindowLevelAlert+1;overlay.rootViewController=[LVCArenaHost new];break;
     }
     overlay.hidden=!enabled;
 }
 __attribute__((constructor))static void setup(void){dispatch_async(dispatch_get_main_queue(),^{
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"LVCArenaOn":@YES}];
     int token;notify_register_dispatch(Toggle,&token,dispatch_get_main_queue(),^(int t){NSUserDefaults *p=NSUserDefaults.standardUserDefaults;[p setBool:![p boolForKey:@"LVCArenaOn"] forKey:@"LVCArenaOn"];update();});
     [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){update();}];update();
 });}
