@@ -8,7 +8,7 @@ umask 022
 loc=Library/MobileSubstrate/DynamicLibraries
 cc=Library/ControlCenter/Bundles/ArenaControl.bundle
 mkdir -p "$pkg/$loc" "$pkg/$cc" "$pkg/DEBIAN"
-sed 's/^Version:.*/Version: 0.6.0/;s/^Package:.*/Package: vn.lvc38.arenasystem/;s/^Name:.*/Name: Arena System (Experimental)/;s/^Depends:.*/&, com.opa334.ccsupport/;s/^Description:.*/Description: SpringBoard shortcut to Reynard with Control Center toggle./' control > "$pkg/DEBIAN/control"
+sed 's/^Version:.*/Version: 0.7.0/;s/^Package:.*/Package: vn.lvc38.arenasystem/;s/^Name:.*/Name: Arena System (Experimental)/;s/^Depends:.*/&, com.opa334.ccsupport/;s/^Description:.*/Description: SpringBoard shortcut to Reynard with Control Center toggle./' control > "$pkg/DEBIAN/control"
 echo '{ Filter = { Bundles = ( "com.apple.springboard" ); }; }' > "$pkg/$loc/ArenaSystem.plist"
 python3 - "$pkg/$cc/Info.plist" <<'PY'
 import plistlib,sys
@@ -23,4 +23,4 @@ compile(){
 }
 compile "$loc/ArenaSystem.dylib" -dynamiclib -Wl,-install_name,@loader_path/.jbroot/$loc/ArenaSystem.dylib
 compile "$cc/ArenaControl" -DMODULE -bundle
-dpkg-deb --root-owner-group -Zxz -b "$pkg" ArenaSystem_0.6.0_iphoneos-arm64e.deb
+dpkg-deb --root-owner-group -Zxz -b "$pkg" ArenaSystem_0.7.0_iphoneos-arm64e.deb

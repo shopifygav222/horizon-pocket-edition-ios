@@ -8,8 +8,8 @@ mkdir -p "$ext" "$t/DEBIAN"
 python3 - "$app" "$ext" <<'PY'
 import sys,plistlib
 for i,path in enumerate(sys.argv[1:]):
- p=dict(CFBundleExecutable=['Luros','Keys'][i],CFBundleIdentifier='vn.lvc38.luroskeys'+'.keyboard'*i,CFBundleDisplayName='Luros',CFBundleName='Luros',CFBundleVersion='1',CFBundleShortVersionString='0.1',CFBundlePackageType=['APPL','XPC!'][i],MinimumOSVersion='16.3',CFBundleSupportedPlatforms=['iPhoneOS'],UIDeviceFamily=[1])
- if i:p['NSExtension']=dict(NSExtensionPointIdentifier='com.apple.keyboard-service',NSExtensionPrincipalClass='LurosKeys',NSExtensionAttributes=dict(PrimaryLanguage='vi-VN',IsASCIICapable=True,PrefersRightToLeft=False,RequestsOpenAccess=True))
+ p=dict(CFBundleExecutable=['Luros','Keys'][i],CFBundleIdentifier='vn.lvc38.luroskeys'+'.keyboard'*i,CFBundleDisplayName='Luros',CFBundleName='Luros',CFBundleVersion='2',CFBundleShortVersionString='0.2',CFBundlePackageType=['APPL','XPC!'][i],MinimumOSVersion='16.3',CFBundleSupportedPlatforms=['iPhoneOS'],UIDeviceFamily=[1])
+ if i:p['NSExtension']=dict(NSExtensionPointIdentifier='com.apple.keyboard-service',NSExtensionPrincipalClass='LurosKeys',NSExtensionAttributes=dict(PrimaryLanguage='vi-VN',IsASCIICapable=False,PrefersRightToLeft=False,RequestsOpenAccess=True))
  else:p['UILaunchScreen']={}
  plistlib.dump(p,open(path+'/Info.plist','wb'))
 PY
@@ -22,7 +22,7 @@ done
 cat > "$t/DEBIAN/control" <<END
 Package: vn.lvc38.luroskeys
 Name: Luros Keyboard
-Version: 0.1
+Version: 0.2
 Architecture: iphoneos-arm64e
 Maintainer: lvc38_
 Section: Utilities
@@ -35,4 +35,8 @@ uicache -p /Applications/Luros.app || uicache -a
 END
 chmod 755 "$t/DEBIAN/postinst"
 chmod 755 "$t"
-dpkg-deb --root-owner-group -Zxz -b "$t" LurosKeyboard_0.1.deb
+dpkg-deb --root-owner-group -Zxz -b "$t" LurosKeyboard_0.2.deb
+mkdir "$t/Payload"
+mv "$app" "$t/Payload/"
+(cd "$t" && zip -qr LurosKeyboard.ipa Payload)
+cp "$t/LurosKeyboard.ipa" LurosKeyboard_0.2.ipa

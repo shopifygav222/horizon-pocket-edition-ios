@@ -6,8 +6,16 @@
 @implementation LurosApp
 -(BOOL)application:(UIApplication*)app didFinishLaunchingWithOptions:(NSDictionary*)o {
  self.window=[[UIWindow alloc]initWithFrame:UIScreen.mainScreen.bounds];UIViewController *v=[UIViewController new];self.window.rootViewController=v;
- UITextView *t=[[UITextView alloc]initWithFrame:v.view.bounds];t.autoresizingMask=18;t.backgroundColor=UIColor.systemBackgroundColor;t.textColor=UIColor.labelColor;t.font=[UIFont systemFontOfSize:19];t.textContainerInset=UIEdgeInsetsMake(60,22,30,22);
- t.text=@"Luros Keyboard  ·  0.1\n\nCài đặt → Cài đặt chung → Bàn phím → Các bàn phím → Thêm bàn phím mới → Luros.\n\nGiữ 🌐 để chọn Luros. Bật Cho phép truy cập đầy đủ nếu cần dán từ clipboard hoặc dịch qua MyMemory. Chỉ gửi bản nháp khi bấm dịch. Đừng gửi nội dung riêng tư.\n\nGõ thử ở đây:\n";[v.view addSubview:t];[self.window makeKeyAndVisible];return YES;
+ v.view.backgroundColor=[UIColor colorWithRed:.09 green:.08 blue:.12 alpha:1];
+ UIStackView *stack=[UIStackView new];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=16;stack.translatesAutoresizingMaskIntoConstraints=NO;[v.view addSubview:stack];
+ UILayoutGuide *safe=v.view.safeAreaLayoutGuide;
+ [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:22],[stack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-22],[stack.topAnchor constraintEqualToAnchor:safe.topAnchor constant:28]]];
+ for(NSString *line in @[@"LUROS   /   02",@"Bàn phím tiếng Việt",@"Cài đặt → Cài đặt chung → Bàn phím → Các bàn phím → Thêm bàn phím mới → Luros.\n\nChạm ô bên dưới, giữ 🌐 rồi chọn Luros."]){
+    UILabel *l=[UILabel new];l.numberOfLines=0;l.text=line;l.textColor=[line hasPrefix:@"LUROS"]?[UIColor colorWithRed:.72 green:.75 blue:1 alpha:1]:UIColor.whiteColor;l.font=[line hasPrefix:@"Bàn"]?[UIFont boldSystemFontOfSize:29]:[UIFont systemFontOfSize:15];[stack addArrangedSubview:l];
+ }
+ UITextField *t=[UITextField new];t.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;t.placeholder=@"Gõ thử: tieengs Vieetj";t.backgroundColor=[UIColor colorWithWhite:1 alpha:.1];t.layer.cornerRadius=16;t.leftView=[[UIView alloc]initWithFrame:CGRectMake(0,0,14,1)];t.leftViewMode=UITextFieldViewModeAlways;[t.heightAnchor constraintEqualToConstant:58].active=YES;[stack addArrangedSubview:t];
+ UILabel *info=[UILabel new];info.text=@"Chỉ cần quyền đầy đủ khi lưu clipboard hoặc gửi bản nháp đến MyMemory để dịch. Không gửi thông tin riêng tư.";info.numberOfLines=0;info.font=[UIFont systemFontOfSize:14];info.textColor=[UIColor colorWithWhite:1 alpha:.65];[stack addArrangedSubview:info];
+ [self.window makeKeyAndVisible];return YES;
 }
 @end
 int main(int argc,char **argv){@autoreleasepool{return UIApplicationMain(argc,argv,nil,@"LurosApp");}}
@@ -25,17 +33,18 @@ int main(int argc,char **argv){return NSExtensionMain(argc,argv);}
 }
 -(void)viewDidLoad{[super viewDidLoad];shift=YES;draft=@"";light=[NSUserDefaults.standardUserDefaults boolForKey:@"day"];
  NSLayoutConstraint *h=[self.view.heightAnchor constraintEqualToConstant:264];h.priority=999;h.active=YES;}
+-(void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.view setNeedsLayout];}
 -(void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];if(!board||!CGSizeEqualToSize(board.bounds.size,self.view.bounds.size))[self drawKeys];}
 -(void)viewWillDisappear:(BOOL)a{[super viewWillDisappear:a];[task cancel];task=nil;draft=@"";result=nil;translate=NO;page=0;[board removeFromSuperview];board=nil;}
 -(UIColor*)ink{return light?UIColor.blackColor:UIColor.whiteColor;}
 -(UIButton*)key:(NSString*)s rect:(CGRect)f style:(int)style {
- UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];b.frame=CGRectInset(f,2,3);b.accessibilityIdentifier=s;
- b.titleLabel.font=[UIFont systemFontOfSize:s.length==1?23:14];b.titleLabel.adjustsFontSizeToFitWidth=YES;[b setTitleColor:self.ink forState:0];b.tintColor=self.ink;
+ UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];b.frame=CGRectInset(f,2.2,4);b.accessibilityIdentifier=s;
+ b.titleLabel.font=[UIFont systemFontOfSize:s.length==1?23:14 weight:s.length==1?UIFontWeightRegular:UIFontWeightMedium];b.titleLabel.adjustsFontSizeToFitWidth=YES;[b setTitleColor:self.ink forState:0];b.tintColor=self.ink;
  if([s hasPrefix:@"#"]&&s.length>1)[b setImage:[UIImage systemImageNamed:[s substringFromIndex:1]] forState:0];else [b setTitle:s forState:0];
  if(style)b.backgroundColor=light?UIColor.whiteColor:[UIColor colorWithRed:.28 green:.25 blue:.31 alpha:1];
  if(style==2)b.backgroundColor=light?[UIColor colorWithRed:.87 green:.89 blue:.98 alpha:1]:[UIColor colorWithWhite:.34 alpha:1];
  if(style==3){b.backgroundColor=[UIColor colorWithRed:.76 green:.81 blue:1 alpha:1];b.tintColor=UIColor.blackColor;}
- b.layer.cornerRadius=style>=2?MIN(b.bounds.size.height,b.bounds.size.width)/2:6;
+ b.layer.cornerCurve=kCACornerCurveContinuous;b.layer.cornerRadius=style>=2?MIN(b.bounds.size.height,b.bounds.size.width)/2:7;
  [b addTarget:self action:@selector(tap:) forControlEvents:UIControlEventTouchUpInside];[board addSubview:b];return b;
 }
 -(void)hold:(UILongPressGestureRecognizer*)g{if(g.state==UIGestureRecognizerStateBegan)[self type:g.view.accessibilityValue];}
@@ -47,7 +56,10 @@ int main(int argc,char **argv){return NSExtensionMain(argc,argv);}
  if(side){CGFloat a=side==1?w:0;[self key:@"#arrow.up.left.and.arrow.down.right" rect:CGRectMake(a,55,W-w,48) style:0];[self key:@"#arrow.left.arrow.right" rect:CGRectMake(a,125,W-w,48) style:0];}
  NSArray *tools=@[@"#chevron.left",@"#face.smiling",@"Dịch",@"#doc.on.clipboard",@"#gearshape.fill",@"#ellipsis",@"#globe"];
  if(translate)tools=@[@"#chevron.left",reverse?@"EN → VI":@"VI → EN",@"Gửi MyMemory",@"Chèn"];
- for(int i=0;i<tools.count;i++)[self key:tools[i] rect:CGRectMake(x+i*w/tools.count,0,w/tools.count,44) style:0];
+ for(int i=0;i<tools.count;i++){
+    UIButton *tool=[self key:tools[i] rect:CGRectMake(x+i*w/tools.count,0,w/tools.count,44) style:0];
+    if(!translate && ((page==1&&i==5)||(page==2&&i==3)||(page==3&&i==1)||(!page&&!i))){tool.bounds=CGRectMake(0,0,34,34);tool.layer.cornerRadius=17;tool.backgroundColor=[self.ink colorWithAlphaComponent:.12];}
+ }
  if(page==1){NSArray *names=@[@"Giao diện",@"Một tay",@"Con trỏ",@"Bộ nhớ tạm",@"Dịch",@"Ngôn ngữ"];
  NSArray *icons=@[@"paintpalette.fill",@"hand.raised.fill",@"character.cursor.ibeam",@"doc.on.clipboard",@"character.book.closed",@"globe"];
  for(int i=0;i<6;i++){CGFloat a=x+(i%3)*w/3,y=46+2*r*(i/3);UIButton *b=[self key:names[i] rect:CGRectMake(a,y,w/3,2*r) style:0];b.contentVerticalAlignment=UIControlContentVerticalAlignmentBottom;
@@ -91,7 +103,7 @@ int main(int argc,char **argv){return NSExtensionMain(argc,argv);}
  NSString *s=b.accessibilityIdentifier;NSUserDefaults *p=NSUserDefaults.standardUserDefaults;
  #define IS(x) [s isEqual:@x]
  if(IS("#globe")){[self advanceToNextInputMode];return;}
- if(IS("#chevron.left")){page=0;translate=NO;[task cancel];task=nil;result=nil;}
+ if(IS("#chevron.left")){page=(page||translate)?0:1;translate=NO;[task cancel];task=nil;result=nil;}
  else if(IS("#gearshape.fill")||IS("#ellipsis"))page=1;
  else if(IS("Giao diện")){light=!light;[p setBool:light forKey:@"day"];page=0;}
  else if(IS("Một tay")||IS("#arrow.up.left.and.arrow.down.right")){side=side?0:1;page=0;}

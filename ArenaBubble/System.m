@@ -36,12 +36,18 @@ static UIButton *head;
 @interface LVCArenaHost:UIViewController
 @property(nonatomic,strong) UIView *panel,*host,*grip,*bar;
 @property(nonatomic,strong) UILabel *status;
-@property(nonatomic,strong) id manager;
+@property(nonatomic,strong) id manager, presenter;
 @property(nonatomic,strong) NSTimer *idle;
 @end
 @interface NSObject (LVCHostAPI)
 + (id)sharedInstance;
 - (id)scenes;
+- (id)allScenes;
+- (id)applicationWithBundleIdentifier:(NSString *)bid;
+- (id)mainScene;
+- (id)createScenePresenterWithIdentity:(NSString *)name;
+- (void)activate;
+- (UIView *)presentationView;
 - (id)clientProcess;
 - (NSString *)bundleIdentifier;
 - (id)contextHostManager;
@@ -56,6 +62,8 @@ static NSString *const requester=@"vn.lvc38.arenasystem";
     [_idle invalidate];_idle=nil;
     [_host removeFromSuperview];_host=nil;
     @try { [_manager disableHostingForRequester:requester]; } @catch(NSException *e){ NSLog(@"Arena: release %@",e.name); }
+    @try { [_presenter invalidate]; } @catch(NSException *e){ NSLog(@"Arena presenter: %@",e.name); }
+    _presenter=nil;
     _manager=nil;[_panel removeFromSuperview];_panel=nil;_bar=nil;_grip=nil;_status=nil;head.hidden=NO;
 }
 - (void)touchPanel {
@@ -81,24 +89,44 @@ static NSString *const requester=@"vn.lvc38.arenasystem";
 - (void)openPanel {
     if(_panel)return;
     head.hidden=YES;_panel=[UIView new];_panel.backgroundColor=[UIColor colorWithWhite:0.09 alpha:1];_panel.layer.cornerRadius=18;_panel.clipsToBounds=YES;[self.view addSubview:_panel];
-    _status=[UILabel new];_status.numberOfLines=0;_status.textColor=UIColor.whiteColor;_status.textAlignment=NSTextAlignmentCenter;_status.text=@"Mở Arena.ai trong Reynard trước, về Home rồi thử lại.";[_panel addSubview:_status];
+    _status=[UILabel new];_status.numberOfLines=0;_status.textColor=UIColor.whiteColor;_status.textAlignment=NSTextAlignmentCenter;_status.text=@"A01 · Không tìm thấy cửa sổ Reynard.";[_panel addSubview:_status];
     UIButton *minus=[UIButton buttonWithType:UIButtonTypeSystem];[minus setImage:[UIImage systemImageNamed:@"minus.circle.fill"] forState:0];[minus addTarget:self action:@selector(closePanel) forControlEvents:UIControlEventTouchUpInside];
-    UILabel *title=[UILabel new];title.text=@"   arena.ai  ·  Reynard";title.textColor=UIColor.whiteColor;
-    _bar=[[UIStackView alloc]initWithArrangedSubviews:@[title,minus]];[_panel addSubview:_bar];[minus.widthAnchor constraintEqualToConstant:48].active=YES;
-    _grip=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"arrow.down.right"]];_grip.contentMode=UIViewContentModeCenter;_grip.userInteractionEnabled=YES;_grip.backgroundColor=UIColor.systemBlueColor;[_panel addSubview:_grip];
+    _panel.layer.cornerCurve=kCACornerCurveContinuous;_panel.layer.borderColor=[UIColor colorWithWhite:1 alpha:.18].CGColor;_panel.layer.borderWidth=.5;
+    UIButton *retry=[UIButton buttonWithType:UIButtonTypeSystem];[retry setImage:[UIImage systemImageNamed:@"arrow.clockwise"] forState:0];
+    __weak typeof(self) weak=self;
+    [retry addAction:[UIAction actionWithHandler:^(UIAction *a){[weak closePanel];[weak openPanel];}] forControlEvents:UIControlEventTouchUpInside];
+    [retry.widthAnchor constraintEqualToConstant:44].active=YES;
+    UILabel *title=[UILabel new];title.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];title.text=@"    arena.ai";title.textColor=UIColor.whiteColor;
+    _bar=[[UIStackView alloc]initWithArrangedSubviews:@[title,retry,minus]];[_panel addSubview:_bar];[minus.widthAnchor constraintEqualToConstant:48].active=YES;
+    _grip=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"arrow.down.right"]];_grip.contentMode=UIViewContentModeCenter;_grip.userInteractionEnabled=YES;_grip.backgroundColor=[UIColor colorWithWhite:0 alpha:.5];_grip.tintColor=UIColor.whiteColor;_grip.layer.cornerRadius=22;[_panel addSubview:_grip];
     for(UIView *v in @[_bar,_grip])[v addGestureRecognizer:[[UIPanGestureRecognizer alloc]initWithTarget:self action:@selector(movePanel:)]];
     [self touchPanel];
     @try {
         Class c=NSClassFromString(@"FBSceneManager");id m=[c respondsToSelector:@selector(sharedInstance)]?[c sharedInstance]:nil;
         id scenes=[m respondsToSelector:@selector(scenes)]?[m scenes]:nil;
         if([scenes isKindOfClass:NSDictionary.class])scenes=[scenes allValues];
+        if(!scenes && [m respondsToSelector:@selector(allScenes)])scenes=[m allScenes];
+        if([scenes isKindOfClass:NSDictionary.class])scenes=[scenes allValues];
+        Class ac=NSClassFromString(@"SBApplicationController");
+        id controller=[ac respondsToSelector:@selector(sharedInstance)]?[ac sharedInstance]:nil;
+        id app=[controller respondsToSelector:@selector(applicationWithBundleIdentifier:)]?[controller applicationWithBundleIdentifier:@"com.minh-ton.Reynard"]:nil;
+        id primary=[app respondsToSelector:@selector(mainScene)]?[app mainScene]:nil;
+        if(primary)scenes=@[primary];
+        if(!app&&!primary)_status.text=@"A02 · Không nhận diện được ID Reynard.";
         for(id scene in scenes){
             id process=[scene respondsToSelector:@selector(clientProcess)]?[scene clientProcess]:nil;
-            if(![process respondsToSelector:@selector(bundleIdentifier)]||![[process bundleIdentifier] isEqual:@"com.minh-ton.Reynard"])continue;
+            if(scene!=primary && (![process respondsToSelector:@selector(bundleIdentifier)]||![[process bundleIdentifier] isEqual:@"com.minh-ton.Reynard"]))continue;
             _status.text=@"Không có context host tương thích. Không mở toàn màn hình.";
+            if([scene respondsToSelector:@selector(createScenePresenterWithIdentity:)]){
+                _presenter=[scene createScenePresenterWithIdentity:requester];
+                if([_presenter respondsToSelector:@selector(activate)]&&[_presenter respondsToSelector:@selector(presentationView)]){
+                    [_presenter activate];UIView *content=[_presenter presentationView];
+                    if([content isKindOfClass:UIView.class]){_host=content;[_panel insertSubview:content belowSubview:_bar];_status.hidden=YES;break;}
+                }
+            }
             id h=[scene respondsToSelector:@selector(contextHostManager)]?[scene contextHostManager]:nil;
             if(![h respondsToSelector:@selector(hostViewForRequester:enableAndOrderFront:)]||![h respondsToSelector:@selector(disableHostingForRequester:)])continue;
-            _manager=h;UIView *v=[h hostViewForRequester:requester enableAndOrderFront:YES];
+            _manager=h;if([h respondsToSelector:@selector(enableHostingForRequester:orderFront:)])[h enableHostingForRequester:requester orderFront:YES];UIView *v=[h hostViewForRequester:requester enableAndOrderFront:YES];
             if([v isKindOfClass:UIView.class]){_host=v;[_panel insertSubview:v belowSubview:_bar];_status.hidden=YES;}break;
         }
     } @catch(NSException *e){_status.text=[NSString stringWithFormat:@"Reynard: %@",e.name];}
