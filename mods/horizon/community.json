@@ -405,6 +405,37 @@
    ]
   },
   {
+   "id": "ans_animation_resources",
+   "kind": "resourcepack",
+   "name": "Actions & Beyond • Assets 1.2.0",
+   "authors": [
+    "bartekchomik26-dotcom"
+   ],
+   "license": "See upstream license",
+   "source": "https://github.com/bartekchomik26-dotcom/ActionsAndRust",
+   "summary": "Animation assets only. Enable alongside the Actions & Beyond runtime.",
+   "summary_vi": "Chỉ tài nguyên hoạt ảnh. Bật cùng mod Actions & Beyond.",
+   "description": "Animation assets only. Enable alongside the Actions & Beyond runtime.",
+   "description_vi": "Chỉ tài nguyên hoạt ảnh. Bật cùng mod Actions & Beyond.",
+   "tags": [
+    "community",
+    "resourcepack"
+   ],
+   "versions": [
+    {
+     "version": "1.2.0",
+     "api": "97.1",
+     "game": "26.3",
+     "file": {
+      "url": "https://github.com/bartekchomik26-dotcom/ActionsAndRust/releases/download/mod2/ans_beyond-1.2.0.hmod",
+      "size": 37579297,
+      "sha256": "93b67a61f0a717a092fb5d40088387b2a6b7c3276ae57a07c10319e1683ff956",
+      "name": "ans-resources-1.2.0.zip"
+     }
+    }
+   ]
+  },
+  {
    "id": "alvorada",
    "kind": "shader",
    "name": "Alvorada",

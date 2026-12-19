@@ -1614,6 +1614,12 @@ impl Catalog {
             std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
             let result = (|| {
                 let path = browser::download::fetch(&file, &tmp, &|_| {})?;
+                let path = if project["id"] == "ans_animation_resources" {
+                    let output = tmp.join("resources.zip");
+                    crate::ha_launcher::client::content_files::animation_resources(&path, &output)
+                        .map_err(|e| e.to_string())?;
+                    output
+                } else { path };
                 let native = validate(&path, kind, name, || false).map_err(|e| e.to_string())?;
                 if project["kind"] == "shader" && !native {
                     return Err("Expected a native Horizon shader".to_string());

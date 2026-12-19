@@ -48,6 +48,8 @@ def main():
             api = spec.pop('api')
             file = spec.pop('file')
             file['name'] = file['url'].split('/')[-1]
+            if key == 'ans_animation_resources':
+                file['name'] = f'ans-resources-{version}.zip'
         spec['versions'] = [dict(version=version, api=api, game='26.3', file=file)]
         projects.append(spec)
     index = json.loads((ROOT / 'packaging/ios/registry/index.json').read_text())
