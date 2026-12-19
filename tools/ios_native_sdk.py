@@ -374,7 +374,7 @@ def built_mods(plans: list[dict]) -> str:
         f'    mod_platform::__private::native::BuiltMod {{\n        id: "{p["id"]}",\n'
         f'        version: "{p["version"]}",\n        side: mod_platform::Side::{p["side"]},\n    }},\n'
         for p in plans)
-    entries = "".join(f'        hmod_{p["id"]}::horizon_pe_entry::entry(),\n' for p in plans)
+    entries = "".join(f'                "{p["id"]}" => hmod_{p["id"]}::horizon_pe_entry::entry(),\n' for p in plans)
     names = ", ".join(f'{p["id"]} {p["version"]}' for p in plans)
     return f'''//! The code mods this app was built with: {names}. Written by tools/ios_native_sdk.py for this
 //! build; the file in the repository is the one of an app without mods.
@@ -385,8 +385,7 @@ static BUILT: &[mod_platform::__private::native::BuiltMod] = &[
 
 /// The mods' entries and typed listeners in the order they were built in, and their packages (beside
 /// the program, in `horizon-native-mods/`), for `horizon_mod_host::load_code`. A package that does not
-/// read leaves every mod out, with the reason in the log: the engine refuses an entry without its
-/// checked manifest.
+/// read is isolated: no entry runs without its own checked manifest.
 pub fn built() -> (
     Vec<mod_platform::ModEntry>,
     Vec<horizon_mod_host::SlotListener>,
@@ -395,16 +394,32 @@ pub fn built() -> (
     let packages = std::env::current_exe()
         .map_err(|error| error.to_string())
         .and_then(|program| {{
-            horizon_mod_package::runtime::Runtime::load(&program, BUILT)
-                .map_err(|error| error.to_string())
+            use horizon_mod_package::runtime::Runtime;
+            // The signed app inventory is immutable across world changes. Keep the
+            // fast path to one pass; retry only after a package validation error.
+            Runtime::load(&program, BUILT).or_else(|error| {{
+                eprintln!("Horizon: isolating invalid built-in packages: {{error}}");
+                static VALID: std::sync::OnceLock<Vec<mod_platform::__private::native::BuiltMod>> = std::sync::OnceLock::new();
+                let valid = VALID.get_or_init(|| BUILT.iter().filter_map(|expected| {{
+                    Runtime::load(&program, std::slice::from_ref(expected)).ok().map(|_| *expected)
+                }}).collect());
+                if valid.is_empty() {{ return Err(error.to_string()); }}
+                Runtime::load(&program, valid).map_err(|e| e.to_string())
+            }})
         }});
     match packages {{
         Ok(packages) => {{
             // In stderr.log, before the game's own log opens (the Simulator's check reads it).
-            eprintln!("Horizon: mods built into this app: {names}");
+            if packages.built().len() == BUILT.len() {{
+                eprintln!("Horizon: mods built into this app: {names}");
+            }} else {{
+                eprintln!("Horizon: validated subset: {{:?}}", packages.built());
+            }}
+            let entries = packages.built().iter().map(|record| match record.id {{
+{entries}                _ => unreachable!("not in the compiled inventory"),
+            }}).collect();
             (
-                vec![
-{entries}                ],
+                entries,
                 Vec::new(),
                 packages,
             )

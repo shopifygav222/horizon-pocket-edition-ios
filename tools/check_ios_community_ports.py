@@ -15,7 +15,8 @@ def check():
         package = adapt_for_ios(ios_community.sdk_files(key, sdk.members))
         sdk.plan(package)
         # These calls are now implemented by Starling. Never silently prune them again.
-        for mod_id, marker in [('gliders', b'sound.set_position(window, at)'),
+        for mod_id, marker in [('musica', b'draw.fill_gradient('), ('iceandfire_rust', b'draw.fill_gradient('),
+                               ('gliders', b'sound.set_position(window, at)'),
                                ('cpm_horizon', b'host.native_corner_shown(Corner::TopLeft)'),
                                ('iceandfire_rust', b'.is_solid_render(')]:
             if key.startswith(mod_id + '@') and not any(marker in data for name, data in package.items() if name.endswith('.rs')):
@@ -76,7 +77,7 @@ def check():
                     missing.append(f'{key}/{name}: unsupported hook {hook}')
             for call in re.findall(
                 r'\.(set_ai_paused|ai_paused|set_wanted_position|'
-                r'registry_entries|registry_entry|registry_entry_in_tag|fill_gradient|'
+                r'registry_entries|registry_entry|registry_entry_in_tag|'
                 r'all_keybinds|set_keybind|push_clip|pop_clip|blur_behind|request_screenshot)\(', source
             ):
                 missing.append(f'{key}/{name}: unsupported method {call}')

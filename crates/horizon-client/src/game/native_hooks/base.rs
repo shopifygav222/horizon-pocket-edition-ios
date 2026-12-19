@@ -4474,6 +4474,15 @@ impl Game<'_> {
         let [a, r, g, b] = argb.to_be_bytes();
         batch.fill(&self.gui.atlas, x, y, w, h, rgba(r, g, b, a));
     }
+    pub(in crate::game) fn native_fill_gradient(
+        &self, batch: &mut HudBatch, [x, y, w, h]: [f32; 4], top: u32, bottom: u32,
+    ) {
+        let color = |argb: u32| {
+            let [a, r, g, b] = argb.to_be_bytes();
+            rgba(r, g, b, a)
+        };
+        batch.fill_gradient(&self.gui.atlas, (x, y, w, h), color(top), color(bottom));
+    }
     /// A mod's own RGBA image, uploaded into the HUD atlas slot
     /// `MOD_IMAGE_SPRITE` and drawn with
     /// `native_sprite`: its own source rectangle crops and stretches it. `rgba`

@@ -2072,11 +2072,6 @@ def _adapt_ice_fire(files: dict[str, bytes]) -> None:
     matches!(damage_type.strip_prefix("minecraft:").unwrap_or(damage_type),
         "arrow" | "trident" | "mob_projectile" | "fireworks" | "fireball" |
         "unattributed_fireball" | "wither_skull" | "thrown" | "wind_charge")''',
-        b'draw.fill_gradient([0.0, 0.0, size[0], size[1]], 0xC010_1010, 0xD010_1010);': b'''for band in 0..17u32 {
-        let y = |i: u32| (size[1] * i as f32 / 17.0).round();
-        draw.fill([0.0, y(band), size[0], y(band + 1) - y(band)],
-            0xC010_1010 + (band << 24));
-    }''',
     }
     for name, source in files.items():
         if name.startswith('src/') and name.endswith('.rs'):
@@ -2119,15 +2114,6 @@ fn ios_bindings(host: &dyn ClientHost) -> Vec<RegisteredKeyBind> {
         Some(RegisteredKeyBind {owner: ID, id, key, modifiers: modifiers.bits})
     }).collect()
 }
-fn ios_gradient(draw: &mut dyn DrawContext, [x,y,w,h]: [f32;4], a:u32, b:u32) {
-    let n = h.ceil().clamp(1., 16.) as u32;
-    for i in 0..n {
-        let t = i as f32 / (n - 1).max(1) as f32;
-        let alpha = (a >> 24) as f32 * (1. - t) + (b >> 24) as f32 * t;
-        let band = h / n as f32;
-        draw.fill([x, y + i as f32 * band, w, band], ((alpha.round() as u32) << 24) | mix(a, b, t));
-    }
-}
 '''
 
 
@@ -2161,7 +2147,7 @@ def _adapt_musica(files: dict[str, bytes]) -> None:
                         paint_zoom(draw, &prefix, wx, wy, s, f.zoom, argb(f.rgb, line_alpha), true);
 ''')
     src = src.replace('let _ = draw.push_clip([px, py, pw, ph]);', '').replace('let _ = draw.pop_clip();', '')
-    src = src.replace('draw.blur_behind();', '').replace('draw.fill_gradient(', 'ios_gradient(draw, ')
+    src = src.replace('draw.blur_behind();', '')
     src = src.replace('host.all_keybinds()', 'ios_bindings(host)')
     src = src.replace('let mut right = host.setting_choice', 'let right = host.setting_choice')
     src = src.replace('fn camera_roll(', 'fn camera_shake(').replace(
