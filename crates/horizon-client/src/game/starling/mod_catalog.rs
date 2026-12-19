@@ -112,6 +112,7 @@ enum Act {
     Everything,
     Retry,
     Install(usize),
+    ToggleEmbedded(String),
     /// Asks to remove the row's project.
     Remove(usize),
     /// Answers the question: delete it, or leave it.
@@ -361,7 +362,7 @@ fn compiled_in(card: &Catalog, project: &Project) -> bool {
 fn state_of(card: &Catalog, shared: &Shared, project: &Project) -> RowState {
     if cfg!(target_os = "ios")
         && compiled_in(card, project)
-        && card.disabled_built.contains(&project.id)
+        && card.available_only.contains(&project.id)
     {
         return RowState::Install;
     }
@@ -576,7 +577,11 @@ fn draw_page_head(
             button(ui, rect, "Remove", false, Act::Remove(page.index), drawn);
         }
         // Horizon PE: compiled into the app, with no file here to remove.
-        RowState::BuiltIn => label(ui, rect, color::MUTED, "Installed"),
+        RowState::BuiltIn => {
+            let off = card.disabled_built.contains(&project.id);
+            button(ui, rect, if off { "Enable" } else { "Disable" }, off,
+                Act::ToggleEmbedded(project.id.clone()), drawn);
+        }
         RowState::Install => button(ui, rect, "Install", true, Act::Install(page.index), drawn),
     }
     let room = edge - MARGIN;
@@ -747,7 +752,7 @@ fn built_in(id: &str) -> bool {
 fn removal_note(native_id: Option<&str>) -> String {
     match native_id {
         Some(id) if built_in(id) => {
-            "This turns off the built-in mod. You can enable it again in Options > Mods.".to_owned()
+            "Remove from this instance? The built-in mod stays available to install again.".to_owned()
         }
         _ => "This deletes its file from your game folder. You can install it again from here."
             .to_owned(),
@@ -918,6 +923,7 @@ fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
             }
         }
         for (id, version) in built_in_mods() {
+            if selection.available_only.contains(&id) { continue; }
             let listed = items
                 .iter()
                 .any(|i| i.native && i.mod_id.as_deref() == Some(id.as_str()));
@@ -998,6 +1004,7 @@ pub(super) struct Catalog {
     /// whether a file of theirs is in the game folder or not.
     built: HashSet<String>,
     disabled_built: HashSet<String>,
+    available_only: HashSet<String>,
     /// The project the player was asked about removing: nothing else takes a touch meanwhile.
     removing: Option<Project>,
     /// What that question says (`removal_note`).
@@ -1385,7 +1392,13 @@ fn draw_list(
                 }
             }
             // Horizon PE: compiled into the app, with no file here to remove.
-            RowState::BuiltIn => label(ui, rect, color::MUTED, "Installed"),
+            RowState::BuiltIn => {
+                let off = card.disabled_built.contains(&project.id);
+                plate(ui, rect, if off { "Enable" } else { "Disable" }, off);
+                if let Some(part) = list::shown_part(rect, top, bottom) {
+                    drawn.push((part, Act::ToggleEmbedded(project.id.clone())));
+                }
+            }
             RowState::Install => {
                 plate(ui, rect, "Install", true);
                 if let Some(part) = list::shown_part(rect, top, bottom) {
@@ -1524,7 +1537,7 @@ fn draw_local_list(
             ROW_BUTTON_H,
         ];
         let index = card.local.iter().position(|l| l == item).unwrap_or(i);
-        let (word, act) = if item.file.is_empty() {
+        let (word, act) = if item.file.is_empty() && !item.native {
             (
                 if item.enabled { "Turn off" } else { "Turn on" },
                 Act::ToggleLocalMod(index),
@@ -1774,6 +1787,7 @@ impl Game<'_> {
         }
         card.installed = starling_catalog::installed_projects(&Self::game_dir());
         card.built = built_in_mods().into_iter().map(|(id, _)| id).collect();
+        card.available_only = self.settings.mods.available_only.iter().cloned().collect();
         card.disabled_built = self.settings.mods.disabled.iter().cloned().collect();
         // A picture that could not be had last time is asked for again.
         card.shared
@@ -1861,6 +1875,7 @@ impl Game<'_> {
     /// Which rows say Installed: those whose file is in the game folder right now, and what the
     /// Installed view lists.
     fn refresh_installed(&mut self) {
+        self.catalog.available_only = self.settings.mods.available_only.iter().cloned().collect();
         self.catalog.disabled_built = self.settings.mods.disabled.iter().cloned().collect();
         let home = Self::game_dir();
         self.catalog.installed = starling_catalog::installed_projects(&home);
@@ -1877,7 +1892,13 @@ impl Game<'_> {
         // Synthetic rows have no file. Removing them deactivates the implementation.
         #[cfg(target_os = "ios")]
         if item.file.is_empty() && item.entry.is_none() && item.mod_id.is_some() {
-            if item.enabled {
+            if item.native && let Some(id) = item.mod_id.as_deref() && built_in(id) {
+                self.settings.mods.uninstall_builtin(id);
+                self.settings.mods.save(&Self::game_dir());
+                self.sync_native_switches();
+                self.refresh_mods_page(None);
+                self.refresh_installed();
+            } else if item.enabled {
                 self.toggle_local_mod(&item);
             }
             return;
@@ -1988,6 +2009,7 @@ impl Game<'_> {
             ));
             return;
         }
+        self.settings.mods.available_only.remove(id);
         if item.enabled {
             self.settings.mods.disabled.insert(id.clone());
             self.settings.mods.enabled.remove(id);
@@ -2447,6 +2469,7 @@ impl Game<'_> {
             drop(state);
             let id = project.id.as_str();
             if card.built.contains(id) {
+                self.settings.mods.available_only.remove(id);
                 self.settings.mods.disabled.remove(id);
                 self.settings.mods.enabled.insert(id.to_owned());
                 self.settings.mods.save(&home);
@@ -2704,6 +2727,16 @@ impl Game<'_> {
                 }
             }
             Act::Install(index) => self.catalog_install(index),
+            Act::ToggleEmbedded(id) => {
+                if card.built.contains(&id) {
+                    let enabled = !self.settings.mods.disabled.contains(&id);
+                    self.toggle_local_mod(&Local {
+                        file: String::new(), title: id.clone(), enabled,
+                        about: String::new(), entry: None, mod_id: Some(id), native: true,
+                    });
+                    self.refresh_installed();
+                }
+            }
             Act::Remove(index) => self.catalog_ask_remove(index),
             Act::ConfirmRemove => {
                 if let Some(project) = card.removing.take() {

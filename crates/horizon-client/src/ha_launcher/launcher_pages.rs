@@ -2395,9 +2395,11 @@ impl Launcher {
                     &mut self.targets,
                     btn_rect,
                     match (vi, enabled) {
-                        (true, true) => "Đang bật",
+                        (true, false) if self.catalog.available_only.contains(*id) => "Cài đặt",
+                        (false, false) if self.catalog.available_only.contains(*id) => "Install",
+                        (true, true) => "Tắt",
                         (true, false) => "Bật",
-                        (false, true) => "Enabled",
+                        (false, true) => "Disable",
                         (false, false) => "Enable",
                     },
                     Action::ToggleBundled(id),
@@ -3959,7 +3961,9 @@ impl Launcher {
                 .get(modal.selected_version)
                 .map_or_else(|| "Latest".to_owned(), |v| v.number.clone());
             if let Some(bundled) = modal.bundled_id {
-                if self.catalog.bundled_enabled.contains(bundled) {
+                if self.catalog.available_only.contains(bundled) {
+                    "Install · iOS".to_owned()
+                } else if self.catalog.bundled_enabled.contains(bundled) {
                     "Enabled (Tap to Disable)".to_owned()
                 } else {
                     "Enable · iOS".to_owned()
@@ -5356,14 +5360,17 @@ impl Launcher {
                     }
                     // Native code stays in the IPA. The persisted mod list controls activation.
                     for (id, version) in crate::ha_launcher::portable::bundled() {
-                        if let Some((index, item)) = self.catalog.local.iter().enumerate()
+                        let title = horizon_client::mod_builds::community_projects().iter()
+                            .find(|p| p["id"].as_str() == Some(id.as_str()))
+                            .and_then(|p| p["name"].as_str()).unwrap_or(id.as_str());
+                        if self.catalog.available_only.contains(id) {
+                            rows.push((title, version.as_str(), SettingControl::Button(install, Action::ToggleBundled(id.as_str()), true)));
+                        } else if let Some((index, item)) = self.catalog.local.iter().enumerate()
                             .find(|(_, item)| item.kind == Pack::Mods && item.mod_id == *id) {
-                            let title = horizon_client::mod_builds::community_projects().iter()
-                                .find(|p| p["id"].as_str() == Some(id.as_str()))
-                                .and_then(|p| p["name"].as_str()).unwrap_or(id.as_str());
-                            let label = if item.enabled { if vi { "Tắt" } else { "Disable" } }
-                                else if vi { "Bật" } else { "Enable" };
-                            rows.push((title, version.as_str(), SettingControl::Button(label, Action::ToggleLocal(index), !item.enabled)));
+                            rows.push((title, version.as_str(), SettingControl::Toggle(item.enabled, Action::ToggleLocal(index))));
+                            if item.file.starts_with("builtin:") {
+                                rows.push((title, next, SettingControl::Button(remove, Action::DeleteLocal(index), false)));
+                            }
                         }
                     }
                 }

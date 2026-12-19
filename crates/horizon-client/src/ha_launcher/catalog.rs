@@ -796,6 +796,7 @@ pub struct Catalog {
     transfer_home: PathBuf,
     pub local: Vec<LocalItem>,
     pub bundled_enabled: std::collections::BTreeSet<String>,
+    pub available_only: std::collections::BTreeSet<String>,
     pub sections: [bool; 3],
     pub pending_delete: Option<LocalItem>,
     pub installed_sub_tab: InstalledSubTab,
@@ -891,6 +892,7 @@ impl Catalog {
             #[cfg(target_os = "ios")]
             transfer_home: config.game_home(home),
             local: vec![],
+            available_only: Default::default(),
             bundled_enabled: Default::default(),
             sections: [true, true, true],
             pending_delete: None,
@@ -978,6 +980,7 @@ impl Catalog {
             .map(|e| (e.source, e.project.clone()))
             .collect();
         let on = crate::ha_launcher::client::mod_list::ModList::load(&game);
+        self.available_only.clone_from(&on.available_only);
         self.bundled_enabled = on.enabled.difference(&on.disabled).cloned().collect();
         let settings =
             crate::ha_launcher::client::settings::Settings::load(&game.join("options.txt"));
@@ -1196,7 +1199,7 @@ impl Catalog {
                 }
             }
             for (id, version) in bundled() {
-                // Native rows default ON unless explicitly disabled (ModList::is_on).
+                if on.available_only.contains(id) { continue; }
                 let enabled = !on.disabled.contains(id);
                 if enabled {
                     self.bundled_enabled.insert(id.clone());
@@ -2216,7 +2219,9 @@ impl Catalog {
             return;
         }
         #[cfg(target_os = "ios")]
-        if source_only_mod(&project) && !self.busy() {
+        if !self.busy() && (source_only_mod(&project)
+            || (project.kind == Kind::Mod && project.source == browser::SourceId::Horizon
+                && super::portable::bundled().iter().any(|(id, _)| *id == project.id))) {
             let game = self.config.game_home(home);
             self.status = match super::portable::activate(&game, &project.id, None) {
                 Ok(8) => "Đã bật mod tích hợp · Play".into(),
@@ -2432,8 +2437,13 @@ impl Catalog {
             }
             if let Some(bid) = item.file.strip_prefix("builtin:") {
                 let mut on = crate::ha_launcher::client::mod_list::ModList::load(&game);
-                on.enabled.remove(bid);
-                on.disabled.insert(bid.to_owned());
+                #[cfg(target_os = "ios")]
+                on.uninstall_builtin(bid);
+                #[cfg(not(target_os = "ios"))]
+                {
+                    on.enabled.remove(bid);
+                    on.disabled.insert(bid.to_owned());
+                }
                 on.save(&game);
                 return Ok(());
             }
