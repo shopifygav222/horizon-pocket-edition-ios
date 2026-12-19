@@ -300,7 +300,7 @@ jobs:
   ipa:
     # After the stage when there is one (a build without those mods has none).
     needs: stage
-    if: ${{ inputs.edition != 'experimental-26.4' && !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') && inputs.runner != 'compile-check' }}
+    if: ${{ inputs.edition != 'experimental-26.4' && !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') && inputs.runner != 'compile-check' && inputs.runner != 'stage-only' }}
     # Player builds use the Intel pool; preserve normal iOS dispatch defaults.
     runs-on: ${{ inputs.runner || (startsWith(inputs.artifact, 'mod-build-') && (vars.MOD_BUILD_RUNNER || 'macos-15-intel')) || 'macos-26' }}
     timeout-minutes: 240
@@ -591,7 +591,7 @@ jobs:
   simulator:
     needs: stage
     # Not for the mod builds service's builds (mod-build.yml), which a player waits on.
-    if: ${{ inputs.edition != 'experimental-26.4' && !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') && (inputs.simulator || (github.event_name != 'workflow_dispatch' && !inputs.artifact)) && inputs.runner != 'compile-check' }}
+    if: ${{ inputs.edition != 'experimental-26.4' && !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') && (inputs.simulator || (github.event_name != 'workflow_dispatch' && !inputs.artifact)) && inputs.runner != 'compile-check' && inputs.runner != 'stage-only' }}
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 180
     env:
