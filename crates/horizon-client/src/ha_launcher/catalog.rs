@@ -1617,7 +1617,6 @@ impl Catalog {
                 }
                 // Commit only verified files, without replacing a concurrent import.
                 std::fs::hard_link(path, &target).map_err(|e| e.to_string())?;
-                #[cfg(target_os = "ios")]
                 Ok(Reply::LibraryUpdated(format!("Installed {name}")))
             })();
             let _ = std::fs::remove_dir_all(tmp);
