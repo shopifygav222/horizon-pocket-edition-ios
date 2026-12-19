@@ -164,7 +164,7 @@ static void refresh(void);
     UITableViewCell *cell=[t dequeueReusableCellWithIdentifier:@"clip"]?:[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"clip"];
     NSDictionary *i=filtered[p.row];cell.textLabel.text=i[@"text"];cell.textLabel.numberOfLines=3;cell.imageView.image=[UIImage systemImageNamed:[i[@"pin"]boolValue]?@"pin.fill":@"doc.on.clipboard"];cell.detailTextLabel.text=[NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:[i[@"time"]doubleValue]] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];return cell;
 }
--(void)tableView:(UITableView*)t didSelectRowAtIndexPath:(NSIndexPath*)p{[self paste:filtered[p.row][@"text"]];}
+-(void)tableView:(UITableView*)t didSelectRowAtIndexPath:(NSIndexPath*)p{NSString *text=filtered[p.row][@"text"];if(!_target){UIPasteboard.generalPasteboard.string=text;status.text=@"Đã chép. Đóng bảng rồi chọn Dán.";return;}[self paste:text];}
 -(UISwipeActionsConfiguration*)tableView:(UITableView*)t trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath*)p {
     NSDictionary *i=filtered[p.row];BOOL pin=[i[@"pin"]boolValue];
     UIContextualAction *del=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Xoá" handler:^(UIContextualAction *a,UIView *v,void(^done)(BOOL)){[self write:"DELETE FROM clips WHERE text=?1" item:i];done(YES);[self refresh];}];
@@ -238,25 +238,37 @@ static void refresh(void);
 }
 @end
 static UIStackView *strip;
+static CGRect keyboardFrame;
 static void showTools(BOOL clips,UIView<UIKeyInput> *field){
-    if(!eligible(field)||!field.isFirstResponder||!field.window||active)return;
-    UIViewController *vc=field.window.rootViewController;while(vc.presentedViewController)vc=vc.presentedViewController;
+    if(active||!strip.window)return;
+    if(field&&(!eligible(field)||!field.isFirstResponder))return;
+    UIViewController *vc=strip.window.rootViewController;while(vc.presentedViewController)vc=vc.presentedViewController;
     if(!vc||vc.isBeingDismissed||[vc isKindOfClass:UIAlertController.class])return;
     LVCToolsSheet *sheet=[LVCToolsSheet new];sheet.target=field;sheet.clips=clips;active=sheet;
     sheet.sheetPresentationController.prefersGrabberVisible=YES;
-    [strip removeFromSuperview];strip=nil;[vc presentViewController:sheet animated:YES completion:nil];
+    [sheet loadViewIfNeeded];[strip removeFromSuperview];strip=nil;[vc presentViewController:sheet animated:YES completion:nil];
 }
 static void refresh(void){
     [strip removeFromSuperview];strip=nil;if(active||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     current=nil;[UIApplication.sharedApplication sendAction:@selector(lvc38_currentInput:) to:nil from:nil forEvent:nil];
-    if(![current isKindOfClass:UIView.class]||!eligible(current))return;
-    __weak UIView<UIKeyInput> *field=(id)current;UIWindow *w=field.window;if(!w||!w.isKeyWindow||w.keyboardLayoutGuide.layoutFrame.size.height<=w.safeAreaInsets.bottom)return;
+    if([current respondsToSelector:@selector(isSecureTextEntry)]&&[(id)current isSecureTextEntry])return;
+    if([current conformsToProtocol:@protocol(UIKeyInput)]&&[current respondsToSelector:@selector(isSecureTextEntry)]&&!eligible(current))return;
+    __weak UIView<UIKeyInput> *field=[current isKindOfClass:UIView.class]&&eligible(current)?(id)current:nil;
+    UIWindow *w=field.window;
+    if(!w)for(UIScene *scene in UIApplication.sharedApplication.connectedScenes){
+        if(scene.activationState==UISceneActivationStateForegroundActive&&[scene isKindOfClass:UIWindowScene.class]){w=((UIWindowScene*)scene).keyWindow;if(w)break;}
+    }
+    if(!w.rootViewController)return;
+    CGRect kb=CGRectIntersection(w.bounds,[w convertRect:keyboardFrame fromCoordinateSpace:w.screen.coordinateSpace]);
+    if(CGRectIsEmpty(kb)||kb.size.height<=w.safeAreaInsets.bottom)kb=w.rootViewController.view.keyboardLayoutGuide.layoutFrame;
+    if(kb.size.height<=w.safeAreaInsets.bottom||CGRectGetMinY(kb)<50)return;
+    CGFloat top=MAX(w.safeAreaInsets.top,CGRectGetMinY(kb)-92);
     strip=[UIStackView new];strip.spacing=4;strip.translatesAutoresizingMaskIntoConstraints=NO;strip.backgroundColor=UIColor.secondarySystemBackgroundColor;strip.layer.cornerRadius=18;
     for(int i=0;i<2;i++){
         UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *cfg=UIButtonConfiguration.plainButtonConfiguration;cfg.image=[UIImage systemImageNamed:i?@"doc.on.clipboard":@"globe"];cfg.imagePadding=5;cfg.title=i?@"Bộ nhớ tạm":@"Dịch";b.configuration=cfg;
         [b addAction:[UIAction actionWithHandler:^(UIAction *a){showTools(i,field);}] forControlEvents:UIControlEventTouchUpInside];[strip addArrangedSubview:b];
     }
-    [w addSubview:strip];[NSLayoutConstraint activateConstraints:@[[strip.centerXAnchor constraintEqualToAnchor:w.centerXAnchor],[strip.bottomAnchor constraintEqualToAnchor:w.keyboardLayoutGuide.topAnchor constant:-54],[strip.heightAnchor constraintEqualToConstant:38]]];
+    [w addSubview:strip];[NSLayoutConstraint activateConstraints:@[[strip.centerXAnchor constraintEqualToAnchor:w.centerXAnchor],[strip.topAnchor constraintEqualToAnchor:w.topAnchor constant:top],[strip.heightAnchor constraintEqualToConstant:38]]];
 }
 // Keep the application's own Copy menu and gesture recognizers intact.
 static char pressKey;
@@ -317,10 +329,10 @@ __attribute__((constructor))static void startTools(void){dispatch_async(dispatch
     NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
     [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){installPress(n.object);}];
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class])installPress(((UIWindowScene*)scene).keyWindow);
-    for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIKeyboardDidShowNotification,UITextFieldTextDidBeginEditingNotification,UITextViewTextDidBeginEditingNotification]){
-        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){dispatch_async(dispatch_get_main_queue(),^{refresh();});}];
+    for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIKeyboardDidChangeFrameNotification,UIKeyboardDidShowNotification,UITextFieldTextDidBeginEditingNotification,UITextViewTextDidBeginEditingNotification]){
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){NSValue *frame=n.userInfo[UIKeyboardFrameEndUserInfoKey];if(frame)keyboardFrame=frame.CGRectValue;dispatch_async(dispatch_get_main_queue(),^{refresh();});}];
     }
     for(NSString *name in @[UIKeyboardWillHideNotification,UIApplicationWillResignActiveNotification]){
-        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[strip removeFromSuperview];strip=nil;}];
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){keyboardFrame=CGRectZero;[strip removeFromSuperview];strip=nil;}];
     }
 });}
