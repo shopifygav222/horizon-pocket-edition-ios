@@ -1,0 +1,20 @@
+name: Check animation content compatibility
+on:
+  push:
+    paths: ['.github/workflows/ans-inspect.yml', 'tools/inspect_ans.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Read verified upstream archive without installing or publishing it
+        run: |
+          curl -fsSL --retry 2 --max-filesize 37579297 https://github.com/bartekchomik26-dotcom/ActionsAndRust/releases/download/mod2/ans_beyond-1.2.0.hmod -o "$RUNNER_TEMP/ans.hmod"
+          python3 tools/inspect_ans.py "$RUNNER_TEMP/ans.hmod"
