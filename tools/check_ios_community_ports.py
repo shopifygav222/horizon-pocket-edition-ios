@@ -18,6 +18,11 @@ def check():
             if not name.endswith('.rs'):
                 continue
             source = data.decode()
+            if key.startswith('iceandfire_rust@'):
+                for obsolete in re.findall(r'GuiEntity::existing\(|\.is_solid_render\(|\b(?:p|player)\.set_velocity\(', source):
+                    missing.append(f'{key}/{name}: obsolete API {obsolete}')
+            if key.startswith('building_generator@') and 'let ident = key.id(&*host);\n                if host.item_key(&ident)' in source:
+                missing.append(f'{key}/{name}: item_key expects an Identifier, not a String')
             for hook in re.findall(r'fn (\w+)\(&self,[^\n]+Event\b', source):
                 if hook not in declared:
                     missing.append(f'{key}/{name}: unsupported hook {hook}')

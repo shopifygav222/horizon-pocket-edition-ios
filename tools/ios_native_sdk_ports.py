@@ -2034,7 +2034,50 @@ def _adapt_cpm(files: dict[str, bytes]) -> None:
     )
 
 
+# entity_set_velocity explicitly refuses players. The SDK's push path updates
+# server motion and sends SetEntityMotion; convert absolute targets to deltas.
+_ICE_PLAYER_MOTION = b'''
+fn ios_player_motion(host: &mut dyn mod_api::ServerHost, player: mod_api::PlayerRef, target: [f64; 3]) -> bool {
+    let entity = player.entity();
+    let Some(current) = entity.velocity(&*host) else { return false };
+    entity.push(host, std::array::from_fn(|i| target[i] - current[i]))
+}
+'''
+
+# No occlusion shapes in this SDK. Use a full block-local collision box rather
+# than treating all non-replaceable blocks (including fences) as solid cubes.
+_ICE_SHAPES = {
+    'src/creature/siren.rs': ('level', 'host', 'pos'),
+    'src/dragon/melee.rs': ('level', 'host', 'p'),
+    'src/ice_spikes.rs': ('level', '&*host', 'below'),
+    'src/world/myrmex_hive.rs': ('self.level', '&*self.host', 'pos'),
+}
+
+
+def _ice_motion_and_shapes(files: dict[str, bytes]) -> None:
+    import re
+    motion = re.compile(rb'\b(p|player)\.set_velocity\(host, ')
+    changed = False
+    for path, src in files.items():
+        if not path.startswith('src/') or not path.endswith('.rs'):
+            continue
+        src, count = motion.subn(rb'crate::ios_player_motion(host, \1, ', src)
+        changed |= count > 0
+        if path in _ICE_SHAPES:
+            level, host, pos = _ICE_SHAPES[path]
+            old = 'self.host' if level == 'self.level' else 'host'
+            src = src.replace(
+                f'{old}.block_states().is_solid_render(s)'.encode(),
+                (f'{level}.block_shape({host}, s, {pos}, mod_api::BlockShapeKind::Collision)'
+                 '.map(|boxes| boxes.iter().any(|b| *b == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]))').encode(),
+            )
+        files[path] = src.replace(b'GuiEntity::existing(', b'GuiEntity::Existing(')
+    if changed:
+        files['src/lib.rs'] += _ICE_PLAYER_MOTION
+
+
 def _adapt_ice_fire(files: dict[str, bytes]) -> None:
+    _ice_motion_and_shapes(files)
     # The iOS SDK has path navigation but not direct MoveControl or transient AI pause.
     # Stop navigation while paused: setting NoAI instead would persist across world saves
     # and suppress the mod's own dragon tick. Resume leaves path selection to the brain.
@@ -2074,7 +2117,7 @@ def _adapt_building_generator(files: dict[str, bytes]) -> None:
         b'if need_world_blocks\n            && let Some(entries) = host.registry_entries("minecraft:block")\n        {',
         b'if need_world_blocks {\n            let entries = host.block_keys();',
     ).replace(b'for ident in entries {\n                if host.item_key(&ident)',
-              b'for key in entries {\n                let ident = key.id(&*host);\n                if host.item_key(&ident)')
+              b'for key in entries {\n                let Ok(ident) = mod_api::Identifier::parse(&key.id(&*host)) else { continue };\n                if host.item_key(&ident)')
 
 
 _MUSICA_IOS = r'''

@@ -10,6 +10,32 @@ from tools import ios_native_sdk as sdk
 
 
 class CommunityTests(unittest.TestCase):
+    def test_build_325_player_and_entity_adapters(self):
+        from tools.ios_native_sdk_ports import adapt_for_ios
+        files = {
+            'horizon-mod.toml': b'id="iceandfire_rust"\nversion="2.1.13-horizon.2"',
+            'src/lib.rs': b'GuiEntity::existing(entity)',
+            'src/creature/siren.rs': (b'p.set_velocity(host, nv); t.set_velocity(host, nv); '
+                                      b'host.block_states().is_solid_render(s)'),
+        }
+        result = adapt_for_ios(files)
+        src = result['src/creature/siren.rs']
+        self.assertIn(b'crate::ios_player_motion(host, p, nv)', src)
+        self.assertIn(b't.set_velocity(host, nv)', src)
+        self.assertIn(b'level.block_shape(host, s, pos,', src)
+        self.assertIn(b'GuiEntity::Existing(entity)', result['src/lib.rs'])
+        self.assertIn(b'target[i] - current[i]', result['src/lib.rs'])
+        self.assertEqual(adapt_for_ios(result), result)
+
+    def test_build_325_block_identifier(self):
+        from tools.ios_native_sdk_ports import adapt_for_ios
+        path = 'src/client_ui.rs'
+        files = {
+            'horizon-mod.toml': b'id="building_generator"\nversion="0.8.0"',
+            path: b'for ident in entries {\n                if host.item_key(&ident).is_some()',
+        }
+        self.assertIn(b'Identifier::parse(&key.id(&*host))', adapt_for_ios(files)[path])
+
     def test_build_324_sdk_fallbacks(self):
         from tools.ios_native_sdk_ports import adapt_for_ios
         for project, version, source, expected in (
