@@ -25,8 +25,8 @@
      "game": "26.3",
      "file": {
       "name": "ans_beyond-1.0.0.hnmod",
-      "size": 386064,
-      "sha256": "ecb198ebb7065f5421a31662e89c110ad4444266c7e8ec71ef503a509470d3b0",
+      "size": 386483,
+      "sha256": "0f1d61f2a460ff6071a836210068df40b6b47b1f676e78ed76e659da63245c4c",
       "url": "https://raw.githubusercontent.com/{repo}/{ref}/mods/horizon/ans_beyond-1.0.0.hnmod"
      }
     }
@@ -87,8 +87,8 @@
      "game": "26.3",
      "file": {
       "name": "shooting_star-0.13.0-ios.hnmod",
-      "size": 72185,
-      "sha256": "011f4ac825258820bbc2113a44847637bd86321d40998366d8432ae2864f2749",
+      "size": 72189,
+      "sha256": "f5921ba78d48cdb772220839dcb0fd7311917f3f8a394f2fa30daee1e1cc4b6e",
       "url": "https://raw.githubusercontent.com/{repo}/{ref}/mods/horizon/shooting_star-0.13.0-ios.hnmod"
      }
     }

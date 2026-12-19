@@ -80,9 +80,9 @@ target = "horizon_client::game::frame_geometry::Game<'_>::hand_geometry"
 kind = "RETURN"
 helper = "hands.rs"
 bindings = [
+  { name = "value", ty = "(Vec<Vertex>, Vec<(u32, i32)>)", value = "$value" },
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "alpha", ty = "f64", value = "alpha" },
-  { name = "value", ty = "(Vec<Vertex>, Vec<(u32, i32)>)", value = "$value" },
 ]
 
 # The Actions & Stuff screen: a key opens it (`menu_key`, K), the screen hooks

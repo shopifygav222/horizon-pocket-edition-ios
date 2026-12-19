@@ -85,7 +85,7 @@ impl cutscenes::Ground for Terrain<'_, '_> {
     }
     fn solid(&self, pos: [f64; 3]) -> bool {
         let [x,y,z] = pos.map(|v| v.floor() as i32);
-        self.0.world.block(x,y,z) != 0
+        self.0.world.block(x, y, z).0 != 0
     }
 }
 

@@ -28,6 +28,26 @@ class AnimationProfiles(unittest.TestCase):
         self.assertEqual(list(bundles.iterdir()), [bundles / 'ans_beyond'])
         self.assertTrue((bundles / 'ans_beyond/engine/src/lib.rs').exists())
 
+    def test_build_326_render_api(self):
+        import re
+        import tomllib
+        root = pathlib.Path(__file__).resolve().parents[1]
+        bundle = root / 'native-mods/ans_beyond/mixins/ans_beyond'
+        glue = (bundle / 'glue.rs').read_text()
+        draw = (root / 'crates/horizon-client/src/game/modding/native_block_entity_draw.rs').read_text()
+        for method in set(re.findall(r'game\.(native_draw_\w+)\(', glue)):
+            self.assertIn(f'pub(super) fn {method}(', draw)
+        self.assertNotRegex(glue, r'\bdraw\.(light|rotate_about|push|pop|translate|scale)\b')
+        self.assertNotRegex(glue, r'\.extra\.(armor|blocking)\b')
+        self.assertEqual(glue.count('.and_then(|p| p.glint)'), 2)
+        manifest = tomllib.loads((bundle / 'horizon-mixin.toml').read_text())
+        hands = next(i for i in manifest['injection'] if i['id'] == 'hands')
+        # Evaluate hand_geometry_impl before borrowing self for the RETURN hook.
+        self.assertEqual(hands['bindings'][0]['value'], '$value')
+        self.assertRegex((bundle / 'hands.rs').read_text(), r'fn ans_beyond_hands\(\s*value:')
+        star = root / 'native-mods/shooting_star/mixins/shooting_star/mobile.rs'
+        self.assertIn('world.block(x, y, z).0 != 0', star.read_text())
+
     def test_no_punchy_fallback(self):
         with patch.object(mods, 'download', side_effect=mods.Refused('bad digest')) as get:
             self.assertEqual(self.fetch('punchy')['refused'][0]['why'], 'bad digest')

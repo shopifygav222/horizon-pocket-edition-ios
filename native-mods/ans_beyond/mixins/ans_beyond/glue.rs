@@ -435,7 +435,7 @@ fn shared_query(game: &super::Game<'_>, w: &Who<'_>, name: &str, args: &[Value])
         }
         "has_armor_slot" => {
             let Some(m) = w.mob else { return Some(Value::ZERO) };
-            Value::bool(m.extra.armor.get(3usize.saturating_sub(arg(0) as usize)).is_some_and(Option::is_some))
+            Value::bool(m.extra.equipment.get(horizon_items::equipment::ARMOR[3usize.saturating_sub(arg(0) as usize)]).is_some())
         }
         "ans_at_water_surface" => {
             let feet = block_name(game, [w.pos[0].floor() as i32, (w.pos[1] + 0.5).floor() as i32, w.pos[2].floor() as i32]);
@@ -716,9 +716,9 @@ fn draw_with(
         let items = game.visible_hand_items();
         let id = |i: usize| items[i].as_ref().map(|s| s.item.to_string()).unwrap_or_default();
         let pm = game.player_model.as_ref();
-        ([id(0), id(1)], pm.map_or(0, |m| m.extra.using_item), pm.is_some_and(|m| m.extra.blocking))
+        ([id(0), id(1)], pm.map_or(0, |m| m.extra.using_item), pm.is_some_and(|m| m.extra.use_animation == horizon_core::use_animation::UseAnimation::Block))
     } else {
-        ([hand(0), hand(1)], mob.map_or(0, |m| m.extra.using_item), mob.is_some_and(|m| m.extra.blocking))
+        ([hand(0), hand(1)], mob.map_or(0, |m| m.extra.using_item), mob.is_some_and(|m| m.extra.use_animation == horizon_core::use_animation::UseAnimation::Block))
     };
     let who = Who {
         pos,
@@ -828,9 +828,9 @@ fn draw_with(
         {
             let t = m.extra.fall_fly_ticks as f32 + render.partial;
             let scale = (t * t / 100.0).clamp(0.0, 1.0);
-            draw.rotate_about([1.0, 0.0, 0.0], scale * (90.0 + render.pitch), [0.0; 3]);
+            game.native_draw_rotate_about(draw, [1.0, 0.0, 0.0], scale * (90.0 + render.pitch), [0.0; 3]);
         }
-        let light = draw.light;
+        let light = game.native_draw_light(draw);
         let held: [Option<ItemStack>; 2] = if local {
             game.visible_hand_items()
         } else {
@@ -871,7 +871,7 @@ fn draw_with(
 
 /// Whether `stack` has the enchantment glint (`ItemStack.hasFoil`).
 fn foil(game: &super::Game<'_>, stack: Option<&ItemStack>) -> bool {
-    stack.is_some_and(|s| s.has_foil(game.res.items().enchantments.props.get(&*s.item).is_some_and(|p| p.glint)))
+    stack.is_some_and(|s| s.has_foil(game.res.items().enchantments.props.get(&*s.item).and_then(|p| p.glint)))
 }
 
 /// Draws `quads` (full bright ones at full light, the rest at `light`); the
@@ -882,7 +882,7 @@ fn draw_quads(game: &super::Game<'_>, draw: &mut super::BlockEntityDraw, quads: 
     let g = game.glint();
     let mut spans: [Option<(usize, usize)>; 2] = [None, None];
     for (i, q) in quads.iter().enumerate() {
-        draw.light = if q.full_bright { FULL_BRIGHT } else { light };
+        game.native_draw_set_light(draw, if q.full_bright { FULL_BRIGHT } else { light });
         let before = draw.vertices_mut().len();
         if !game.native_draw_quad(draw, &q.sprite, q.corners, q.uv, q.tint) {
             continue;
@@ -901,7 +901,7 @@ fn draw_quads(game: &super::Game<'_>, draw: &mut super::BlockEntityDraw, quads: 
             v.glint_uv = g.uv([(c[0] + c[2]) * 2.0, c[1] * 2.0]);
         }
     }
-    draw.light = light;
+    game.native_draw_set_light(draw, light);
     spans
 }
 
@@ -1063,28 +1063,28 @@ fn draw_hand_items(
         if !pos.is_finite() || !rot.is_finite() {
             continue;
         }
-        draw.push();
-        draw.translate(pos.to_array());
+        game.native_draw_push(draw);
+        game.native_draw_translate(draw, pos.to_array());
         let (axis, angle) = rot.to_axis_angle();
         if angle.abs() > 1e-5 {
-            draw.rotate_about(axis.to_array(), angle.to_degrees(), [0.0; 3]);
+            game.native_draw_rotate_about(draw, axis.to_array(), angle.to_degrees(), [0.0; 3]);
         }
-        draw.scale(scale.to_array());
+        game.native_draw_scale(draw, scale.to_array());
         if first_person {
-            draw.scale([cfg.fp_item_scale; 3]);
+            game.native_draw_scale(draw, [cfg.fp_item_scale; 3]);
         }
         // ItemInHandLayer: the item stands out of the fist, pointing ahead.
-        draw.rotate_about([1.0, 0.0, 0.0], cfg.item_pitch, [0.0; 3]);
-        draw.rotate_about([0.0, 1.0, 0.0], 180.0, [0.0; 3]);
+        game.native_draw_rotate_about(draw, [1.0, 0.0, 0.0], cfg.item_pitch, [0.0; 3]);
+        game.native_draw_rotate_about(draw, [0.0, 1.0, 0.0], 180.0, [0.0; 3]);
         let side = if i == 0 { -1.0 } else { 1.0 };
-        draw.translate([side * cfg.item_offset[0], cfg.item_offset[1], cfg.item_offset[2]]);
+        game.native_draw_translate(draw, [side * cfg.item_offset[0], cfg.item_offset[1], cfg.item_offset[2]]);
         let before = draw.vertices_mut().len();
         game.native_draw_item(draw, stack, ctx, None, seed + i as i32);
         let after = draw.vertices_mut().len();
         if after > before {
             spans[i] = Some((before, after));
         }
-        draw.pop();
+        game.native_draw_pop(draw);
     }
     spans
 }
@@ -1416,7 +1416,7 @@ fn player_vars(
         ("player_x_rotation", pitch),
         ("gliding_speed_value", glide),
         ("is_holding_spyglass", b(using("spyglass"))),
-        ("goiapv", b(main.is_some_and(|s| s.has_foil(game.res.items().enchantments.props.get(&*s.item).is_some_and(|p| p.glint))))),
+        ("goiapv", b(main.is_some_and(|s| s.has_foil(game.res.items().enchantments.props.get(&*s.item).and_then(|p| p.glint))))),
         ("is_tooting_goat_horn", b(using("goat_horn"))),
         ("is_using_brush", b(using("brush"))),
     ]
@@ -1552,7 +1552,7 @@ pub fn first_person(
             hands: [id(0), id(1)],
             hotbar: Some(&game.inventory[..9.min(game.inventory.len())]),
             using_ticks: using,
-            blocking: pm.is_some_and(|m| m.extra.blocking),
+            blocking: pm.is_some_and(|m| m.extra.use_animation == horizon_core::use_animation::UseAnimation::Block),
             charged: items[0].as_ref().and_then(|s| s.data()).is_some_and(|d| !d.charged.is_empty()),
         };
         SKIN_OK.with(|c| c.set(expression_skin(&skin)));
