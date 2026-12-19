@@ -18,3 +18,7 @@ jobs:
         run: |
           curl -fsSL --retry 2 --max-filesize 37579297 https://github.com/bartekchomik26-dotcom/ActionsAndRust/releases/download/mod2/ans_beyond-1.2.0.hmod -o "$RUNNER_TEMP/ans.hmod"
           python3 tools/inspect_ans.py "$RUNNER_TEMP/ans.hmod"
+      - name: Check Eclipse and animation asset layout
+        run: |
+          curl -fsSL --retry 2 --max-filesize 4757869 https://github.com/DolinTools/Eclipse-Shader-Horizon-Rust/releases/download/v0.6.0/eclipse_horizon-0.6.0.hshader -o "$RUNNER_TEMP/eclipse.zip"
+          python3 tools/inspect_ans.py "$RUNNER_TEMP/ans.hmod" "$RUNNER_TEMP/eclipse.zip"

@@ -32,3 +32,14 @@ if __name__ == '__main__':
         if hashlib.file_digest(stream, 'sha256').hexdigest() != '93b67a61f0a717a092fb5d40088387b2a6b7c3276ae57a07c10319e1683ff956':
             raise ValueError('unexpected ActionsAndRust mod2 digest')
     print('::notice::' + json.dumps(inspect(path)).replace('%', '%25'))
+    if len(sys.argv) == 3:
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+            required = ['entity/player.json', 'attachable/_index.json', 'entity/_settings.json', 'sound_meta.json', 'composites.json', 'atlas_cells.json', 'opaque_textures.json', 'split_textures.json']
+            print('::notice::ANS missing: ' + str([x for x in required if 'assets/ans/' + x not in names]))
+        shader = Path(sys.argv[2])
+        if hashlib.sha256(shader.read_bytes()).hexdigest() != 'cfa38bc5bbdcd3530b0b8fe10b9ce811b39a0bdcfeac910231f7ff7c8079ceab':
+            raise ValueError('unexpected Eclipse release')
+        with zipfile.ZipFile(shader) as z:
+            m = tomllib.loads(z.read('horizon-shaders.toml').decode())
+            print('::notice::Eclipse ' + json.dumps(dict(keys=list(m), resources=len(m.get('resource', [])), compute=len(m.get('before_world', [])), post=len(m.get('post', [])), entity=m.get('entity'))).replace('%', '%25'))
