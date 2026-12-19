@@ -60,6 +60,9 @@ on:
         default: macos-26
   workflow_call:
     inputs:
+      runner:
+        type: string
+        default: ""
       source_sha:
         type: string
         default: ""
@@ -148,7 +151,7 @@ jobs:
       # First, so a mod id that isn't one stops the run in seconds.
       - name: Fetch and check the native mods
         env:
-          MODS: ${{ inputs.mods || 'connected_textures footsteps freecam freelook bridgingmod_pe horizon_physics punchy zoom treefall vein_miner rightharvest liteminer accurate_block_placement wrench orbital' }}
+          MODS: ${{ inputs.mods || 'connected_textures footsteps freecam freelook bridgingmod_pe horizon_physics zoom treefall vein_miner rightharvest liteminer accurate_block_placement wrench orbital' }}
         run: |
           set -euo pipefail -f
           # The registry is asked only for a mod that is not in native-mods/: without it, those are all there are.

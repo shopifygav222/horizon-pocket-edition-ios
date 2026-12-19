@@ -165,6 +165,11 @@ def fetch(index, out, ids):
     bundles.mkdir(parents=True)
     report = {"fetched": [], "refused": []}
     ids = sorted(set(ids))
+    hands = set(ids) & {"ans_beyond", "punchy", "punchy_pe", "actions_stuff_pe", "lively_hands"}
+    if "punchy_pe" in hands:
+        raise SystemExit("Legacy Punchy PE retired: choose punchy instead")
+    if hands & {"punchy", "ans_beyond"} and len(hands) > 1:
+        raise SystemExit("Conflicting hand animations: " + ", ".join(sorted(hands)))
     if len(ids) > MAX_MODS:
         raise SystemExit(f"{len(ids)} mods: at most {MAX_MODS} go in one build")
     local = REPO / "mods/horizon"
@@ -176,11 +181,23 @@ def fetch(index, out, ids):
                 raise Refused("not a mod id")
             own = REPO / "native-mods" / mod / "mixins" / mod
             dest = bundles / mod
-            if (own / "horizon-mixin.toml").is_file():
+            # Never fall back to local Punchy forks, even if the upstream release fails.
+            if mod == "punchy":
+                file = {
+                    "url": "https://github.com/MoonFvv/punchy-horizon/releases/download/v0.1.8/punchy-rust-preview-0.1.8.hnmod",
+                    "size": 382737,
+                    "sha256": "50099d91c6d2839d43fc62a6010197a921b880ef4ab79821403504f2de98e014",
+                }
+                import io
+                data = download(file["url"], file["size"], file["sha256"])
+                entries = read_bundle(io.BytesIO(data), mod)
+                version = {"version": "0.1.8"}
+                project = {"name": "Punchy"}
+            elif (own / "horizon-mixin.toml").is_file():
                 shutil.copytree(own, dest, symlinks=False)
                 report["fetched"].append({"id": mod, "version": version_of(dest), "from": "native-mods/"})
                 continue
-            if mod in pinned:
+            elif mod in pinned:
                 file = pinned[mod]
                 archive = local / file["file"]
                 version = file
@@ -211,7 +228,7 @@ def fetch(index, out, ids):
                 "id": mod,
                 "version": version["version"],
                 "name": project.get("name", mod),
-                "from": "mods/horizon" if mod in pinned else "registry",
+                "from": file["url"] if mod == "punchy" else ("mods/horizon" if mod in pinned else "registry"),
                 "sha256": file["sha256"],
             })
         except Refused as e:
