@@ -1,5 +1,8 @@
 name: Arena System DEB
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/arena-system.yml", "ArenaBubble/System.m", "ArenaBubble/system-build.sh"]
 permissions:
   contents: read
 jobs:
