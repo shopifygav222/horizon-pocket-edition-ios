@@ -1,4 +1,10 @@
-# luros Discord (Node 22.13+)
+# luros • Chế độ mặc định chỉ dùng lệnh `/`
+Node 22.13+, `npm ci`, tạo `.env` chỉ chứa `DISCORD_TOKEN=...`, rồi `node --env-file=.env bot.js`. Bật Server Members Intent; không cần Message Content Intent hoặc API AI. Cấp bot quyền xem, gửi tin, đính kèm ảnh, đọc lịch sử, thêm cảm xúc và quản lý kênh. Không cấp Administrator.
+
+Quản trị viên có Quản lý máy chủ + Quản lý kênh dùng `/setup` rồi xác nhận. Tạo danh mục LUROS và ba kênh công khai, tự đặt kênh báo cáo, không xoá kênh cũ. `/menu`, `/trogiup`, `/taoanh`, `/phantich`. Không có CHANNEL_IDS thì lệnh dùng được ở mọi kênh Discord cho phép. Nếu đặt CHANNEL_IDS, chỉ dùng trong các kênh đã chọn và các kênh bot tạo. `/caidat` chuyển báo cáo sang kênh hiện tại. Giữ SQLite để nhớ kênh và mốc.
+
+## Tuỳ chọn cũ: đọc tin nhắn
+Chỉ áp dụng hướng dẫn lệnh `!`, chống spam, AI và điểm tin nhắn dưới đây khi đặt `ENABLE_MESSAGES=true`, bật Message Content Intent và chọn CHANNEL_IDS.
 Chế độ lệnh không AI: chỉ đặt DISCORD_TOKEN và CHANNEL_IDS trong .env, bỏ cả hai khóa AI. Bật Message Content Intent. Gõ !help. !poll cần Add Reactions. Danh sách việc lưu theo người và kênh tới khi !clearlist; lệnh và phản hồi hiển thị công khai trong kênh.
 Tên bot: `luros`
 

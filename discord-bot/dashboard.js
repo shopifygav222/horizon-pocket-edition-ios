@@ -16,6 +16,7 @@ export function image({
   rows,
   theme = 'do',
   welcome = false,
+  notice,
 }) {
   const canvas = createCanvas(1200, welcome ? 360 : 720),
     c = canvas.getContext('2d');
@@ -42,9 +43,11 @@ export function image({
   text(title, 290, 76, 25, red, true, 850);
   text(name, 52, 151, 44, white, true);
   if (welcome) {
-    text('Chào mừng bạn đến với máy chủ!', 54, 229, 32);
+    text(notice ?? 'Chào mừng bạn đến với máy chủ!', 54, 229, 32);
     text(
-      `Thành viên thứ ${total.toLocaleString('vi-VN')}`,
+      notice
+        ? 'luros  •  ' + day()
+        : `Thành viên thứ ${total.toLocaleString('vi-VN')}`,
       54,
       301,
       26,

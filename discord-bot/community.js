@@ -1,3 +1,6 @@
+import { utility, definition, provisioner } from './slash.js';
+import { commands } from './commands.js';
+import { memory } from './core.js';
 import { randomInt } from 'node:crypto';
 import {
   PermissionFlagsBits as P,
@@ -18,10 +21,10 @@ const row = (...buttons) => [
 ];
 const menu = {
   content: `**luros • Trung tâm cộng đồng**
-📈 !phantich · !hoso · !xephang
-🪙 !diemdanh · !cauca · !daomo · !cuahang · !mua 1
-🎁 !hotro · !dong · !trogiup
-🛠 Quản trị: !caidat · !tangqua 30 Tên quà · !duoi @người · !cam @người · !imlang @người 10`,
+📈 /phantich · /hoso · /xephang
+🪙 /diemdanh · /cauca · /daomo · /cuahang · /mua 1
+🎁 /hotro · /dong · /trogiup
+🛠 Quản trị: /caidat · /tangqua 30 Tên quà · /duoi @người · /cam @người · /imlang @người 10`,
   components: row(
     ['phantich', 'Phân tích'],
     ['hoso', 'Hồ sơ'],
@@ -32,6 +35,10 @@ const menu = {
 };
 const fail = (e) => console.error('Lỗi luros:', e.code ?? e.name);
 export function community(client, db, channels) {
+  const restricted = channels.size > 0;
+  const provision = provisioner(db, channels),
+    basic = commands(db),
+    history = memory(db);
   const report = stats(db),
     locks = new Set(),
     recent = new Map();
@@ -90,6 +97,9 @@ export function community(client, db, channels) {
             .catch(fail);
       }
     });
+  if (!restricted)
+    for (const { channel } of db.prepare('SELECT channel FROM settings').all())
+      channels.add(channel);
   const setup = (cfg) => ({
     content: `**Cài đặt máy chủ** • <#${cfg.channel}>\nMốc kế tiếp: ${cfg.peak + 100} thành viên. Nhấn để bật/tắt hoặc đổi màu ảnh.`,
     components: row(
@@ -97,7 +107,11 @@ export function community(client, db, channels) {
         ['welcome', 'Chào mừng'],
         ['spam', 'Chống spam'],
         ['auto', 'Tự trả lời'],
-      ].map(([k, v]) => ['set:' + k, `${v}: ${cfg[k] ? 'Bật' : 'Tắt'}`]),
+      ]
+        .filter(
+          ([k]) => k === 'welcome' || process.env.ENABLE_MESSAGES === 'true',
+        )
+        .map(([k, v]) => ['set:' + k, `${v}: ${cfg[k] ? 'Bật' : 'Tắt'}`]),
       ['theme', 'Màu: ' + { do: 'Đỏ', lam: 'Lam', tim: 'Tím' }[cfg.theme]],
     ),
   });
@@ -110,16 +124,50 @@ export function community(client, db, channels) {
       cfg = report.get(g);
     const admin = ctx.member.permissions.has(P.ManageGuild),
       key = g + ':' + u;
+    if (cmd === 'setup' || cmd === 'confirm-setup') {
+      if (!admin || !ctx.member.permissions.has(P.ManageChannels))
+        return send('Cần quyền Quản lý máy chủ và Quản lý kênh.');
+      if (cmd === 'setup')
+        return send({
+          content:
+            'Tạo danh mục LUROS và 3 kênh công khai: lệnh, thống kê, hỗ trợ. Chuyển báo cáo sang kênh thống kê. Không xoá kênh cũ.',
+          components: row(['confirm-setup', 'Xác nhận tạo kênh']),
+        });
+      if (!guild.members.me.permissions.has(P.ManageChannels))
+        return send('Hãy cấp cho luros quyền Quản lý kênh.');
+      const lock = 'setup:' + g;
+      if (locks.has(lock)) return send('Đang tạo kênh.');
+      locks.add(lock);
+      try {
+        const rooms = await provision(guild);
+        report.setup(g, rooms.stats.id, guild.memberCount);
+        await send(
+          `Đã thiết lập <#${rooms.chat.id}>, <#${rooms.stats.id}>, <#${rooms.help.id}>. Dùng /menu để bắt đầu.`,
+        );
+      } finally {
+        locks.delete(lock);
+      }
+      return;
+    }
+    if (cmd === 'taoanh')
+      return send(
+        sendImage(guild, 'THẺ CỘNG ĐỒNG', {
+          welcome: true,
+          name: arg,
+          notice: guild.name + ' • ' + ctx.user.username,
+        }),
+      );
     if (cmd === 'menu') return send(menu);
     if (cmd === 'caidat' || cmd.startsWith('set:')) {
       if (!admin) return send('Cần quyền Quản lý máy chủ.');
       if (cmd === 'caidat') {
+        channels.add(ch.id);
         report.setup(g, ch.id, guild.memberCount);
         await send(setup(report.get(g)));
         return milestones(guild);
       }
       const k = cmd.slice(4);
-      if (!cfg) return send('Dùng !caidat trước.');
+      if (!cfg) return send('Dùng /caidat trước.');
       if (k === 'theme') {
         const keys = Object.keys(themes);
         db.prepare('UPDATE settings SET theme=? WHERE g=?').run(
@@ -134,7 +182,7 @@ export function community(client, db, channels) {
       return send(
         sendImage(
           guild,
-          cfg ? 'PHÂN TÍCH THÀNH VIÊN' : 'CHƯA BẬT THEO DÕI • DÙNG !caidat',
+          cfg ? 'PHÂN TÍCH THÀNH VIÊN' : 'CHƯA BẬT THEO DÕI • DÙNG /caidat',
         ),
       );
     if (['cam', 'duoi', 'imlang'].includes(cmd)) {
@@ -143,7 +191,8 @@ export function community(client, db, channels) {
         duoi: [P.KickMembers, 'kickable'],
         imlang: [P.ModerateMembers, 'moderatable'],
       }[cmd];
-      const target = ctx.mentions.members.first();
+      const target =
+        ctx.options?.getMember('nguoi') ?? ctx.mentions?.members.first();
       if (
         !target ||
         !ctx.member.permissions.has(perm) ||
@@ -220,7 +269,7 @@ export function community(client, db, channels) {
         !prize ||
         prize.length > 120
       )
-        return send('Quản trị viên: !tangqua 30 Tên quà (1–10080 phút)');
+        return send('Quản trị viên: /tangqua 30 Tên quà (1–10080 phút)');
       const ends = now + minutes * 60000;
       const msg = await send({
         content: `🎁 ${prize} • Kết thúc <t:${Math.floor(ends / 1000)}:R>`,
@@ -279,7 +328,7 @@ export function community(client, db, channels) {
           badges
             .map((s, i) => `${i + 1}. ${s} • ${(i + 1) * 100} xu`)
             .join('\n') +
-          '\nGõ !mua 1 để mua.',
+          '\nGõ /mua 1 để mua.',
       );
     if (cmd === 'mua') {
       const badge = badges[Number(arg) - 1],
@@ -319,6 +368,18 @@ export function community(client, db, channels) {
     daomo: 'Đào khoáng sản',
     cuahang: 'Xem danh hiệu',
   };
+  const all = {
+    ...slash,
+    ...utility,
+    setup: 'Tự tạo kênh luros',
+    taoanh: 'Tạo thẻ PNG từ văn bản',
+    mua: 'Mua danh hiệu',
+    dong: 'Đóng phiếu hỗ trợ',
+    duoi: 'Đuổi thành viên',
+    cam: 'Cấm thành viên',
+    imlang: 'Tạm tắt tiếng',
+    tangqua: 'Tổ chức bốc thăm',
+  };
   const supported = new Set([
     ...Object.keys(slash),
     'cam',
@@ -338,20 +399,58 @@ export function community(client, db, channels) {
     if (!i.inCachedGuild() || (!i.isButton() && !i.isChatInputCommand()))
       return;
     const cmd = i.isButton() ? i.customId : i.commandName;
-    if (!channels.has(i.channelId) && cmd !== 'dong')
+    if (
+      restricted &&
+      !channels.has(i.channelId) &&
+      !['dong', 'setup', 'confirm-setup'].includes(cmd)
+    )
       return i
         .reply({ content: 'Kênh này chưa bật luros.', ephemeral: true })
         .catch(fail);
     try {
-      if (throttle(i.user.id))
+      if (cmd !== 'confirm-setup' && throttle(i.user.id))
         return await i.reply({
           content: 'Vui lòng đợi 2 giây.',
           ephemeral: true,
         });
       await i.deferReply({
-        ephemeral: !['menu', 'phantich', 'xephang'].includes(cmd),
+        ephemeral: ![
+          'menu',
+          'phantich',
+          'xephang',
+          'taoanh',
+          'binhchon',
+          'tangqua',
+        ].includes(cmd),
       });
-      await execute(i, cmd, '', (value) => i.editReply(value));
+      const arg = i.options?.getString('noidung') ?? '';
+      if (Object.hasOwn(utility, cmd)) {
+        const owner = [i.guildId, i.channelId, i.user.id].join(':');
+        if (cmd === 'quen') {
+          history.forget(owner);
+          return await i.editReply('Đã xoá lịch sử trò chuyện.');
+        }
+        const value = basic(
+          {
+            guild: i.guild,
+            client,
+            author: i.user,
+            mentions: { users: { first: () => i.options.getUser('nguoi') } },
+          },
+          '!' + cmd + ' ' + arg,
+          owner,
+        );
+        const message = await i.editReply(value.replace(/!(?=[a-z])/g, '/'));
+        if (cmd === 'binhchon' && value.startsWith('📊'))
+          for (const emoji of ['👍', '👎']) await message.react(emoji);
+        return;
+      }
+      await execute(
+        i,
+        cmd,
+        cmd === 'imlang' ? 'user ' + i.options.getInteger('phut') : arg,
+        (value) => i.editReply(value),
+      );
     } catch (e) {
       fail(e);
       if (i.deferred)
@@ -368,7 +467,7 @@ export function community(client, db, channels) {
         .prepare('SELECT * FROM draws WHERE ends<=?')
         .all(Date.now())) {
         const ch = client.channels.cache.get(d.ch);
-        if (!ch || !channels.has(d.ch)) continue;
+        if (!ch || (restricted && !channels.has(d.ch))) continue;
         const winner =
           d.winner ??
           db
@@ -397,12 +496,13 @@ export function community(client, db, channels) {
     }
   }
   async function register(guild) {
-    if (!guild.channels.cache.some((ch) => channels.has(ch.id))) return;
-    await milestones(guild);
+    if (restricted && !guild.channels.cache.some((ch) => channels.has(ch.id)))
+      return;
+    await milestones(guild).catch(fail);
     const existing = await guild.commands.fetch();
-    for (const [name, description] of Object.entries(slash))
+    for (const [name, description] of Object.entries(all))
       if (!existing.some((c) => c.name === name))
-        await guild.commands.create({ name, description });
+        await guild.commands.create(definition(name, description)).catch(fail);
   }
   client.on('guildCreate', (g) => register(g).catch(fail));
   client.once('ready', () => {
@@ -410,7 +510,7 @@ export function community(client, db, channels) {
     let index = 0;
     const rotate = () =>
       client.user.setActivity(
-        ['!trogiup', 'Cộng đồng luros', 'Horizon Rust'][index++ % 3],
+        ['/trogiup', 'Cộng đồng luros', 'Horizon Rust'][index++ % 3],
         { type: ActivityType.Watching },
       );
     rotate();
@@ -449,7 +549,7 @@ export function community(client, db, channels) {
         /^(xin chào|chào luros|hello luros)[!. ]*$/iu.test(m.content) &&
         !throttle(m.channelId)
       ) {
-        await m.reply('Chào bạn! Gõ !trogiup để xem các lệnh nhé.');
+        await m.reply('Chào bạn! Gõ /trogiup để xem các lệnh nhé.');
         return true;
       }
       return false;

@@ -9,10 +9,20 @@ const apiKey = env.GEMINI_API_KEY || env.OPENAI_API_KEY;
 const endpoint = gemini
   ? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
   : 'https://api.openai.com/v1/chat/completions';
-if (!env.DISCORD_TOKEN || !env.CHANNEL_IDS) throw Error('Thiếu cấu hình bot');
-const channels = new Set(env.CHANNEL_IDS.split(',').map((x) => x.trim()));
+const messages = env.ENABLE_MESSAGES === 'true';
+if (!env.DISCORD_TOKEN) throw Error('Thiếu cấu hình bot');
+const channels = new Set(
+  (env.CHANNEL_IDS || '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean),
+);
 const client = new Client({
-  intents: [I.Guilds, I.GuildMembers, I.GuildMessages, I.MessageContent],
+  intents: [
+    I.Guilds,
+    I.GuildMembers,
+    ...(messages ? [I.GuildMessages, I.MessageContent] : []),
+  ],
   allowedMentions: { parse: [], repliedUser: false },
 });
 const db = new DatabaseSync(env.DB_PATH || 'memory.sqlite');
@@ -111,8 +121,9 @@ async function handle(m) {
     busy.delete(channel);
   }
 }
-client.on('messageCreate', (m) =>
-  handle(m).catch(() => console.error('Không thể trả lời trên Discord')),
-);
+if (messages)
+  client.on('messageCreate', (m) =>
+    handle(m).catch(() => console.error('Không thể trả lời trên Discord')),
+  );
 client.once('ready', () => console.log('luros đã trực tuyến'));
 await client.login(env.DISCORD_TOKEN);
