@@ -291,37 +291,12 @@ static void refresh(void);
 @interface LVCKeyRow:UIInputView
 @property(nonatomic,strong) LVCToolsSheet *panel;
 @property(nonatomic,weak) UIView<UIKeyInput> *field;
-@property(nonatomic,strong) NSArray<UIButton*> *words;
-@property(nonatomic,strong) UITextChecker *checker;
 @end
 @implementation LVCKeyRow
 -(void)theme {
     NSInteger mode=[NSUserDefaults.standardUserDefaults integerForKey:@"vn.lvc38.theme"];
     self.overrideUserInterfaceStyle=mode==1?UIUserInterfaceStyleLight:mode==2?UIUserInterfaceStyleDark:_field.keyboardAppearance==UIKeyboardAppearanceDark?UIUserInterfaceStyleDark:_field.keyboardAppearance==UIKeyboardAppearanceLight?UIUserInterfaceStyleLight:UIUserInterfaceStyleUnspecified;
     self.backgroundColor=mode==2?UIColor.blackColor:mode==1?UIColor.whiteColor:UIColor.clearColor;
-}
--(UIMenu*)utilities {
-    __weak typeof(self) weak=self;NSMutableArray *actions=[NSMutableArray array];
-    NSArray *titles=@[@"Chọn tất cả",@"Sao chép phần chọn",@"Sang trái",@"Sang phải",@"Ẩn bàn phím"];
-    NSArray *symbols=@[@"selection.pin.in.out",@"doc.on.doc",@"arrow.left",@"arrow.right",@"keyboard.chevron.compact.down"];
-    for(int i=0;i<5;i++){
-        [actions addObject:[UIAction actionWithTitle:titles[i] image:[UIImage systemImageNamed:symbols[i]] identifier:nil handler:^(UIAction *a){
-            UIView *v=weak.field;if(!eligible(v)||!v.isFirstResponder)return;
-            if(i==4){[v resignFirstResponder];return;}
-            if(![v conformsToProtocol:@protocol(UITextInput)])return;
-            id<UITextInput> f=(id)v;UITextRange *r=f.selectedTextRange;if(!r||f.markedTextRange)return;
-            if(!i)f.selectedTextRange=[f textRangeFromPosition:f.beginningOfDocument toPosition:f.endOfDocument];
-            else if(i==1){if(!r.empty)UIPasteboard.generalPasteboard.string=[f textInRange:r];}
-            else {UITextPosition *p=i==2?r.start:r.end;if(r.empty)p=[f positionFromPosition:p offset:i==2?-1:1];if(p)f.selectedTextRange=[f textRangeFromPosition:p toPosition:p];}
-            [weak predict];
-        }]];
-    }
-    NSMutableArray *colors=[NSMutableArray array];for(int i=0;i<3;i++){
-        UIAction *a=[UIAction actionWithTitle:@[@"Theo bàn phím",@"Trắng",@"OLED đen"][i] image:nil identifier:nil handler:^(UIAction *a){[NSUserDefaults.standardUserDefaults setInteger:i forKey:@"vn.lvc38.theme"];[weak theme];}];
-        if([NSUserDefaults.standardUserDefaults integerForKey:@"vn.lvc38.theme"]==i)a.state=UIMenuElementStateOn;[colors addObject:a];
-    }
-    [actions addObject:[UIMenu menuWithTitle:@"Màu thanh phím" image:[UIImage systemImageNamed:@"paintpalette"] identifier:nil options:UIMenuOptionsSingleSelection children:colors]];
-    return [UIMenu menuWithChildren:actions];
 }
 -(void)open:(BOOL)clips {
     UIView<UIKeyInput> *field=_field;if(!field.isFirstResponder||!eligible(field))return;
@@ -331,32 +306,26 @@ static void refresh(void);
     panel.view.frame=row.bounds;panel.view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[row addSubview:panel.view];
     [(id)field setInputAccessoryView:row];[field reloadInputViews];
 }
--(NSString*)prefix {
-    if(!eligible(_field)||![_field conformsToProtocol:@protocol(UITextInput)])return nil;
-    id<UITextInput> f=(id)_field;UITextRange *r=f.selectedTextRange;if(!r||!r.empty||f.markedTextRange)return nil;
-    UITextPosition *p=[f positionFromPosition:r.start offset:-24]?:f.beginningOfDocument;
-    NSString *s=[f textInRange:[f textRangeFromPosition:p toPosition:r.start]];
-    return [s componentsSeparatedByCharactersInSet:NSCharacterSet.letterCharacterSet.invertedSet].lastObject;
-}
--(void)predict {
-    NSString *word=[self prefix];NSMutableOrderedSet *matches=[NSMutableOrderedSet orderedSet];
-    if(word.length){
-        NSString *lang=[_field.textInputMode.primaryLanguage hasPrefix:@"en"]?@"en_US":@"vi_VN";
-        if(!_checker)_checker=[UITextChecker new];
-        NSArray *results=[_checker completionsForPartialWordRange:NSMakeRange(0,word.length) inString:word language:lang];
-        for(NSString *s in results)if(s.length>word.length&&[s.lowercaseString hasPrefix:word.lowercaseString]){[matches addObject:s];if(matches.count==2)break;}
-        for(NSString *s in [@"xin chào cảm ơn không được đang đến rồi mình bạn ngày mai hôm nay buổi tối sáng nhắn tin chưa cũng muốn thích làm việc đi chơi được thôi nhé nào nhiều rất người biết tiếng Việt dịch bàn phím điện thoại thời gian giờ tốt đẹp vui vẻ hello thanks thank you good morning night please how what when where with would" componentsSeparatedByString:@" "]){
-            if(matches.count>=2)break;
-            if(s.length>word.length&&[s rangeOfString:word options:NSAnchoredSearch|NSCaseInsensitiveSearch|NSDiacriticInsensitiveSearch].location==0)[matches addObject:s];
-        }
-    }else if(word){[matches addObjectsFromArray:@[@"Mình",@"Bạn"]];}
-    for(int i=0;i<_words.count;i++){UIButton *b=_words[i];b.accessibilityValue=word;[b setTitle:i<matches.count?matches[i]:@"" forState:0];b.enabled=i<matches.count;}
-}
--(void)accept:(UIButton*)b {
-    NSString *word=[self prefix];if(!word||![word isEqual:b.accessibilityValue]||!b.currentTitle.length)return;
-    id<UITextInput> f=(id)_field;UITextPosition *end=f.selectedTextRange.start,*start=[f positionFromPosition:end offset:-(NSInteger)word.length];if(!start)return;
-    NSString *text=[b.currentTitle stringByAppendingString:@" "];
-    [f replaceRange:[f textRangeFromPosition:start toPosition:end] withText:text];[self predict];
+-(void)tool:(UIButton*)button {
+    UIView<UIKeyInput> *v=_field;
+    if(!v.isFirstResponder||!eligible(v))return;
+    NSInteger t=button.tag;
+    if(t<2){[self open:t==1];return;}
+    if(t==7){[v resignFirstResponder];return;}
+    if(t==6){
+        NSUserDefaults *p=NSUserDefaults.standardUserDefaults;
+        NSInteger n=([p integerForKey:@"vn.lvc38.theme"]+1)%3;
+        [p setInteger:n forKey:@"vn.lvc38.theme"];[self theme];
+        [button setImage:[UIImage systemImageNamed:@[@"circle.lefthalf.filled",@"sun.max",@"moon.fill"][n]] forState:0];
+        return;
+    }
+    if(![v conformsToProtocol:@protocol(UITextInput)])return;
+    id<UITextInput> f=(id)v;UITextRange *r=f.selectedTextRange;if(!r||f.markedTextRange)return;
+    if(t==2){f.selectedTextRange=[f textRangeFromPosition:f.beginningOfDocument toPosition:f.endOfDocument];return;}
+    if(t==3){if(!r.empty)UIPasteboard.generalPasteboard.string=[f textInRange:r];return;}
+    UITextPosition *pos=t==4?r.start:r.end;
+    if(r.empty)pos=[f positionFromPosition:pos offset:t==4?-1:1];
+    if(pos)f.selectedTextRange=[f textRangeFromPosition:pos toPosition:pos];
 }
 @end
 static void refresh(void){
@@ -368,19 +337,16 @@ static void refresh(void){
     LVCKeyRow *row=[[LVCKeyRow alloc]initWithFrame:CGRectMake(0,0,field.window.bounds.size.width,38) inputViewStyle:UIInputViewStyleKeyboard];
     row.field=field;[row theme];row.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     UIStackView *icons=[[UIStackView alloc]initWithFrame:row.bounds];icons.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[row addSubview:icons];
-    __weak LVCKeyRow *weak=row;NSMutableArray *words=[NSMutableArray array];
-    for(int i=0;i<5;i++){
-        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.tintColor=UIColor.labelColor;[icons addArrangedSubview:b];
-        if(i==1||i==2){[words addObject:b];b.titleLabel.font=[UIFont systemFontOfSize:16 weight:UIFontWeightMedium];b.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;[b addTarget:row action:@selector(accept:) forControlEvents:UIControlEventTouchUpInside];continue;}
-        [b.widthAnchor constraintEqualToConstant:46].active=YES;
-        [b setImage:[UIImage systemImageNamed:i==0?@"character.book.closed":i==3?@"doc.on.clipboard":@"keyboard.chevron.compact.down"] forState:0];
-        b.accessibilityLabel=i==0?@"Dịch":i==3?@"Bộ nhớ tạm":@"Ẩn bàn phím";
-        if(i==4){b.accessibilityLabel=@"Tiện ích";[b setImage:[UIImage systemImageNamed:@"ellipsis.circle"] forState:0];b.menu=[row utilities];b.showsMenuAsPrimaryAction=YES;continue;}
-        [b addAction:[UIAction actionWithHandler:^(UIAction *a){[weak open:i==3];}] forControlEvents:UIControlEventTouchUpInside];
+    icons.distribution=UIStackViewDistributionFillEqually;
+    NSArray *symbols=@[@"character.book.closed",@"doc.on.clipboard",@"selection.pin.in.out",@"doc.on.doc",@"chevron.left",@"chevron.right",@"circle.lefthalf.filled",@"keyboard.chevron.compact.down"];
+    NSArray *titles=@[@"Dịch",@"Bộ nhớ tạm",@"Chọn tất cả",@"Chép phần chọn",@"Trái",@"Phải",@"Đổi màu",@"Ẩn bàn phím"];
+    for(int i=0;i<symbols.count;i++){
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.tag=i;b.tintColor=UIColor.labelColor;b.accessibilityLabel=titles[i];
+        UIImageSymbolConfiguration *cfg=[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
+        [b setImage:[UIImage systemImageNamed:symbols[i] withConfiguration:cfg]?:[UIImage systemImageNamed:@"textformat"] forState:0];
+        [b addTarget:row action:@selector(tool:) forControlEvents:UIControlEventTouchUpInside];[icons addArrangedSubview:b];
     }
-    UIView *divider=[[UIView alloc]initWithFrame:CGRectMake(0,9,0.5,20)];divider.backgroundColor=UIColor.separatorColor;divider.userInteractionEnabled=NO;[words[1] addSubview:divider];
-    row.words=words;[row.words.firstObject.widthAnchor constraintEqualToAnchor:row.words.lastObject.widthAnchor].active=YES;
-    [(id)field setInputAccessoryView:row];[field reloadInputViews];[row predict];
+    [(id)field setInputAccessoryView:row];[field reloadInputViews];
 }
 // Keep the application's own Copy menu and gesture recognizers intact.
 static char pressKey;
@@ -438,7 +404,7 @@ static void installPress(UIWindow *w){
 
 __attribute__((constructor))static void startTools(void){dispatch_async(dispatch_get_main_queue(),^{
     NSBundle *bundle=NSBundle.mainBundle;
-    if(![bundle.bundleURL.pathExtension isEqual:@"app"]||[bundle.bundleIdentifier hasPrefix:@"com.apple.springboard"]||[bundle.bundleIdentifier hasPrefix:@"com.apple.Preferences"]||[bundle.bundleIdentifier containsString:@"Keyboard"]||[bundle.bundleIdentifier containsString:@"WebKit"])return;
+    if(![bundle.bundleURL.pathExtension isEqual:@"app"]||[bundle.bundleIdentifier hasPrefix:@"com.apple.springboard"]||[bundle.bundleIdentifier containsString:@"Keyboard"]||[bundle.bundleIdentifier containsString:@"WebKit"])return;
     NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
     [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){installPress(n.object);}];
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)if([scene isKindOfClass:UIWindowScene.class])installPress(((UIWindowScene*)scene).keyWindow);
@@ -448,7 +414,7 @@ __attribute__((constructor))static void startTools(void){dispatch_async(dispatch
     for(NSString *name in @[UITextFieldTextDidChangeNotification,UITextViewTextDidChangeNotification]){
         [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
             UIResponder *f=n.object;if(![f isKindOfClass:UIView.class]||![f.inputAccessoryView isKindOfClass:LVCKeyRow.class])return;
-            LVCKeyRow *row=(id)f.inputAccessoryView;if(row.panel)[row.panel draftChanged];else [row predict];
+            LVCKeyRow *row=(id)f.inputAccessoryView;if(row.panel)[row.panel draftChanged];
         }];
     }
     for(NSString *name in @[UITextFieldTextDidEndEditingNotification,UITextViewTextDidEndEditingNotification]){
