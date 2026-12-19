@@ -16,6 +16,13 @@ impl Lang {
         let files = pack.list("lang");
         let mut lang = Self::default();
         for wanted in ["en_us", locale] {
+            // Prefer translations shipped by the pack over Starling's defaults.
+            if wanted.split(['_', '-']).next().is_some_and(|l| l.eq_ignore_ascii_case("vi"))
+                && pack.name().to_ascii_lowercase().contains("eclipse")
+                && lang.get("option.WATER_INTERACTION").is_some()
+            {
+                lang.read(include_str!("eclipse_vi.lang"));
+            }
             let file = files.iter().find(|f| {
                 f.strip_suffix(".lang")
                     .is_some_and(|stem| stem.eq_ignore_ascii_case(wanted))
