@@ -24,3 +24,6 @@ Thông báo thành viên trước khi bật: bot gửi văn bản được chọ
 Trong thư mục discord-bot, tạo `.env` (chmod 600), dùng `GEMINI_API_KEY` thay cho `OPENAI_API_KEY`. Chọn `MODEL` theo danh sách model miễn phí còn hoạt động trong AI Studio. Không bật thanh toán nếu chỉ muốn dùng miễn phí. Với Gemini, nội dung được gửi tới Google thay vì OpenAI; thông báo thành viên và tránh kênh riêng tư. Dịch vụ miễn phí có thể dùng dữ liệu để cải thiện sản phẩm.
 
 Chạy `docker compose up -d --build`, kiểm tra `docker compose logs --tail=30`. Docker cần tự chạy khi máy khởi động. Volume memory giữ SQLite khi thay container; không dùng `down -v`. Không cần mở cổng mạng đến bot. Hạn mức API và việc thu hồi máy ảo miễn phí có thể gây gián đoạn.
+
+## Cập nhật profile luros một lần
+Sau khi đặt DISCORD_TOKEN trong .env, chạy `node --env-file=.env profile.js` hoặc `docker compose run --rm --build luros node profile.js`. Ghi đè avatar, banner và mô tả ứng dụng với hai URL công khai, không phải tài khoản liên kết đã xác minh.
