@@ -8981,6 +8981,11 @@ impl Game<'_> {
     /// the hand (`LocalPlayer.itemUsed`) when it spent the held item or the
     /// player has infinite materials.
     fn remote_use_block(&mut self, hand: Hand) -> bool {
+        // Keep Punchy's RETURN hook outside prediction closures and early exits.
+        self.predict_remote_use_block(hand)
+    }
+
+    fn predict_remote_use_block(&mut self, hand: Hand) -> bool {
         let before = self.with_hand(hand, |g| g.held().map(|s| s.count));
         let swings = self.swings_started;
         let done = self.remote_use_item_on(hand);

@@ -5,6 +5,11 @@ impl Game<'_> {
     /// the server, and whether the click ends there is what this client's
     /// copy of the entity answers (`MultiPlayerGameMode.interact`).
     pub(super) fn remote_use_entity(&mut self, hand: Hand) -> bool {
+        // Keep Punchy's RETURN hook outside prediction closures and early exits.
+        self.predict_remote_use_entity(hand)
+    }
+
+    fn predict_remote_use_entity(&mut self, hand: Hand) -> bool {
         // A menu this use opens (a chest minecart's) is no clicked block's.
         if let Some(r) = self.remote.as_mut() {
             r.use_target = None;
