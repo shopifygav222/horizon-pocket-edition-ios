@@ -710,7 +710,22 @@ impl Game<'_> {
     pub(in crate::game) fn auto_settings(&self, mod_id: &str, settings: &mut Vec<NativeSetting>) {
         settings.retain(|s| !s.key.starts_with(AUTO));
         let vi = vietnamese();
+        #[cfg(target_os = "ios")]
+        let needs_pack = mod_id == "ans_beyond" && !self.ans_loaded();
         for &(action, en, vn) in shortcuts(mod_id).iter().rev() {
+            #[cfg(target_os = "ios")]
+            if needs_pack {
+                let status = match (vi, self.ans_download.is_some()) {
+                    (true, true) => "Đang tải…", (false, true) => "Downloading…",
+                    (true, false) => "Tải và bật · 38 MB", (false, false) => "Install & enable · 38 MB",
+                };
+                settings.insert(0, NativeSetting {
+                    key: format!("{ACTION}install_ans"),
+                    label: "Actions & Beyond 1.2.0".into(), tooltip: None,
+                    value: NativeSettingValue::Choice { options: vec![status.into()], index: 0 },
+                });
+                return;
+            }
             let selected = self.pending_mod_action.as_ref().is_some_and(|(id, cmd)| id == mod_id && cmd == action);
             let status = match (vi, selected) {
                 (true, true) => "Đã chọn · Nhấn để huỷ",
@@ -793,6 +808,11 @@ impl Game<'_> {
         }
         let (id, key, value) = (row.id.clone(), setting.key.clone(), setting.value.clone());
         if let Some(action) = key.strip_prefix(ACTION) {
+            #[cfg(target_os = "ios")]
+            if id == "ans_beyond" && action == "install_ans" {
+                self.install_ans();
+                return true;
+            }
             if shortcuts(&id).iter().any(|item| item.0 == action) {
                 let next = (id, action.to_owned());
                 self.pending_mod_action = (self.pending_mod_action.as_ref() != Some(&next)).then_some(next);
@@ -954,5 +974,63 @@ mod tests {
         assert_eq!(guessed_range(64.0, true), (0.0, 100.0));
         assert_eq!(guessed_range(0.5, false), (0.0, 1.0));
         assert_eq!(parse_range(" > 1"), Some((1.0, f64::INFINITY)));
+    }
+}
+
+#[cfg(target_os = "ios")]
+impl Game<'_> {
+    fn ans_loaded(&self) -> bool {
+        let src = horizon_client::client_resources::ClientResources::new(self.options.resources.clone());
+        ["assets/ans/entity/_settings.json", "assets/ans/entity/player.json"]
+            .iter().all(|path| src.read(path).is_some_and(|data| !data.is_empty()))
+    }
+
+    fn install_ans(&mut self) {
+        if self.ans_download.is_some() { return; }
+        let game = Self::game_dir();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.ans_download = Some(rx);
+        self.ui.options.mods_note = Some("A&B · Downloading 38 MB…".into());
+        std::thread::spawn(move || {
+            let result = (|| -> Result<String, String> {
+                use crate::ha_launcher::client::content_files::Kind;
+                let project = horizon_client::mod_builds::community_projects().iter()
+                    .find(|p| p["id"] == "ans_animation_resources").ok_or("Missing A&B catalog entry")?;
+                let name = "ans-resources-1.2.0.zip";
+                let path = game.join("resourcepacks").join(name);
+                if path.is_file() && !path.is_symlink() {
+                    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                    for key in ["assets/ans/entity/_settings.json", "assets/ans/entity/player.json"] {
+                        zip.by_name(key).map_err(|_| format!("Missing {key}"))?;
+                    }
+                    return Ok(name.into());
+                }
+                crate::ha_launcher::catalog::fetch_community_pack(&game, project, Kind::Packs)
+            })();
+            let _ = tx.send(result);
+        });
+    }
+
+    pub(in crate::game) fn poll_ans_download(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(rx) = &self.ans_download else { return };
+        let result = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("Download interrupted".to_owned()),
+            Ok(result) => result,
+        };
+        self.ans_download = None;
+        match result {
+            Ok(name) => {
+                let id = format!("file/{name}");
+                self.settings.resource_packs.retain(|p| p != &id);
+                self.settings.resource_packs.push(id);
+                self.settings.save(&Self::options_path());
+                self.ui.options.mods_note = Some("A&B · Reloading…".into());
+                self.reload_packs();
+            }
+            Err(e) => self.ui.options.mods_note = Some(format!("A&B: {e}")),
+        }
     }
 }

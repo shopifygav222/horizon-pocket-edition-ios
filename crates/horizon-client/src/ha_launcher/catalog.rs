@@ -1574,7 +1574,7 @@ impl Catalog {
     }
     #[cfg(target_os = "ios")]
     pub fn install_community_pack(&mut self, home: &Path, id: &str) {
-        use crate::ha_launcher::client::content_files::{Kind as Pack, plain_name, validate};
+        use crate::ha_launcher::client::content_files::Kind as Pack;
         let Some(project) = horizon_client::mod_builds::community_projects().iter()
             .find(|p| p["id"].as_str() == Some(id)) else { return };
         let kind = match project["kind"].as_str() {
@@ -1584,52 +1584,23 @@ impl Catalog {
         };
         let game = self.config.game_home(home);
         self.job("Horizon · Downloading…", move || {
-            let asset = &project["versions"][0]["file"];
-            let name = asset["name"].as_str().ok_or("Missing package name")?;
-            let digest = asset["sha256"].as_str().ok_or("Missing SHA-256")?;
-            let url = asset["url"].as_str().ok_or("Missing URL")?;
-            let size = asset["size"].as_u64().ok_or("Missing package size")?;
-            if !plain_name(name) || !url.starts_with("https://github.com/") || size == 0
-                || digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err("Invalid community package metadata".into());
-            }
-            let file = browser::FileRef {
-                url: url.into(), name: name.into(), size, sha512: None,
-                sha256: Some(digest.into()), sha1: None, primary: true,
-            };
-            let dir = game.join(kind.folder());
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            if dir.is_symlink() {
-                return Err("Horizon: refusing a linked folder".into());
-            }
-            let target = dir.join(name);
-            if target.exists() {
-                return Err(format!("{name} already exists"));
-            }
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let tmp = dir.join(format!(".community-{stamp}"));
-            std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
-            let result = (|| {
-                let path = browser::download::fetch(&file, &tmp, &|_| {})?;
-                let path = if project["id"] == "ans_animation_resources" {
-                    let output = tmp.join("resources.zip");
-                    crate::ha_launcher::client::content_files::animation_resources(&path, &output)
-                        .map_err(|e| e.to_string())?;
-                    output
-                } else { path };
-                let native = validate(&path, kind, name, || false).map_err(|e| e.to_string())?;
-                if project["kind"] == "shader" && !native {
-                    return Err("Expected a native Horizon shader".to_string());
+            let name = fetch_community_pack(&game, project, kind)?;
+                if project["id"] == "ans_animation_resources" {
+                    // The native renderer falls back to vanilla without the entity bundles.
+                    // Enable only on first install; respect later manual disables.
+                    let path = game.join("options.txt");
+                    let mut settings = crate::ha_launcher::client::settings::Settings::load(&path);
+                    let id = format!("file/{name}");
+                    settings.resource_packs.retain(|p| p != &id);
+                    settings.resource_packs.push(id.clone());
+                    settings.save(&path);
+                    let saved = crate::ha_launcher::client::settings::Settings::load(&path);
+                    if !saved.resource_packs.contains(&id) {
+                        return Err(format!("Installed {name}; enable it in Resource Packs"));
+                    }
+                    return Ok(Reply::LibraryUpdated(format!("Enabled {name} · Restart game")));
                 }
-                // Commit only verified files, without replacing a concurrent import.
-                std::fs::hard_link(path, &target).map_err(|e| e.to_string())?;
-                Ok(Reply::LibraryUpdated(format!("Installed {name}")))
-            })();
-            let _ = std::fs::remove_dir_all(tmp);
-            result
+            Ok(Reply::LibraryUpdated(format!("Installed {name}")))
         });
     }
 
@@ -2884,4 +2855,56 @@ mod client_style_tests {
         assert!(c.disable_launcher_animations && c.theme.preset == ThemePreset::CrimsonEmber);
         assert_eq!(c.ui_scale_percent, 90);
     }
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn fetch_community_pack(game: &Path, project: &serde_json::Value,
+    kind: crate::ha_launcher::client::content_files::Kind) -> Result<String, String> {
+    use crate::ha_launcher::client::content_files::{plain_name, validate};
+    let asset = &project["versions"][0]["file"];
+    let name = asset["name"].as_str().ok_or("Missing package name")?;
+    let digest = asset["sha256"].as_str().ok_or("Missing SHA-256")?;
+    let url = asset["url"].as_str().ok_or("Missing URL")?;
+    let size = asset["size"].as_u64().ok_or("Missing package size")?;
+    if !plain_name(name) || !url.starts_with("https://github.com/") || size == 0
+        || digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid community package metadata".into());
+    }
+    let file = browser::FileRef {
+        url: url.into(), name: name.into(), size, sha512: None,
+        sha256: Some(digest.into()), sha1: None, primary: true,
+    };
+    let dir = game.join(kind.folder());
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    if dir.is_symlink() {
+        return Err("Horizon: refusing a linked folder".into());
+    }
+    let target = dir.join(name);
+    if target.exists() {
+        return Err(format!("{name} already exists"));
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp = dir.join(format!(".community-{stamp}"));
+    std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let path = browser::download::fetch(&file, &tmp, &|_| {})?;
+        let path = if project["id"] == "ans_animation_resources" {
+            let output = tmp.join("resources.zip");
+            crate::ha_launcher::client::content_files::animation_resources(&path, &output)
+                .map_err(|e| e.to_string())?;
+            output
+        } else { path };
+        let native = validate(&path, kind, name, || false).map_err(|e| e.to_string())?;
+        if project["kind"] == "shader" && !native {
+            return Err("Expected a native Horizon shader".to_string());
+        }
+        // Commit only verified files, without replacing a concurrent import.
+        std::fs::hard_link(path, &target).map_err(|e| e.to_string())?;
+        Ok(name.to_owned())
+    })();
+    let _ = std::fs::remove_dir_all(tmp);
+    result
 }
