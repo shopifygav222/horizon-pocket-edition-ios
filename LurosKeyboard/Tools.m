@@ -1,0 +1,209 @@
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+
+// Resolve only the active responder, without swizzling keyboard or text events.
+static __weak UIResponder *current;
+@implementation UIResponder (LVCActiveInput)
+- (void)lvc38_currentInput:(id)sender {current=self;}
+@end
+static BOOL eligible(id f){
+    if(![f conformsToProtocol:@protocol(UIKeyInput)] || ![f respondsToSelector:@selector(isSecureTextEntry)] || [f isSecureTextEntry])return NO;
+    if([f respondsToSelector:@selector(textContentType)]){
+        NSString *type=[f textContentType];
+        if(type && [@[UITextContentTypePassword,UITextContentTypeNewPassword,UITextContentTypeOneTimeCode,UITextContentTypeCreditCardNumber] containsObject:type])return NO;
+    }
+    if([f respondsToSelector:@selector(keyboardType)]){
+        UIKeyboardType k=[f keyboardType];if(k==UIKeyboardTypeNumberPad||k==UIKeyboardTypePhonePad||k==UIKeyboardTypeASCIICapableNumberPad)return NO;
+    }
+    return YES;
+}
+static NSURL *store(void){
+    NSURL *dir=[NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
+    return [dir URLByAppendingPathComponent:@"vn.lvc38.clips.json"];
+}
+static NSArray *languages(void){return @[@"vi",@"en",@"ja",@"ko",@"zh-CN",@"fr",@"de",@"th",@"es"];}
+static NSArray *names(void){return @[@"Tiếng Việt",@"English",@"日本語",@"한국어",@"中文",@"Français",@"Deutsch",@"ไทย",@"Español"];}
+@interface LVCToolsSheet:UIViewController<UITableViewDataSource,UITableViewDelegate,UITextViewDelegate>
+@property(nonatomic,weak) UIView<UIKeyInput> *target;
+@property(nonatomic) BOOL clips;
+@end
+static __weak LVCToolsSheet *active;
+static void refresh(void);
+@implementation LVCToolsSheet {
+    UIStackView *stack;
+    UITextView *source,*output;
+    UITextField *search;
+    UILabel *status;
+    UITableView *table;
+    NSMutableArray *items;
+    NSArray *filtered;
+    UIButton *from,*to,*insert,*copyButton;
+    NSInteger src,dst;
+    NSURLSessionDataTask *task;
+    NSUInteger generation;
+    NSString *selected;
+    NSInteger startOffset,endOffset;
+}
+-(UIButton*)button:(NSString*)label icon:(NSString*)icon action:(SEL)action {
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *cfg=UIButtonConfiguration.tintedButtonConfiguration;
+    cfg.title=label;cfg.image=[UIImage systemImageNamed:icon];cfg.imagePadding=5;cfg.cornerStyle=UIButtonConfigurationCornerStyleMedium;b.configuration=cfg;
+    b.titleLabel.adjustsFontSizeToFitWidth=YES;if(action)[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return b;
+}
+-(void)row:(NSArray*)buttons {
+    UIStackView *r=[[UIStackView alloc]initWithArrangedSubviews:buttons];r.spacing=8;r.distribution=UIStackViewDistributionFillEqually;[stack addArrangedSubview:r];[r.heightAnchor constraintEqualToConstant:44].active=YES;
+}
+-(void)viewDidLoad {
+    [super viewDidLoad];self.view.backgroundColor=UIColor.systemGroupedBackgroundColor;
+    stack=[UIStackView new];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=10;stack.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:stack];
+    UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],[stack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],[stack.topAnchor constraintEqualToAnchor:safe.topAnchor constant:16],[stack.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-8]]];
+    UILabel *title=[UILabel new];title.font=[UIFont boldSystemFontOfSize:24];title.text=_clips?@"Bộ nhớ tạm":@"Dịch văn bản";
+    UIStackView *header=[[UIStackView alloc]initWithArrangedSubviews:@[title,[self button:@"" icon:@"xmark" action:@selector(close)]]];[stack addArrangedSubview:header];
+    status=[UILabel new];status.font=[UIFont systemFontOfSize:13];status.numberOfLines=2;status.textColor=UIColor.secondaryLabelColor;
+    if(_clips)[self buildClips];else [self buildTranslation];
+    [stack addArrangedSubview:status];
+}
+-(void)close{[self dismissViewControllerAnimated:YES completion:nil];}
+-(void)viewDidDisappear:(BOOL)animated{[super viewDidDisappear:animated];[task cancel];generation++;if(active==self){active=nil;dispatch_async(dispatch_get_main_queue(),^{if(self.target.isFirstResponder)refresh();});}}
+-(void)paste:(NSString*)value {
+    UIView<UIKeyInput> *field=_target;
+    if(!value.length||!field.window||!eligible(field)){status.text=@"Ô nhập không còn khả dụng. Hãy sao chép thay thế.";return;}
+    BOOL restoreSelection=selected.length>0;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if(!field.window||!eligible(field)||![field becomeFirstResponder])return;
+        if(restoreSelection && [field conformsToProtocol:@protocol(UITextInput)]){
+            id<UITextInput> f=(id)field;UITextPosition *a=[f positionFromPosition:f.beginningOfDocument offset:self->startOffset],*b=[f positionFromPosition:f.beginningOfDocument offset:self->endOffset];
+            UITextRange *range=a&&b?[f textRangeFromPosition:a toPosition:b]:nil;
+            if(!range||![[f textInRange:range] isEqual:self->selected])return;f.selectedTextRange=range;
+        }
+        [field insertText:value];
+    }];
+}
+-(void)buildClips {
+    NSData *d=[NSData dataWithContentsOfURL:store()];id list=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;
+    items=[NSMutableArray array];if([list isKindOfClass:NSArray.class])for(id item in list)if([item isKindOfClass:NSDictionary.class]&&[item[@"text"]isKindOfClass:NSString.class]&&[item[@"pin"]isKindOfClass:NSNumber.class]&&[item[@"time"]isKindOfClass:NSNumber.class])[items addObject:item];
+    [self row:@[[self button:@"Lưu từ iOS" icon:@"plus" action:@selector(saveClip)],[self button:@"Xoá" icon:@"trash" action:@selector(clearClips)]]];
+    search=[UITextField new];search.placeholder=@"Tìm trong các đoạn đã lưu";search.borderStyle=UITextBorderStyleRoundedRect;search.clearButtonMode=UITextFieldViewModeAlways;[search addTarget:self action:@selector(filter) forControlEvents:UIControlEventEditingChanged];[stack addArrangedSubview:search];
+    table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStylePlain];table.layer.cornerRadius=14;table.dataSource=self;table.delegate=self;table.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;[stack addArrangedSubview:table];[self refresh];
+}
+-(void)filter {
+    NSMutableArray *matches=[NSMutableArray array];for(NSDictionary *item in items)if(!search.text.length||[item[@"text"] localizedStandardContainsString:search.text])[matches addObject:item];filtered=matches;[table reloadData];
+    status.text=[NSString stringWithFormat:@"%lu/30 · Riêng app này · Vuốt trái để ghim hoặc xoá.\nMục chưa ghim hết hạn sau 24 giờ khi mở lại.",(unsigned long)items.count];
+}
+-(void)refresh {
+    for(NSDictionary *item in items.copy)if(![item[@"pin"]boolValue]&&NSDate.date.timeIntervalSince1970-[item[@"time"]doubleValue]>=86400)[items removeObject:item];
+    [items sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"pin" ascending:NO],[NSSortDescriptor sortDescriptorWithKey:@"time" ascending:NO]]];[self filter];
+    NSError *error=nil;NSData *d=[NSJSONSerialization dataWithJSONObject:items options:0 error:&error];
+    if(!items.count){if([NSFileManager.defaultManager fileExistsAtPath:store().path]&&![NSFileManager.defaultManager removeItemAtURL:store() error:&error])status.text=@"Không xoá được tệp lưu.";return;}
+    if(![d writeToURL:store() options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:&error])status.text=@"Không lưu được. Kiểm tra bộ nhớ máy.";
+    else [store() setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+}
+-(void)saveClip {
+    NSString *s=UIPasteboard.generalPasteboard.string;if(!s.length||s.length>10000){status.text=@"Cần văn bản 1–10.000 ký tự và quyền dán.";return;}
+    BOOL pin=NO;for(NSDictionary *i in items.copy)if([s isEqual:i[@"text"]]){pin=[i[@"pin"]boolValue];[items removeObject:i];}
+    if(items.count>=30){if([items.lastObject[@"pin"]boolValue]){status.text=@"Đã ghim đủ 30 mục.";return;}[items removeLastObject];}
+    [items addObject:@{@"text":s,@"time":@(NSDate.date.timeIntervalSince1970),@"pin":@(pin)}];search.text=@"";[self refresh];
+}
+-(void)clearClips {
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Xoá nội dung đã lưu?" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Giữ mục ghim" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){for(NSDictionary *i in self->items.copy)if(![i[@"pin"]boolValue])[self->items removeObject:i];[self refresh];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Xoá tất cả" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){[self->items removeAllObjects];[self refresh];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
+}
+-(NSInteger)tableView:(UITableView*)t numberOfRowsInSection:(NSInteger)s{return filtered.count;}
+-(UITableViewCell*)tableView:(UITableView*)t cellForRowAtIndexPath:(NSIndexPath*)p {
+    UITableViewCell *cell=[t dequeueReusableCellWithIdentifier:@"clip"]?:[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"clip"];
+    NSDictionary *i=filtered[p.row];cell.textLabel.text=i[@"text"];cell.textLabel.numberOfLines=3;cell.imageView.image=[UIImage systemImageNamed:[i[@"pin"]boolValue]?@"pin.fill":@"doc.on.clipboard"];cell.detailTextLabel.text=[NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:[i[@"time"]doubleValue]] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];return cell;
+}
+-(void)tableView:(UITableView*)t didSelectRowAtIndexPath:(NSIndexPath*)p{[self paste:filtered[p.row][@"text"]];}
+-(UISwipeActionsConfiguration*)tableView:(UITableView*)t trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath*)p {
+    NSDictionary *i=filtered[p.row];BOOL pin=[i[@"pin"]boolValue];
+    UIContextualAction *del=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Xoá" handler:^(UIContextualAction *a,UIView *v,void(^done)(BOOL)){[self->items removeObject:i];done(YES);[self refresh];}];
+    UIContextualAction *keep=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:pin?@"Bỏ ghim":@"Ghim" handler:^(UIContextualAction *a,UIView *v,void(^done)(BOOL)){[self->items removeObject:i];[self->items addObject:@{@"text":i[@"text"],@"pin":@(!pin),@"time":@(NSDate.date.timeIntervalSince1970)}];done(YES);[self refresh];}];
+    UISwipeActionsConfiguration *c=[UISwipeActionsConfiguration configurationWithActions:@[del,keep]];c.performsFirstActionWithFullSwipe=NO;return c;
+}
+-(void)buildTranslation {
+    src=0;dst=1;
+    from=[self button:@"" icon:@"chevron.down" action:nil];to=[self button:@"" icon:@"chevron.down" action:nil];
+    UIButton *swap=[self button:@"" icon:@"arrow.left.arrow.right" action:@selector(swap)];
+    UIStackView *pair=[[UIStackView alloc]initWithArrangedSubviews:@[from,swap,to]];pair.spacing=6;[from.widthAnchor constraintEqualToAnchor:to.widthAnchor].active=YES;[swap.widthAnchor constraintEqualToConstant:50].active=YES;[stack addArrangedSubview:pair];
+    source=[UITextView new];output=[UITextView new];output.editable=NO;source.delegate=self;
+    for(UITextView *v in @[source,output]){v.layer.cornerRadius=14;v.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor;v.font=[UIFont systemFontOfSize:17];v.textContainerInset=UIEdgeInsetsMake(12,10,12,10);[stack addArrangedSubview:v];}
+    [source.heightAnchor constraintEqualToAnchor:output.heightAnchor].active=YES;
+    if([_target conformsToProtocol:@protocol(UITextInput)]){
+        id<UITextInput> f=(id)_target;UITextRange *r=f.selectedTextRange;
+        if(r&&!r.empty){selected=[f textInRange:r];startOffset=[f offsetFromPosition:f.beginningOfDocument toPosition:r.start];endOffset=[f offsetFromPosition:f.beginningOfDocument toPosition:r.end];source.text=selected;}
+    }
+    insert=[self button:@"Chèn" icon:@"arrow.down" action:@selector(useResult)];copyButton=[self button:@"Chép" icon:@"doc.on.doc" action:@selector(copyResult)];
+    [self row:@[[self button:@"Dịch" icon:@"globe" action:@selector(send)],copyButton,insert]];[self menus];
+}
+-(void)menus {
+    __weak typeof(self) weak=self;
+    for(UIButton *b in @[from,to]){
+        BOOL left=b==from;NSInteger index=left?src:dst;NSMutableArray *actions=[NSMutableArray array];
+        for(NSInteger n=0;n<names().count;n++){
+            UIAction *a=[UIAction actionWithTitle:names()[n] image:nil identifier:nil handler:^(UIAction *x){LVCToolsSheet *k=weak;if(!k)return;if(n==(left?k->dst:k->src)){[k swap];return;}if(left)k->src=n;else k->dst=n;[k menus];}];
+            if(n==index)a.state=UIMenuElementStateOn;[actions addObject:a];
+        }
+        UIButtonConfiguration *cfg=b.configuration;cfg.title=names()[index];b.configuration=cfg;b.menu=[UIMenu menuWithChildren:actions];b.showsMenuAsPrimaryAction=YES;
+    }
+    [self textViewDidChange:source];
+}
+-(void)swap{NSInteger old=src;src=dst;dst=old;if(output.text.length)source.text=output.text;[self menus];}
+-(void)useResult{[self paste:output.text];}
+-(void)copyResult{UIPasteboard.generalPasteboard.string=output.text;status.text=@"Đã sao chép bản dịch.";}
+-(void)textViewDidChange:(UITextView*)v {
+    [task cancel];generation++;output.text=@"";insert.enabled=copyButton.enabled=NO;
+    status.text=[NSString stringWithFormat:@"%lu/500 byte · Bấm Dịch sẽ gửi ô trên đến MyMemory. Không nhập thông tin riêng tư.",(unsigned long)[source.text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]];
+}
+-(void)send {
+    [self textViewDidChange:source];NSString *s=source.text;
+    if(!s.length||[s lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>500){status.text=@"Nhập từ 1 đến 500 byte ở ô trên.";return;}
+    [source resignFirstResponder];NSUInteger ticket=generation;status.text=@"Đang dịch qua MyMemory…";
+    NSURLComponents *c=[NSURLComponents componentsWithString:@"https://api.mymemory.translated.net/get"];
+    c.queryItems=@[[NSURLQueryItem queryItemWithName:@"q" value:s],[NSURLQueryItem queryItemWithName:@"langpair" value:[NSString stringWithFormat:@"%@|%@",languages()[src],languages()[dst]]]];
+    c.percentEncodedQuery=[c.percentEncodedQuery stringByReplacingOccurrencesOfString:@"+" withString:@"%2B"];
+    NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;cfg.timeoutIntervalForRequest=15;cfg.HTTPCookieStorage=nil;cfg.URLCache=nil;
+    NSURLSession *session=[NSURLSession sessionWithConfiguration:cfg];__weak typeof(self) weak=self;
+    task=[session dataTaskWithURL:c.URL completionHandler:^(NSData *d,NSURLResponse *r,NSError *err){
+        id obj=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;
+        id data=[obj isKindOfClass:NSDictionary.class]?obj[@"responseData"]:nil;
+        id text=[data isKindOfClass:NSDictionary.class]?data[@"translatedText"]:nil;
+        BOOL ok=[text isKindOfClass:NSString.class]&&[text length]&&[obj[@"responseStatus"] respondsToSelector:@selector(integerValue)]&&[obj[@"responseStatus"] integerValue]==200;
+        dispatch_async(dispatch_get_main_queue(),^{LVCToolsSheet *k=weak;if(!k||ticket!=k->generation)return;
+            k->status.text=ok?@"Kiểm tra bản dịch trước khi chèn.":err?@"Lỗi mạng. Bấm Dịch để thử lại.":@"MyMemory không trả bản dịch. Kiểm tra cặp ngôn ngữ hoặc hạn mức.";
+            k->output.text=ok?text:@"";k->insert.enabled=k->copyButton.enabled=ok;
+        });
+    }];[task resume];[session finishTasksAndInvalidate];
+}
+@end
+static UIStackView *strip;
+static void showTools(BOOL clips,UIView<UIKeyInput> *field){
+    if(!eligible(field)||!field.isFirstResponder||!field.window||active)return;
+    UIViewController *vc=field.window.rootViewController;while(vc.presentedViewController)vc=vc.presentedViewController;
+    if(!vc||vc.isBeingDismissed||[vc isKindOfClass:UIAlertController.class])return;
+    LVCToolsSheet *sheet=[LVCToolsSheet new];sheet.target=field;sheet.clips=clips;active=sheet;
+    sheet.sheetPresentationController.prefersGrabberVisible=YES;
+    [strip removeFromSuperview];strip=nil;[vc presentViewController:sheet animated:YES completion:nil];
+}
+static void refresh(void){
+    [strip removeFromSuperview];strip=nil;if(active||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    current=nil;[UIApplication.sharedApplication sendAction:@selector(lvc38_currentInput:) to:nil from:nil forEvent:nil];
+    if(![current isKindOfClass:UIView.class]||!eligible(current))return;
+    __weak UIView<UIKeyInput> *field=(id)current;UIWindow *w=field.window;if(!w||!w.isKeyWindow||w.keyboardLayoutGuide.layoutFrame.size.height<=w.safeAreaInsets.bottom)return;
+    strip=[UIStackView new];strip.spacing=4;strip.translatesAutoresizingMaskIntoConstraints=NO;strip.backgroundColor=UIColor.secondarySystemBackgroundColor;strip.layer.cornerRadius=18;
+    for(int i=0;i<2;i++){
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *cfg=UIButtonConfiguration.plainButtonConfiguration;cfg.image=[UIImage systemImageNamed:i?@"doc.on.clipboard":@"globe"];cfg.imagePadding=5;cfg.title=i?@"Bộ nhớ tạm":@"Dịch";b.configuration=cfg;
+        [b addAction:[UIAction actionWithHandler:^(UIAction *a){showTools(i,field);}] forControlEvents:UIControlEventTouchUpInside];[strip addArrangedSubview:b];
+    }
+    [w addSubview:strip];[NSLayoutConstraint activateConstraints:@[[strip.centerXAnchor constraintEqualToAnchor:w.centerXAnchor],[strip.bottomAnchor constraintEqualToAnchor:w.keyboardLayoutGuide.topAnchor constant:-54],[strip.heightAnchor constraintEqualToConstant:38]]];
+}
+__attribute__((constructor))static void startTools(void){dispatch_async(dispatch_get_main_queue(),^{
+    NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
+    for(NSString *name in @[UIApplicationDidBecomeActiveNotification,UIKeyboardDidShowNotification,UITextFieldTextDidBeginEditingNotification,UITextViewTextDidBeginEditingNotification]){
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){dispatch_async(dispatch_get_main_queue(),^{refresh();});}];
+    }
+    for(NSString *name in @[UIKeyboardWillHideNotification,UIApplicationWillResignActiveNotification]){
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){[strip removeFromSuperview];strip=nil;}];
+    }
+});}
