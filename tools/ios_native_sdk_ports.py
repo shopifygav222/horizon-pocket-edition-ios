@@ -2237,6 +2237,43 @@ def _adapt_gliders(files):
     }''')
     for name, text in [('client', client), ('server', server)]:
         files[f'src/{name}.rs'] = text.replace('            || entity.is_under_water(plain).unwrap_or(false)\n', '').encode()
+    # This SDK exposes the component patch, not the newer ItemStack helpers.
+    stack = files['src/stack.rs'].decode()
+    stack = stack[:stack.index('    stack\n        .custom_model_data_strings()')] + '''    let Some(data) = stack.components() else { return GliderFlags::default() };
+    let patch = Tag::from(data.as_nbt());
+    let Some(Tag::List(values)) = patch.get("minecraft:custom_model_data").and_then(|v| v.get("strings"))
+        else { return GliderFlags::default() };
+    match values.first() {
+        Some(Tag::String(word)) => GliderFlags::read(&word.to_string().unwrap_or_default()),
+        _ => GliderFlags::default(),
+    }
+}
+
+''' + stack[stack.index('pub fn set_flags'):]
+    stack = stack[:stack.index('/// The words written')] + '''// Only literal text counts, never translation keys, style or hover data.
+fn literal(tag: &Tag, name: &mut String, depth: usize) {
+    if depth > 16 || name.len() > 1024 { return; }
+    match tag {
+        Tag::String(s) => name.push_str(&s.to_string().unwrap_or_default()),
+        Tag::List(parts) => for part in parts { literal(part, name, depth + 1); },
+        Tag::Compound(_) => for field in ["text", "extra"] {
+            if let Some(part) = tag.get(field) { literal(part, name, depth + 1); }
+        },
+        _ => (),
+    }
+}
+
+pub fn is_space(_: &dyn Host, stack: &ItemStack) -> bool {
+    let Some(data) = stack.components() else { return false };
+    let patch = Tag::from(data.as_nbt());
+    let Some(custom) = patch.get("minecraft:custom_name") else { return false };
+    let mut name = String::new();
+    literal(custom, &mut name, 0);
+    flight::is_space_name(&name)
+}
+
+''' + stack[stack.index('/// The paraglider in'):]
+    files['src/stack.rs'] = stack.encode()
     render = files['src/render.rs'].decode()
     for flag in ('true', 'false'):
         render = render.replace('    if armor.glint {\n        draw.set_glint(' + flag + ');\n    }\n', '')
