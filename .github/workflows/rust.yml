@@ -17,6 +17,23 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - name: Build
-      run: cargo build --verbose
+      run: |
+        set -o pipefail
+        cargo build --verbose 2>&1 | tee build.log || {
+          rc=$?
+          grep -m1 -A15 '^error' build.log | sed 's/^/::error /' || true
+          grep -m1 -A15 'error\[' build.log | sed 's/^/::error /' || true
+          echo "::error cargo build failed (exit $rc)"
+          exit $rc
+        }
     - name: Run tests
-      run: cargo test --verbose
+      run: |
+        set -o pipefail
+        cargo test --verbose 2>&1 | tee test.log || {
+          rc=$?
+          grep ' FAILED$' test.log | sed 's/^/::error /' || true
+          grep -m1 -A15 '^error' test.log | sed 's/^/::error /' || true
+          grep -m1 -A12 'panicked at' test.log | sed 's/^/::error /' || true
+          echo "::error cargo test failed (exit $rc)"
+          exit $rc
+        }
