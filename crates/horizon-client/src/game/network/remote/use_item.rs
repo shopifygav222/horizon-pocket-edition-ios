@@ -5,7 +5,10 @@ impl Game<'_> {
     /// the click ends there, as far as this client can tell (`use_ends_click`).
     pub(super) fn remote_use_item(&mut self, hand: Hand) -> bool {
         // Keep Punchy's RETURN hook outside prediction closures and early exits.
-        self.predict_remote_use_item(hand)
+        // Bound first so the hook wraps a plain bool, not a `&mut self` call
+        // (E0502 when the hook's `&*self` is still live).
+        let value = self.predict_remote_use_item(hand);
+        value
     }
 
     fn predict_remote_use_item(&mut self, hand: Hand) -> bool {

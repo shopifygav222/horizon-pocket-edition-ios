@@ -144,11 +144,30 @@ def adapt_punchy_hand(source: bytes) -> bytes:
         event = bridge[bridge.index('        let snapshot ='):bridge.index('        // The main hand on its arm')]
         start = text.index('        let mut canceled = false;')
         end = text.index('        // The main hand on its arm', start)
+        spear = text.index('        // ItemUseAnimation.SPEAR.')
+        pose = text.index('        let pose = match &*stack.item {', spear)
     except ValueError as error:
         raise Refused('Punchy hand bridge changed') from error
+    # 0.1.8 builds ItemPose::Spear from horizon_client::spear::Kinetic, a field
+    # this game's pose does not have; its timing comes from item_use_state.
+    timing = (
+        '        // ItemUseAnimation.SPEAR.\n'
+        '        let spear = using\n'
+        '            .then(|| game.item_use_state(&stack))\n'
+        '            .and_then(|s| match s {\n'
+        '                item_use::ItemUseState::Spear(timing) => Some(timing),\n'
+        '                _ => None,\n'
+        '            })\n'
+        '            .map(|timing| ItemPose::Spear {\n'
+        '                timing,\n'
+        '                time_held: ticks_used,\n'
+        '                ticks_since_hit: game.kinetic_hit_ticks(a),\n'
+        '            });\n'
+    )
+    text = text[:spear] + timing + text[pose:]
     text = (text[:start] + event + text[end:]).replace('    let a = alpha as f32;\n', '    let a = alpha as f32;\n' + pitch, 1)
     text, arms = re.subn(r'(game\.first_person_arm\([^;]*?packed,)(\s*)&mut out', r'\1 a,\2&mut out', text)
-    if arms != 2 or 'let interpolated_pitch =' not in text or 'native_render_hand_pose' in text:
+    if arms != 2 or 'let interpolated_pitch =' not in text or 'native_render_hand_pose' in text or 'Kinetic::of' in text:
         raise Refused('Unexpected Punchy hand API')
     return text.encode()
 
