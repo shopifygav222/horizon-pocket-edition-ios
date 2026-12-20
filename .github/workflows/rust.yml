@@ -20,22 +20,25 @@ jobs:
       run: |
         echo "::error::PROBE-BEFORE"
         set -o pipefail
-        cargo build --verbose 2>&1 | tee build.log || {
+        CARGO_TERM_COLOR=never cargo build --verbose 2>&1 | tee build.log || {
           rc=$?
           echo "::error::PROBE-IN-BLOCK rc=$rc"
-          grep -m1 -A15 '^error' build.log | sed 's/^/::error::/' || true
-          grep -m1 -A15 'error\[' build.log | sed 's/^/::error::/' || true
+          sed 's/\x1b\[[0-9;]*m//g' build.log > plain.log
+          grep -m1 -A15 '^error' plain.log | sed 's/^/::error::/' || true
+          grep -m1 -A15 'panicked at' plain.log | sed 's/^/::error::/' || true
+          grep -m1 -A15 '^error\[' plain.log | sed 's/^/::error::/' || true
           echo "::error::cargo build failed (exit $rc)"
           exit $rc
         }
     - name: Run tests
       run: |
         set -o pipefail
-        cargo test --verbose 2>&1 | tee test.log || {
+        CARGO_TERM_COLOR=never cargo test --verbose 2>&1 | tee test.log || {
           rc=$?
-          grep ' FAILED$' test.log | sed 's/^/::error::/' || true
-          grep -m1 -A15 '^error' test.log | sed 's/^/::error::/' || true
-          grep -m1 -A12 'panicked at' test.log | sed 's/^/::error::/' || true
+          sed 's/\x1b\[[0-9;]*m//g' test.log > plain-test.log
+          grep ' FAILED$' plain-test.log | sed 's/^/::error::/' || true
+          grep -m1 -A15 '^error' plain-test.log | sed 's/^/::error::/' || true
+          grep -m1 -A12 'panicked at' plain-test.log | sed 's/^/::error::/' || true
           echo "::error::cargo test failed (exit $rc)"
           exit $rc
         }
