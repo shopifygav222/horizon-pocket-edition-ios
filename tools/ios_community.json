@@ -5,10 +5,9 @@
     "sha256": "e40b8c54a4a9d4d942ad3f00f74677599e8652c4df850b8025704ea2329cdb6c"
   },
   "building_generator@0.8.0": {
-    "repo": "scomicon/building-generator",
-    "commit": "7bae69917c4851f25239b7708eb792a72453608b",
-    "size": 610675,
-    "sha256": "ab68aacc02f8e9163ad567ffd6c97a21e650ab51687179015da2406c3b8bb30e"
+    "local": "mods/horizon/sources/building-generator-7bae699-vi.zip",
+    "size": 626849,
+    "sha256": "1b212b73e2f21b10eeba064732c74b009d4e174b3d4474d602d9d437f8af0237"
   },
   "cpm_horizon@0.4.1": {
     "repo": "Zeropainter2386/cpm-horizon",
