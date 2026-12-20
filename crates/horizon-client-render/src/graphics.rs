@@ -2183,6 +2183,9 @@ mod tests {
             ray_tracing: true,
             shader_pack: "Golden Hour".into(),
             shader_profile: "LOW".into(),
+            perf_mode: PerfMode::Balanced,
+            ram_budget: RamBudget::Auto,
+            jetsam_guard: true,
         };
         assert_eq!(Graphics::parse(&g.serialize()), g);
         // A legacy marker's hold, which names no driver, round-trips too; none writes no line.
