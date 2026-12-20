@@ -303,7 +303,10 @@ impl Game<'_> {
         // The watched pressure (iOS) grades the same shortage NORMAL, WARN and CRITICAL on
         // a queue of its own: a warning sheds at least a notch, a critical sheds at once,
         // whatever the ten seconds say. Elsewhere it is always 0 and changes nothing.
+        #[cfg(target_os = "ios")]
         let pressure = horizon_gamecontroller::memory_pressure();
+        #[cfg(not(target_os = "ios"))]
+        let pressure = 0u8;
         // Start reducing producer pressure before sacrificing viewing distance.
         // Hysteresis avoids repeatedly dropping the recycling pool at the threshold.
         #[cfg(target_os = "ios")]
