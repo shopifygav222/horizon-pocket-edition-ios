@@ -18,9 +18,11 @@ jobs:
     - uses: actions/checkout@v4
     - name: Build
       run: |
+        echo "::error PROBE-BEFORE"
         set -o pipefail
         cargo build --verbose 2>&1 | tee build.log || {
           rc=$?
+          echo "::error PROBE-IN-BLOCK rc=$rc"
           grep -m1 -A15 '^error' build.log | sed 's/^/::error /' || true
           grep -m1 -A15 'error\[' build.log | sed 's/^/::error /' || true
           echo "::error cargo build failed (exit $rc)"
