@@ -1,9 +1,8 @@
 {
   "musica@1.16.0": {
-    "repo": "redere1234/show-the-lyrics-horizon",
-    "commit": "35b1f86f7d0d8a0cf6ce6d8706b3be5aa43a51bf",
-    "size": 1154251,
-    "sha256": "65f51d57f5a9d6b7330de7367fc4cce6772f6b755606db0cc1248c7c60900f38"
+    "local": "mods/horizon/sources/musica-1.16.0.zip",
+    "size": 1155772,
+    "sha256": "e40b8c54a4a9d4d942ad3f00f74677599e8652c4df850b8025704ea2329cdb6c"
   },
   "building_generator@0.8.0": {
     "repo": "scomicon/building-generator",
