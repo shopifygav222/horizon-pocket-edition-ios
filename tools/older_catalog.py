@@ -78,8 +78,6 @@ IN_REPO = {
                      'https://github.com/d3grando/biomecompass'),
     'connected_textures': ('ContinuityHorizon', 'Connected textures for glass, bookshelves and more',
                            ['tariksabanuz'], 'MIT', 'https://github.com/tariksabanuz/ContinuityHorizon'),
-    'block_debris': ('Block Debris', 'A broken block bursts into small pieces of itself', ['Horizon PE'], 'MIT',
-                     'https://github.com/vetcuongje-boop/horizon-pocket-edition-ios'),
     'day_clock': ('Day Clock', "The world's day and time of day in a corner", ['Horizon PE'], 'MIT',
                   'https://github.com/vetcuongje-boop/horizon-pocket-edition-ios'),
     'death_coords': ('Death Coordinates', 'Where you died, kept and shown until you are back', ['Horizon PE'],
@@ -131,8 +129,6 @@ IN_REPO = {
                        ['Horizon PE'], 'MIT', 'https://github.com/squeeglii/BridgingMod'),
     # Horizon PE (2026-12-05): first-person animations after Punchy! and the Actions & Stuff
     # add-on, written anew (both originals are ARR or paid: none of their files are used).
-    'punchy_pe': ('Punchy PE', 'Sword combos, mining clips by tool, chewing, lantern swing and idle inspect',
-                  ['Horizon PE'], 'MIT', 'https://github.com/vetcuongje-boop/horizon-pocket-edition-ios'),
     'auto_tool': ('Auto Tool', 'Select the most suitable tool from the hotbar.',
                   ['Horizon PE'], 'See source', 'https://github.com/vetcuongje-boop/horizon-pocket-edition-ios'),
     'orbital': ('Orbital', 'Orbital Laser mod for Minecraft 26.3. Already included in the Mods edition.',
