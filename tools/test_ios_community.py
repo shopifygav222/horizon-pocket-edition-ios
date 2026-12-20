@@ -69,7 +69,9 @@ class CommunityTests(unittest.TestCase):
 
     def test_reject_changed_archive_before_extraction(self):
         key = 'musica@1.16.0'
-        with patch('urllib.request.urlopen', return_value=io.BytesIO(b'not upstream')):
+        pin = dict(community.PINS[key])
+        pin['sha256'] = hashlib.sha256(b'not upstream').hexdigest()
+        with patch.dict(community.PINS, {key: pin}):
             with self.assertRaisesRegex(ValueError, 'digest mismatch'):
                 community.sdk_files(key, sdk.members)
 
@@ -77,12 +79,12 @@ class CommunityTests(unittest.TestCase):
         key = 'musica@1.16.0'
         pin = dict(community.PINS[key])
         pin.update(size=3, sha256=hashlib.sha256(b'zip').hexdigest())
-        prefix = 'show-the-lyrics-horizon-' + pin['commit'] + '/'
-        files = {prefix + 'horizon-mod.toml': b'id = "musica"',
-                 prefix + 'src/lib.rs': b'lib', prefix + '.github/test': b'ignore',
-                 prefix + 'MiMusica.zip': b'ignore', 'wrong-root/src/lib.rs': b'bad'}
-        with patch.dict(community.PINS, {key: pin}), patch(
-                'urllib.request.urlopen', return_value=io.BytesIO(b'zip')):
+        # The pin is local now: root layout, no codeload prefix, file read in place.
+        files = {'horizon-mod.toml': b'id = "musica"',
+                 'src/lib.rs': b'lib', '.github/test': b'ignore',
+                 'MiMusica.zip': b'ignore'}
+        with patch.dict(community.PINS, {key: pin}), patch.object(
+                Path, 'read_bytes', return_value=b'zip'):
             result = community.sdk_files(key, lambda _: files)
         self.assertEqual(set(result), {'src/lib.rs', 'horizon-mod.toml'})
         self.assertEqual(result['src/lib.rs'], b'lib')
