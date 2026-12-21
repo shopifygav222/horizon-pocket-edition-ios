@@ -4,6 +4,7 @@ impl Game<'_> {
     /// `Minecraft.startUseItem`'s entity turn for `hand`: Interact goes to
     /// the server, and whether the click ends there is what this client's
     /// copy of the entity answers (`MultiPlayerGameMode.interact`).
+    #[allow(clippy::let_and_return)]
     pub(super) fn remote_use_entity(&mut self, hand: Hand) -> bool {
         // Keep Punchy's RETURN hook outside prediction closures and early exits.
         // The result is bound first: the hook wraps the tail expression and
@@ -159,6 +160,7 @@ impl Game<'_> {
     }
     /// MultiPlayerGameMode.useItemOn for `hand`: whether the click ends there
     /// (the block reacts, or a block item is placed).
+    #[allow(clippy::let_and_return)]
     pub(super) fn remote_use_item_on(&mut self, hand: Hand) -> bool {
         // Bound first so Punchy's RETURN hook wraps a plain bool, not a
         // `&mut self` call (E0502 when the hook's `&*self` is still live).

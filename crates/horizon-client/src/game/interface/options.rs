@@ -642,8 +642,10 @@ impl Game<'_> {
     fn sync_ai_control_page(&mut self) {}
 
     #[cfg(not(target_os = "ios"))]
+    #[allow(dead_code)]
     pub(super) fn sync_ai_control_state(_ai: &mut horizon_client::options_ui::AiControlUiState) {}
 
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub(super) fn ai_control_settings_json_from_state(
         ai: &horizon_client::options_ui::AiControlUiState,
     ) -> String {

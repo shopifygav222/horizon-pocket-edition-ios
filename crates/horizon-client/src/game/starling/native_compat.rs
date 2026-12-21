@@ -588,7 +588,9 @@ fn old_hint(label: &str) -> Option<(String, f64, f64, f64, String)> {
     let max = parts.next()?.parse().ok()?;
     let step = parts.next()?.parse().ok()?;
     let rest = parts.next()?;
-    if key.is_empty() || !(min < max) || !(step > 0.0) {
+    let ordered = min < max;
+    let positive = step > 0.0;
+    if key.is_empty() || !ordered || !positive {
         return None;
     }
     Some((key.to_owned(), min, max, step, rest.to_owned()))

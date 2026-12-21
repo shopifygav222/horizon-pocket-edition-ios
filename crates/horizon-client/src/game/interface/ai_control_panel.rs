@@ -105,6 +105,7 @@ impl Game<'_> {
         (x, y, PANEL_W, PANEL_H.min((batch.height - 44.0).max(120.0)))
     }
 
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     fn sync_ai_panel_runtime(&mut self) {
         #[cfg(target_os = "ios")]
         {
@@ -131,6 +132,7 @@ impl Game<'_> {
         }
     }
 
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub(super) fn draw_ai_control_panel(&mut self, batch: &mut HudBatch) {
         if !self.ai_panel_enabled() {
             return;
@@ -549,6 +551,7 @@ impl Game<'_> {
     }
 }
 
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_owned()
@@ -559,6 +562,7 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 fn draw_panel_button(
     batch: &mut HudBatch,
     atlas: &horizon_client::hud::HudAtlas,
