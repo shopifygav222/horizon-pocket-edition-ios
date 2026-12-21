@@ -601,6 +601,8 @@ fn icon(kind: Kind) -> &'static [&'static str] {
         Kind::ResourcePack | Kind::DataPack | Kind::ShaderPack => PACK,
         Kind::Mod | Kind::NativeMod | Kind::GpuDriver => GEAR,
         Kind::Skin => FACE,
+        // A song lands in the mod's pack, like a resource pack does.
+        Kind::Music => PACK,
         Kind::Resources | Kind::Bedrock | Kind::Unknown => BOX,
     }
 }
