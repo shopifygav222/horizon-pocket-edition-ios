@@ -1390,6 +1390,7 @@ impl Settings {
     }
 
     fn decode_control_map(bytes: &[u8]) -> Option<Self> {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         let root: serde_json::Value = serde_json::from_slice(bytes).ok()?;
         if root.get("mControlDataList").is_some()
             || root.get("layers").is_some()
@@ -1818,7 +1819,7 @@ impl Settings {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(entry.path())
-                && let Some(mut parsed) = Self::parse_file(&bytes)
+                && let Some(mut parsed) = Self::decode_control_map(&bytes)
             {
                 if parsed.preset_name.trim().is_empty() || parsed.preset_name == "Default" {
                     parsed.preset_name = stem.to_owned();
@@ -1857,7 +1858,7 @@ impl Settings {
                     continue;
                 }
                 if let Ok(bytes) = std::fs::read(entry.path())
-                    && let Some(mut parsed) = Self::parse_file(&bytes)
+                    && let Some(mut parsed) = Self::decode_control_map(&bytes)
                     && parsed.control_style == style
                 {
                     if parsed.preset_name.trim().is_empty() || parsed.preset_name == "Default" {
@@ -3147,14 +3148,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    /// Horizon PE: a layout put into `controls/<style>/` by hand under a name of its own ("My
+    /// Horizon PE: a layout put into the style's folder by hand under a name of its own ("My
     /// Layout.json") is listed by its id and loads as itself, not as the Default.
     #[test]
     fn a_preset_put_in_by_hand_loads_under_the_name_it_is_listed_by() {
         let tmp = std::env::temp_dir().join(format!("horizon-by-hand-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         Settings::ensure_system_storage(&tmp, ControlStyle::Mcpe);
-        let dir = tmp.join("controls/mcpe");
+        let dir = Settings::system_dir(&tmp, ControlStyle::Mcpe);
         let mine = Settings {
             button_scale: 1.4,
             ..Settings::default()
@@ -3186,7 +3187,7 @@ mod tests {
         };
         // In the Controls folder itself, and in the other style's folder.
         goy.save_to(&tmp.join("controls/Pad Layout.json")).unwrap();
-        goy.save_to(&tmp.join("controls/mcpe/Strayed.json"))
+        goy.save_to(&Settings::system_dir(&tmp, ControlStyle::Mcpe).join("Strayed.json"))
             .unwrap();
         // With a byte-order mark, as Notepad writes it.
         let mut marked = b"\xEF\xBB\xBF".to_vec();

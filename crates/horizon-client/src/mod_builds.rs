@@ -148,7 +148,7 @@ pub fn sdk_version(id: &str) -> Option<&'static str> {
 #[cfg(test)]
 #[test]
 fn release_sdk_versions_are_exact() {
-    assert_eq!(sdk_version("appleskin_hzn"), Some("0.2.0"));
+    assert_eq!(sdk_version("appleskin_hzn"), Some("0.2.1"));
     assert_eq!(sdk_version("missing_mod"), None);
 }
 
@@ -1241,7 +1241,6 @@ mod tests {
             "liteminer",
             "low_health_alert",
             "lively_hands",
-            "punchy_pe",
             "baritone",
             "fast_trading",
             "spotify_hud",

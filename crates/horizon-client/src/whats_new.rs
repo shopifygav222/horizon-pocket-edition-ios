@@ -253,7 +253,7 @@ const NOTES: &[Notes] = &[
         new: &[
             "Upstream's 1.1.5 is merged in: Raised HUD editing and Single-mode buttons.",
             "Fullbright on servers, Sound on silent, and the H and ... buttons in the editor.",
-            "Every catalog and buildable mod compiles into one build, off until you Install it.",
+            "Every catalog and buildable mod compiles into one build, off until you Install.",
             "Each mod's touch button gets its own key, so two never share one.",
             "Eclipse shader: water ripples when you wade in, and boats ride the swell.",
         ],
@@ -432,10 +432,6 @@ pub fn notes(version: &str) -> Option<&'static Notes> {
 /// card's list. The authors' own summaries are the Catalog's; some say nothing on a phone or
 /// only name the mod. Every older-format mod a build of this release takes has its line (tested).
 const NEW_MODS_1_1_2: &[(&str, &str)] = &[
-    (
-        "punchy_pe",
-        "sword combos and tool-specific mining animations",
-    ),
     ("baritone", "pathfinding and automated navigation"),
     ("fast_trading", "quick villager trades"),
     ("spotify_hud", "a music status overlay for Spotify"),
@@ -551,10 +547,6 @@ const NEW_MODS_1_1_2: &[(&str, &str)] = &[
     (
         "biomecompass",
         "craft a compass that finds the nearest biome you pick",
-    ),
-    (
-        "block_debris",
-        "a broken block bursts into small pieces of itself",
     ),
     ("chat_animation", "new chat messages slide up and fade in"),
     (
