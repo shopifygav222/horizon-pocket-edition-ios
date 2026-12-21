@@ -71,11 +71,11 @@ pub fn buildable() -> &'static std::collections::BTreeMap<String, String> {
             .and_then(|text| buildable_in(&text, Some(&engine)))
             .map_or(built_with, |(_, newer)| newer)
             .into_iter()
-            .chain(
-                local_sdk()
-                    .into_iter()
-                    .filter_map(|p| p["id"].as_str().map(str::to_owned)),
-            )
+            .chain(local_sdk().into_iter().filter_map(|p| {
+                let id = p["id"].as_str()?.to_owned();
+                let version = p["version"].as_str().unwrap_or_default().to_owned();
+                Some((id, version))
+            }))
             .collect()
     })
 }

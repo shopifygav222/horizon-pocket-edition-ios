@@ -467,7 +467,7 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
                     index::Kind::NativeMod => {
                         p.id != "punchy_pe"
                             && (mod_builds::community_native().any(|(id, _)| id == p.id)
-                                || native.contains(&p.id)
+                                || native.contains_key(&p.id)
                                     && mod_builds::sdk_version(&p.id).is_some()
                                 || mod_builds::older().contains_key(&p.id))
                             && newest(index, p, None).is_ok()
