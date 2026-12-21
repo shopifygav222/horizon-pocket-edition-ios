@@ -887,6 +887,10 @@ impl Game<'_> {
                     self.show_calibration((0.0, 0.0));
                 }
                 Event::Language(code) => {
+                    // The settings' language is what the control hub and the launcher
+                    // name it by, so the picker writes it with the translations.
+                    self.settings.language = code.clone();
+                    self.settings.save(&Self::options_path());
                     self.load_language(&code);
                 }
                 Event::Packs(_) => {

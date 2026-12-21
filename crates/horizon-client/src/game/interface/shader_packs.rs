@@ -337,22 +337,25 @@ fn picked_values(
                 values.cap(option, limit);
             }
         }
-        // Auto may select POTATO or VERY_LOW, which disable the player's wake.
-        // Only use values declared by this pack. Manual overrides are applied below.
-        if cfg!(target_os = "ios") {
-            for &(key, value) in eclipse_wave_defaults(name) {
-                if options
-                    .get(key)
-                    .is_some_and(|o| o.values.iter().any(|v| v == value))
-                {
-                    values.set(key, value);
-                }
-            }
-        }
     } else if !profile.is_empty() {
         match horizon_shaders::Values::profile(properties, profile) {
             Some(p) => values = p,
             None => log::warn!("shader pack {name}: no profile `{profile}`"),
+        }
+    }
+    // Any profile the pack defaults to or Auto picks may leave the interactive water off
+    // (POTATO turns it off, VERY_LOW leaves only the wade-in ripple), which is why the
+    // swell never showed on a phone. The four values run over every profile's, and a
+    // value the player chose on the Shader Options page keeps its own.
+    if cfg!(target_os = "ios") {
+        for &(key, value) in eclipse_wave_defaults(name) {
+            if !chosen.contains_key(key)
+                && options
+                    .get(key)
+                    .is_some_and(|o| o.values.iter().any(|v| v == value))
+            {
+                values.set(key, value);
+            }
         }
     }
     for (option, value) in chosen {

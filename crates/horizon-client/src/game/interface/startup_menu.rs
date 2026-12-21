@@ -884,6 +884,9 @@ impl Loading {
                     self.save_menu_settings();
                 }
                 Event::Language(code) => {
+                    // The settings' language is what screens that name it without a
+                    // translation key read (the control hub), so it moves with the picker.
+                    self.settings.language = code.clone();
                     horizon_client::lang::set(horizon_client::lang::Language::load(
                         &[&horizon_assets::resource_source::ResourceSource::directory(
                             self.menu.root.clone(),

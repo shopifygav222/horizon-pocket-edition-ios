@@ -627,6 +627,12 @@ impl Game<'_> {
                 self.settings.mods.keys = saved.mods.keys;
                 self.settings.mods.wasm_memory_cap_mib = saved.mods.wasm_memory_cap_mib;
                 self.settings.extras = saved.extras;
+                // The launcher's language switch is one of those choices: the labels
+                // that name it (the control hub) and the translations both follow it.
+                if self.settings.language != saved.language {
+                    self.settings.language = saved.language.clone();
+                    self.load_language(&saved.language);
+                }
                 self.mobile.controls.local_sprint =
                     self.settings.extras.local_tools & ios_tools::TOGGLE_SPRINT != 0;
                 // Play can resume an existing game. Discover new content and invalidate
