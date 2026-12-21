@@ -386,7 +386,8 @@ impl Game<'_> {
                 ),
                 0xFF5555,
             ));
-        }        // A `shaders/` pack lights the faces itself unless `oldLighting=true`: sections mesh
+        }
+        // A `shaders/` pack lights the faces itself unless `oldLighting=true`: sections mesh
         // without the game's face shading (the pack loaded or dropped below shows next frame).
         let pack_lighting = self.pack_ids.as_ref().is_some_and(|ids| !ids.old_lighting);
         if self.streaming.shader_pack_lighting != pack_lighting {

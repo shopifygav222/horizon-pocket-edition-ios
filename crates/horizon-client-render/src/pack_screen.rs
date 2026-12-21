@@ -35,7 +35,8 @@ fn drop_info(data: bool) -> Text {
             });
         }
         // The Files app shows the game folder as "Horizon PE" (On My iPhone). The line is kept
-        // as short as the resource packs' one: a portrait phone's screen is under 400 wide.        Text::literal(if data {
+        // as short as the resource packs' one: a portrait phone's screen is under 400 wide.
+        Text::literal(if data {
             "Put data packs in Horizon PE/datapacks (Files app)"
         } else {
             "Put packs in Horizon PE/resourcepacks (Files app)"

@@ -8763,7 +8763,8 @@ pub fn touch_hud_editor(
                                     crate::android_controls::layout::MAX_CUSTOM_BUTTONS
                                 ));
                                 tc.clicked = true;
-                            } else {                                push_undo_snapshot(&mut ed, &tc.settings);
+                            } else {
+                                push_undo_snapshot(&mut ed, &tc.settings);
                                 let idx = tc.settings.custom_buttons.len();
                                 let is_goy = tc.settings.control_style == ControlStyle::GoyControl;
                                 let mut nb = CustomButton::new("key.mouse.left".into(), idx);

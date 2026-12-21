@@ -658,7 +658,8 @@ impl TouchControls {
         }
         if e.palette && started && layout::contains([0.22, 0.84, 0.56, 0.07], p) {
             // At the limit the plate says so (`draw_custom_editor`) and a press does nothing more.
-            if self.settings.custom_buttons.len() < layout::MAX_CUSTOM_BUTTONS {                let index = self.settings.custom_buttons.len();
+            if self.settings.custom_buttons.len() < layout::MAX_CUSTOM_BUTTONS {
+                let index = self.settings.custom_buttons.len();
                 self.settings
                     .custom_buttons
                     .push(CustomButton::new("key.keyboard.unknown".into(), index));

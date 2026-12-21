@@ -390,7 +390,8 @@ impl Extras {
         text.push_str(&format!(
             "{JAVA_CREATIVE_KEY}:{}\n",
             bool_text(self.java_creative_inventory)
-        ));        self.pvp.serialize(&mut text);
+));
+        self.pvp.serialize(&mut text);
         text
     }
     /// Adopts the settings `options.txt` held before they moved here, while
@@ -936,12 +937,16 @@ mod tests {
             };
             assert_eq!(Extras::parse(&e.serialize()).diamond_mouse, Some(bits));
         }
+    }
+
+    #[test]
     fn bedrock_inventory_stays_on_until_its_line_turns_it_off() {
         assert!(!Extras::default().java_creative_inventory);
         assert!(!Extras::parse("javaCreativeInventory:maybe\n").java_creative_inventory);
         let off = Extras::parse("javaCreativeInventory:true\n");
         assert!(off.java_creative_inventory);
-        assert!(Extras::parse(&off.serialize()).java_creative_inventory);    }
+        assert!(Extras::parse(&off.serialize()).java_creative_inventory);
+    }
 
     #[test]
     fn everything_is_off_by_default_and_round_trips() {

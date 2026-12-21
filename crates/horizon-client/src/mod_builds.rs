@@ -851,9 +851,15 @@ mod tests {
         // What is drawn knows the list without asking for it; the mods that change the game's own
         // source without a pure-mod_api iOS port are not on it.
         assert_eq!(buildable_known(), &built_with);
-        assert!(!built_with.contains_key("horizonmatica") && !built_with.contains_key("first_person_body"));
+        assert!(
+            !built_with.contains_key("horizonmatica")
+                && !built_with.contains_key("first_person_body")
+        );
         assert!(built_with.contains_key("voice_chat") && built_with.contains_key("earshot"));
-        assert!(built_with.contains_key("freecam_plus") && built_with.contains_key("universal_viewer"));
+        assert!(
+            built_with.contains_key("freecam_plus")
+                && built_with.contains_key("universal_viewer")
+        );
         assert!(!engine.is_empty());
         assert!(built_with.keys().all(|id| names_a_mod(id, "0")));
         let text =

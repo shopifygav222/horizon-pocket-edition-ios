@@ -852,7 +852,8 @@ fn default_res_scale() -> u32 {
 // Append new buttons without resetting a player's existing ten-button layout.
 fn deserialize_layouts<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<[[Placement; 22]; 3], D::Error> {    let rows = Vec::<Vec<Placement>>::deserialize(deserializer)?;
+) -> Result<[[Placement; 22]; 3], D::Error> {
+    let rows = Vec::<Vec<Placement>>::deserialize(deserializer)?;
     // A file with more controls than this app has (another edition's, whose own controls come
     // after these) reads too: the ones this app has are kept as they were placed.
     if rows.len() != 3 || rows.iter().any(|r| r.len() < 10) {
@@ -883,13 +884,15 @@ fn deserialize_layouts<'de, D: serde::Deserializer<'de>>(
     }
     Ok(layouts)
 }
-fn deserialize_visibility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 22], D::Error> {    let old = Vec::<u8>::deserialize(d)?;
+fn deserialize_visibility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 22], D::Error> {
+    let old = Vec::<u8>::deserialize(d)?;
     if old.len() < 12 {
         return Err(serde::de::Error::custom(
             "expected 12 or more visibility values",
         ));
     }
-    let mut values = [0; 22];    let known = old.len().min(values.len());
+    let mut values = [0; 22];
+    let known = old.len().min(values.len());
     values[..known].copy_from_slice(&old[..known]);
     Ok(values)
 }
@@ -1273,7 +1276,8 @@ impl Settings {
         } else {
             32.0
         };
-        self.custom_buttons.truncate(MAX_CUSTOM_BUTTONS);        for button in &mut self.custom_buttons {
+        self.custom_buttons.truncate(MAX_CUSTOM_BUTTONS);
+        for button in &mut self.custom_buttons {
             if button.key.is_empty() {
                 button.key = "key.keyboard.unknown".into();
             }
@@ -1777,7 +1781,8 @@ impl Settings {
                     continue;
                 }
                 if let Ok(bytes) = std::fs::read(entry.path())
-                    && let Some(mut parsed) = Self::decode_control_map(&bytes)                    && parsed.control_style == style
+                    && let Some(mut parsed) = Self::decode_control_map(&bytes)
+                    && parsed.control_style == style
                 {
                     parsed.preset_id = clean.clone();
                     parsed.active_profile = clean.clone();
@@ -1900,7 +1905,8 @@ impl Settings {
             }
             if let Ok(bytes) = std::fs::read(entry.path())
                 && let Some(mut parsed) = Self::decode_control_map(&bytes)
-                && parsed.control_style == style            {
+                && parsed.control_style == style
+            {
                 // Raw files copied directly into goycontrol may have mixed case, spaces
                 // or dots. Selection opens the canonical id, not the display filename.
                 let target = Self::system_dir(game_home, style).join(format!("{clean}.json"));
@@ -2698,7 +2704,8 @@ impl Settings {
         self.control_style = style;
         match style {
             ControlStyle::Mcpe => {
-                self.button_visibility = [0; 22];                self.custom_buttons.retain(|b| !b.layouts[0].use_goy_style);
+                self.button_visibility = [0; 22];
+                self.custom_buttons.retain(|b| !b.layouts[0].use_goy_style);
             }
             ControlStyle::GoyControl => {
                 self.mode = Mode::Crosshair;

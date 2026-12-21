@@ -6022,7 +6022,8 @@ impl Renderer {
         // calls the window on iOS (`frame_gen::WINDOW_ON_MAIN_THREAD`), so waiting for them on
         // the window's thread is what `resume` does already (`recreate_surface`).
         self.frame_gen.stop();
-        self.queue.wait();        self.surface = None;
+        self.queue.wait();
+        self.surface = None;
         *self
             .spare_surface
             .get_mut()

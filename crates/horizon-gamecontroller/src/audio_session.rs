@@ -19,7 +19,7 @@
 
 /// Puts the session where the game's sound and a microphone both work: other apps' sound plays
 /// on, the game's own goes to the speaker, and an input stream can open. Called once, before the
-//! game opens its own sound. False where there is no session to set, or the system refused.
+/// game opens its own sound. False where there is no session to set, or the system refused.
 pub fn play_beside_others() -> bool {
     #[cfg(target_os = "ios")]
     {

@@ -152,7 +152,8 @@ const FIXED_1_1_4: &[&str] = &[
     "A server's resource pack, as on CubeCraft, no longer spoils the touch buttons.",
 ];
 
-/// 1.1.4's notes under a later release's: all of them (it had no Controls part).const EARLIER_1_1_4: Earlier = Earlier {
+/// 1.1.4's notes under a later release's: all of them (it had no Controls part).
+const EARLIER_1_1_4: Earlier = Earlier {
     heading: "In 1.1.4, the release before",
     version: "1.1.4",
     controls: &[],
@@ -265,7 +266,6 @@ const NOTES: &[Notes] = &[
         earlier: &[],
         mods_list: false,
     },
-    Notes {
     Notes {
         version: "1.1.8",
         controls: &["Pick a PNG or GIF cursor in Controls."],
@@ -732,7 +732,8 @@ mod tests {
         assert_eq!(
             due("1.1.6", Some("1.1.5")).map(|n| n.version),
             Some("1.1.6")
-        );    }
+        );
+    }
 
     /// The app's own version has its notes: the card shows on the first start with it.
     #[test]
@@ -884,7 +885,8 @@ mod tests {
         assert_eq!(
             carried, 28,
             "1.1.1 carries one release, 1.1.2 two, 1.1.3 three, 1.1.4 four, 1.1.5 five, \
-             1.1.6 six, 1.1.7 seven"        );
+             1.1.6 six, 1.1.7 seven"
+        );
     }
 
     /// Each line is one short sentence. (1.1.2's and 1.1.5's cards name every change, the
@@ -895,7 +897,8 @@ mod tests {
             // A release of fixes alone has no New part; the card skips an empty part.
             assert!(!notes.fixed.is_empty());
             assert!(!notes.new.is_empty() || notes.version == "1.1.4");
-            if !matches!(notes.version, "1.1.2" | "1.1.5") {                // What the card shows before it is scrolled: a heading costs a line and a half,
+            if !matches!(notes.version, "1.1.2" | "1.1.5") {
+                // What the card shows before it is scrolled: a heading costs a line and a half,
                 // and the card is no taller with three of them.
                 let headings = if notes.controls.is_empty() { 2 } else { 3 };
                 let lines = notes.controls.len() + notes.new.len() + notes.fixed.len();

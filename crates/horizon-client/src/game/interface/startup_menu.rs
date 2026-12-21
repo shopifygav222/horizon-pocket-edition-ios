@@ -706,7 +706,8 @@ impl Loading {
                                 packs::mark_loading(&[]);
                             }
                         }
-                        horizon_client::startup_clock::milestone("the resources are loaded");                        self.loaded = Some(result);
+                        horizon_client::startup_clock::milestone("the resources are loaded");
+                        self.loaded = Some(result);
                         self.delivered = true;
                         break;
                     }

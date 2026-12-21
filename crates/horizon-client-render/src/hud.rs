@@ -2073,7 +2073,8 @@ impl HudAtlas {
         }
         // Raised's own screens (`raised_screen`): the mod's textures, but a pack's.
         let raised = crate::raised_screen::builtin_sprites(&images);
-        images.extend(raised);        images.extend(android_utility_sprites(&images));
+        images.extend(raised);
+        images.extend(android_utility_sprites(&images));
         // The title screen's "JAVA EDITION" banner reads "RUST EDITION".
         if let Some(edition) = images
             .iter_mut()
