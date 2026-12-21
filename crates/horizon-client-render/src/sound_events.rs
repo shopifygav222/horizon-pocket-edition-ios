@@ -241,7 +241,18 @@ impl SoundRegistry {
             .iter()
             .map(|ns| (ns.as_str(), sound_files(root, ns)))
             .collect();
-        let exists = |ns: &str, path: &str| files.get(ns).is_some_and(|f| f.contains(path));
+        let exists = |ns: &str, path: &str| {
+            files.get(ns).is_some_and(|f| {
+                f.contains(path)
+                    // A song in another codec (Show The Lyrics imports songs from the phone):
+                    // its file sits beside the .ogg the event's name says.
+                    || path.strip_suffix(".ogg").is_some_and(|base| {
+                        ["mp3", "m4a", "wav", "flac", "opus", "aac"]
+                            .iter()
+                            .any(|ext| f.contains(&format!("{base}.{ext}")))
+                    })
+            })
+        };
         let mut registry = Self::default();
         for namespace in &namespaces {
             let Ok(text) = root.read(&format!("assets/{namespace}/sounds.json")) else {

@@ -4607,6 +4607,21 @@ impl OptionsUi {
             return Vec::new();
         };
         let mut rows = vec![Row::Note(m.title.clone())];
+        // Horizon PE: Show The Lyrics takes songs from this iPhone: the row picks one (the
+        // import adds it to the mod's pack, turns the pack on and reloads — the same file
+        // pick the GPU driver row starts, which imports whatever file arrives).
+        if m.id == "musica" {
+            rows.push(Row::Buttons(
+                button(
+                    0.0,
+                    0.0,
+                    310.0,
+                    Text::literal("Add a song from this iPhone"),
+                    Act::ImportGpuDriver,
+                ),
+                None,
+            ));
+        }
         // Horizon PE: a native mod installed and not in this game yet has no settings to show:
         // its page says why and what to do (the warning beside its row opens it), then what the
         // mod is.
