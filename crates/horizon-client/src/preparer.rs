@@ -419,6 +419,33 @@ pub fn put_shader_pack(game_folder: &Path) {
     }
 }
 
+/// Actions & Beyond's animation resources, carried in the app (`assets/ans-animation.zip`, the
+/// upstream package's `assets/ans/` and `assets/ans_ui/` as one pack) and laid in the resource
+/// packs folder once, like Starling Visuals: the pack ships selected (game.rs), and its models
+/// and textures are what the compiled runtime reads. A pack the player deleted stays deleted
+/// until an update brings a new one.
+pub fn put_ans_pack() {
+    let Some(bytes) = crate::platform::asset("ans-animation.zip") else {
+        return;
+    };
+    let stamp = format!("{}-{:08x}", bytes.len(), crc32(&bytes));
+    let marker = crate::logging::private_home().join(".ans-animation");
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(&stamp) {
+        return;
+    }
+    let dir = std::env::current_dir().unwrap_or_default().join("resourcepacks");
+    match std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join("AnsAnimation.zip"), &bytes))
+        .and_then(|()| std::fs::write(&marker, &stamp))
+    {
+        Ok(()) => log::info!("Horizon: Actions & Beyond's pack put in {}", dir.display()),
+        Err(e) => log::warn!(
+            "Horizon: Actions & Beyond's pack could not be put in {}: {e}",
+            dir.display()
+        ),
+    }
+}
+
 /// The std the wasm mods linked against, which earlier versions put in the app's own files: gone
 /// with the wasm mods (Starling runs none since 2026-11-20).
 pub fn remove_wasm_std() {

@@ -11835,6 +11835,10 @@ pub(crate) fn run_with(
     // (preparer.rs), before anything below reads them.
     #[cfg(target_os = "ios")]
     horizon_client::preparer::retire_other_tables(&vanilla_root);
+    // Actions & Beyond's animation resources, in the resource packs folder before the pack
+    // list below reads it (the app carries the pack, preparer.rs).
+    #[cfg(target_os = "ios")]
+    horizon_client::preparer::put_ans_pack();
     // Android has no launcher to start from: the setup screen asks for the game files instead
     // (iOS's too).
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -11882,6 +11886,24 @@ pub(crate) fn run_with(
         &mut early_settings.resource_packs,
         &mut early_settings.horizon.shader_pack,
     ) {
+        early_settings.save(&options_txt);
+    }
+    // Actions & Beyond's pack, selected: its models and textures are what the compiled runtime
+    // reads, so a build carrying the pack has its animations on the first game (preparer.rs
+    // put it there; a pack the player deleted comes back only with an update that re-carries it).
+    #[cfg(target_os = "ios")]
+    if !early_settings
+        .resource_packs
+        .iter()
+        .any(|p| p == "file/AnsAnimation.zip")
+        && std::env::current_dir()
+            .unwrap_or_default()
+            .join("resourcepacks/AnsAnimation.zip")
+            .is_file()
+    {
+        early_settings
+            .resource_packs
+            .push("file/AnsAnimation.zip".into());
         early_settings.save(&options_txt);
     }
     // A phone's first start: settings for what it can take, saved before anything reads them.

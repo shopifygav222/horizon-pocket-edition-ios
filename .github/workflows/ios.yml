@@ -483,6 +483,21 @@ jobs:
             cp "$RUNNER_TEMP/catalog-mods.json" "$app/catalog-mods.json"
             echo "::notice::catalog mods: $(cat "$RUNNER_TEMP/catalog-mods.json")"
           fi
+          # Actions & Beyond's content: the upstream package's assets (its models, textures and
+          # sounds), as a resource pack the app carries (preparer.rs lays it in resourcepacks/
+          # and game.rs selects it) — the runtime compiles into the game, the content ships here.
+          if [ -f "$RUNNER_TEMP/native-mods.json" ] && grep -q '"ans_beyond"' "$RUNNER_TEMP/native-mods.json"; then
+            curl -fsSL 'https://github.com/bartekchomik26-dotcom/ActionsAndRust/releases/download/mod2/ans_beyond-1.2.0.hmod' \
+              -o "$RUNNER_TEMP/ans-animation.hmod"
+            echo '93b67a61f0a717a092fb5d40088387b2a6b7c3276ae57a07c10319e1683ff956  '"$RUNNER_TEMP/ans-animation.hmod" | sha256sum -c -
+            rm -rf "$RUNNER_TEMP/ans-pack" && mkdir -p "$RUNNER_TEMP/ans-pack"
+            unzip -q -o "$RUNNER_TEMP/ans-animation.hmod" 'assets/*' -d "$RUNNER_TEMP/ans-pack"
+            printf '{"pack":{"pack_format":97,"description":"Actions & Beyond animation resources"}}' \
+              > "$RUNNER_TEMP/ans-pack/pack.mcmeta"
+            ( cd "$RUNNER_TEMP/ans-pack" && zip -qry "$RUNNER_TEMP/ans-animation.zip" pack.mcmeta assets )
+            cp "$RUNNER_TEMP/ans-animation.zip" "$app/assets/ans-animation.zip"
+            echo "::notice::Actions & Beyond content: $(du -h "$app/assets/ans-animation.zip" | cut -f1) pack"
+          fi
           rm -rf game && mkdir -p game/Payload
           cp -a "$app" game/Payload/
           ( cd game && zip -qry ../HorizonPE-iOS-unsigned.ipa Payload )
@@ -666,6 +681,19 @@ jobs:
           fi
           if [ -f "$RUNNER_TEMP/native-mods.json" ]; then
             cp "$RUNNER_TEMP/native-mods.json" build-sim/HorizonPE.app/native-mods.json
+          fi
+          # Actions & Beyond's content pack, as the .ipa carries it (see the Bundle step).
+          if [ -f "$RUNNER_TEMP/native-mods.json" ] && grep -q '"ans_beyond"' "$RUNNER_TEMP/native-mods.json"; then
+            curl -fsSL 'https://github.com/bartekchomik26-dotcom/ActionsAndRust/releases/download/mod2/ans_beyond-1.2.0.hmod' \
+              -o "$RUNNER_TEMP/ans-animation.hmod"
+            echo '93b67a61f0a717a092fb5d40088387b2a6b7c3276ae57a07c10319e1683ff956  '"$RUNNER_TEMP/ans-animation.hmod" | sha256sum -c -
+            rm -rf "$RUNNER_TEMP/ans-pack" && mkdir -p "$RUNNER_TEMP/ans-pack"
+            unzip -q -o "$RUNNER_TEMP/ans-animation.hmod" 'assets/*' -d "$RUNNER_TEMP/ans-pack"
+            printf '{"pack":{"pack_format":97,"description":"Actions & Beyond animation resources"}}' \
+              > "$RUNNER_TEMP/ans-pack/pack.mcmeta"
+            ( cd "$RUNNER_TEMP/ans-pack" && zip -qry "$RUNNER_TEMP/ans-animation.zip" pack.mcmeta assets )
+            mkdir -p build-sim/HorizonPE.app/assets
+            cp "$RUNNER_TEMP/ans-animation.zip" build-sim/HorizonPE.app/assets/ans-animation.zip
           fi
       - name: Start it in the Simulator
         env:
