@@ -47,6 +47,9 @@ pub(super) struct MobileControls {
     place_hold: horizon_client::android_controls::pocket::PlaceHold,
     /// Horizon PE: the Bridge button's hold on the view, while it is on (`bridge_step`).
     bridge: Option<Bridging>,
+    /// Horizon PE: "Sound on silent" as the audio session has it (None: as the app started).
+    #[cfg(target_os = "ios")]
+    silent_applied: Option<bool>,
 }
 
 /// Horizon PE: the Bridge button on (`pocket::BridgeView`).
@@ -71,6 +74,30 @@ const ON_TARGET_TURN: f32 = 0.6;
 /// from before the screen changed), and they are either the menu's or a world's (`in_world`).
 fn controls_drawn(now: bool, drawn: bool, in_world: bool) -> bool {
     now == drawn && (now || in_world)
+}
+
+/// The wheel a Scroll Wheel button turns, as `ScrollWheelHandler::next_selection` reads it: up
+/// is a step back to the slot before, down a step on to the next.
+fn scroll_button_wheel(token: &str) -> Option<f64> {
+    match token {
+        "mouse.scroll.up" => Some(1.0),
+        "mouse.scroll.down" => Some(-1.0),
+        _ => None,
+    }
+}
+
+/// Whether a hold on the view uses a stack of the hand (`has_use`: it acts on a right click and
+/// is not one a tap uses) and not mines: not when it is a shield (`blocks`), which has its own
+/// button, unless it is also something to eat or drink (`consumable`).
+fn hold_uses_stack(has_use: bool, blocks: bool, consumable: bool) -> bool {
+    has_use && (!blocks || consumable)
+}
+
+/// Whether a hold on the view uses an item instead of mining: a rocket boosting a glide, the main
+/// hand's item, or the off hand's when no block is aimed at (aimed at one, the hold mines it,
+/// whatever the off hand holds).
+fn hold_uses_item(rocket: bool, main: bool, off: bool, block_aimed: bool) -> bool {
+    rocket || main || (off && !block_aimed)
 }
 
 impl Game<'_> {
@@ -117,20 +144,30 @@ impl Game<'_> {
                 .chain(self.offhand.as_ref())
                 .any(|s| s.item.as_ref() == "minecraft:firework_rocket")
     }
+    /// Whether a hold on the view uses this stack (eats it, draws it, throws it) in place of
+    /// mining. A shield never does, in either hand: it goes up with its own button, or by
+    /// crouching where there is none.
+    fn mobile_stack_hold_use(&self, stack: &horizon_client::items::ItemStack) -> bool {
+        let has_use = !horizon_client::android_controls::item_uses_on_tap(&stack.item)
+            && self
+                .items()
+                .get(&stack.item)
+                .is_some_and(super::remote::item_has_use);
+        let blocks = has_use && self.blocks_attacks(stack).is_some();
+        let eats = blocks && self.consumable(stack).is_some();
+        hold_uses_stack(has_use, blocks, eats)
+    }
     fn mobile_hold_uses_item(&self) -> bool {
-        self.mobile_rocket_boost()
-            || self
-                .held()
-                .into_iter()
-                .chain(self.offhand.as_ref())
-                .any(|s| {
-                    self.native_input.claimant(&s.item).is_some()
-                        || (!horizon_client::android_controls::item_uses_on_tap(&s.item)
-                            && self
-                                .items()
-                                .get(&s.item)
-                                .is_some_and(super::remote::item_has_use))
-                })
+        hold_uses_item(
+            self.mobile_rocket_boost(),
+            self.held().is_some_and(|s| {
+                self.native_input.claimant(&s.item).is_some() || self.mobile_stack_hold_use(s)
+            }),
+            self.offhand.as_ref().is_some_and(|s| {
+                self.native_input.claimant(&s.item).is_some() || self.mobile_stack_hold_use(s)
+            }),
+            self.pick().is_some(),
+        )
     }
     /// iOS: a key from the window's keyboard for a field that has no key path of its own, which
     /// Android's text editor types into: the control system's fields (`mobile_platform`), and the
@@ -454,11 +491,32 @@ impl Game<'_> {
     /// Horizon PE: the room a bigger hotbar has this frame: the surface in pixels, the HUD's
     /// area in it, pixels to a GUI pixel and pixels to a millimetre (0: the hotbar stays as it
     /// is, as with a mouse or a controller in hand, outside a world, or watching as a spectator).
+    /// Horizon PE: tells the touch controls where the game draws the "H" and "..." buttons at the
+    /// factory, and the buttons where the player put them (`MenuXform`): drawn and touched with
+    /// it this frame.
+    fn menu_buttons_sync(&mut self, in_menu: bool) {
+        let [w, h] = self.touch_size();
+        let b = HudBatch::new([w, h], self.settings.gui_scale_inputs());
+        let [left, top, ..] = self.button_safe_insets(&b);
+        let [x, y, cw, ch] = self.mobile.ui.legacy_cluster();
+        let tc = &mut self.mobile.controls;
+        tc.menu_cluster = [
+            (x + left) / b.width,
+            (y + top) / b.height,
+            cw / b.width,
+            ch / b.height,
+        ];
+        tc.sync_menu_buttons();
+        self.mobile.ui.menu_xform = tc.menu_buttons_xform([b.width, b.height], in_menu);
+    }
     fn big_hotbar_room(&self, shown: bool) -> ([f32; 2], [f32; 4], f32, f32) {
         let [w, h] = self.touch_size();
         let b = HudBatch::new([w, h], self.settings.gui_scale_inputs());
         let [left, top, right, bottom] = self.hud_safe_insets(&b);
         let (wide, high) = (b.width - left - right, b.height - top - bottom);
+        // The hotbar is sized where the game puts it, not where Raised has moved it to: it is as
+        // big wherever it stands. (Fitted where it was dragged, it grew and shrank with the
+        // buttons it came near, and a hotbar dragged about changed size under the finger.)
         let area = [left, top, wide, high].map(|v| v * b.scale);
         // An iPhone's screen has 163 points to the inch, an iPad's 132 (the mini's 163 is near
         // enough): the sides of an iPad are nearer each other than a phone's.
@@ -649,6 +707,18 @@ impl Game<'_> {
             .replace(now)
             .map_or(0., |at| now.duration_since(at).as_secs_f32().min(0.2));
         let in_menu = self.pad_in_menu() || (cfg!(target_os = "ios") && self.catalog_open());
+        self.menu_buttons_sync(in_menu);
+        // Horizon PE: "Sound on silent": the iPhone's silent switch silences the game or not.
+        #[cfg(target_os = "ios")]
+        {
+            let want = self.mobile.controls.settings.sound_on_silent;
+            // The app starts as the switch silences it: nothing to do until the player turns it on.
+            if (self.mobile.silent_applied.replace(want).is_some() || want)
+                && !horizon_gamecontroller::audio_session::play_with_silent_switch(want)
+            {
+                log::warn!("Horizon: the audio session refused Sound on silent");
+            }
+        }
         // The F3+F4 switcher opens while F3 is held and picks the mode when F3 is let go: going
         // into it lets go of nothing, else the cancelled F3 closed it the next frame (#461).
         if self
@@ -700,6 +770,7 @@ impl Game<'_> {
         }
         let mod_voice_muted = self.mod_keys.mod_voice_muted;
         let (hotbar_surface, hotbar_area, hotbar_gui, hotbar_per_mm) = self.big_hotbar_room(shown);
+        let hotbar_slide = self.raised_shift(horizon_client::raised::HOTBAR)[0] as f32;
         if in_menu {
             self.mobile.hotbar.cancel();
         }
@@ -731,6 +802,11 @@ impl Game<'_> {
         tc.viewport(width, height);
         tc.safe_insets(width, height, crate::android::safe_insets());
         tc.fit_big_hotbar(hotbar_surface, hotbar_area, hotbar_gui, hotbar_per_mm);
+        // The Inventory button that stands at the hotbar's end goes along when Raised moves the
+        // hotbar sideways.
+        if let Some(x) = tc.hotbar_fit.inventory_x.as_mut() {
+            *x = (*x + hotbar_slide * hotbar_gui / hotbar_surface[0].max(1.0)).clamp(0.0, 1.0);
+        }
         // The Control Hub's "Hotbar Size" shows the size the hotbar has, where one is drawn.
         self.mobile.ui.hotbar_slot_mm = (hotbar_per_mm > 0.0).then_some(tc.hotbar_fit.slot_mm);
         let flying = self.player.as_ref().is_some_and(|p| p.flying);
@@ -742,6 +818,7 @@ impl Game<'_> {
         tc.swimming = self.player.as_ref().is_some_and(|p| p.swimming);
         tc.mounted = self.riding.is_some();
         tc.sneaking = self.keys.raw(&KeyCode::ShiftLeft);
+        tc.sprinting = self.player.as_ref().is_some_and(|p| p.sprinting);
         tc.toggle_crouch = self.settings.toggle_crouch;
         tc.pad_toggle_sneak = self.settings.controller.toggle_sneak;
         tc.update_visibility(shown, dt);
@@ -1185,12 +1262,18 @@ impl Game<'_> {
         let started = t.phase == TouchPhase::Started;
         let ended = matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled);
         let zoom = self.mobile.controls.hotbar_fit.zoom;
+        // Raised may have moved the hotbar: the finger is read where the hotbar was before.
+        let in_hotbar =
+            self.raised_unshifted(horizon_client::raised::HOTBAR, [p[0] - left, p[1] - top]);
         let slot_at = |sliding: bool| {
             horizon_client::android_controls::pocket::hotbar_slot_at(
                 b.width - left - right,
                 b.height - top - bottom,
                 zoom,
-                [p[0] - left, p[1] - top],
+                // What is under the hotbar, down to the screen's edge, is the margin the HUD keeps
+                // there (a little more for the finger's width).
+                bottom + 2.0,
+                in_hotbar,
                 sliding,
             )
         };
@@ -1584,7 +1667,7 @@ impl Game<'_> {
                     horizon_client::held::Source::Keyboard,
                 )
             } else if let Some(button) = horizon_client::keybinds::mouse_button(default) {
-                self.android_custom_mouse(button, down)
+                self.android_custom_button(button, down)
             } else {
                 Ok(())
             };
@@ -1597,30 +1680,30 @@ impl Game<'_> {
             return;
         }
         if let Some(button) = horizon_client::keybinds::mouse_button(name) {
-            if let Err(error) = self.android_custom_mouse(button, down) {
+            if let Err(error) = self.android_custom_button(button, down) {
                 log::warn!("Custom mouse button: {error}");
             }
             return;
         }
-        if name == "mouse.scroll.up" || name == "mouse.scroll.down" {
+        if let Some(wheel) = scroll_button_wheel(name) {
             // Horizon PE: one wheel notch, through what the mouse wheel goes through
             // (game.rs's scroll and `hotbar_step`): a mod made for the old hooks
             // (`native_wheel`), then a mod's `MouseScrolling` (LiteMiner turns its shape
             // there), may take it before the hotbar does. Up is the wheel's +1, the slot
             // before; down its -1, the slot after (both used to go to the slot before).
             if down {
-                let wheel: i32 = if name == "mouse.scroll.up" { 1 } else { -1 };
-                if self.screen_mouse_scrolled([0.0, f64::from(wheel)]) {
+                if self.screen_mouse_scrolled([0.0, wheel]) {
                     return;
                 }
+                let notch = if wheel > 0.0 { 1 } else { -1 };
                 if self.hotbar_takes_wheel()
                     && (self.native_wheel_event(wheel as f32)
-                        || self.hotbar_scroll_canceled([0.0, f64::from(wheel)], [0, wheel]))
+                        || self.hotbar_scroll_canceled([0.0, wheel], [0, notch]))
                 {
                     return;
                 }
                 let next = horizon_client::mouse::ScrollWheelHandler::next_selection(
-                    f64::from(wheel),
+                    wheel,
                     self.selected as i32,
                     9,
                 );
@@ -1898,6 +1981,36 @@ impl Game<'_> {
         if self.mobile.ui.virtual_mouse != want {
             self.android_set_virtual_mouse(want);
         }
+    }
+
+    /// A Scroll Wheel button over a screen (inventory, menu, list): one wheel step at the pointer,
+    /// as the virtual mouse's second finger makes (`android_virtual_touch`).
+    fn android_screen_wheel(&mut self, steps: f32) {
+        if self.screen == Screen::Options {
+            if let Err(error) = self.options_scroll(steps, true) {
+                log::warn!("Scroll wheel button: {error}");
+            }
+            return;
+        }
+        let id = self.window.as_ref().map_or(WindowId::dummy(), |w| w.id());
+        self.handle_window_event(
+            &SyntheticLoop,
+            id,
+            WindowEvent::MouseWheel {
+                device_id: DeviceId::dummy(),
+                delta: MouseScrollDelta::LineDelta(0.0, steps),
+                phase: TouchPhase::Moved,
+            },
+            InputOrigin::User,
+        );
+    }
+
+    /// A touch button that is a mouse button's: the mods' key mappings bound to that button hear
+    /// it as they hear the mouse's (`mod_mappings_button`), as `touch_key_for_mods` does for a
+    /// key's, then the game acts on it.
+    fn android_custom_button(&mut self, button: MouseButton, down: bool) -> Result<()> {
+        self.mod_mappings_button(button, down);
+        self.android_custom_mouse(button, down)
     }
 
     fn android_custom_mouse(&mut self, button: MouseButton, down: bool) -> Result<()> {
@@ -3195,6 +3308,62 @@ mod controls_drawn_tests {
     fn the_controls_draw_in_a_world_and_in_a_menu() {
         assert!(controls_drawn(false, false, true));
         assert!(controls_drawn(true, true, false));
+    }
+}
+
+#[cfg(test)]
+mod scroll_button_tests {
+    use super::scroll_button_wheel;
+    use horizon_client::mouse::ScrollWheelHandler;
+
+    fn after(token: &str, selected: i32) -> i32 {
+        let wheel = scroll_button_wheel(token).expect("a scroll button");
+        ScrollWheelHandler::next_selection(wheel, selected, 9)
+    }
+
+    #[test]
+    fn up_goes_to_the_slot_before_and_down_to_the_next() {
+        assert_eq!(after("mouse.scroll.up", 4), 3);
+        assert_eq!(after("mouse.scroll.down", 4), 5);
+        // Round the ends of the hotbar.
+        assert_eq!(after("mouse.scroll.up", 0), 8);
+        assert_eq!(after("mouse.scroll.down", 8), 0);
+    }
+
+    #[test]
+    fn only_the_two_scroll_buttons_are_wheels() {
+        assert_eq!(scroll_button_wheel("mouse.look"), None);
+        assert_eq!(scroll_button_wheel("mouse.left"), None);
+    }
+}
+
+#[cfg(test)]
+mod hold_use_tests {
+    use super::{hold_uses_item, hold_uses_stack};
+
+    #[test]
+    fn a_shield_is_never_used_by_a_hold() {
+        // A shield: it acts on a use, blocks, and is nothing to eat.
+        assert!(!hold_uses_stack(true, true, false));
+        // Food, a bow: used.
+        assert!(hold_uses_stack(true, false, false));
+        // Something that blocks and is also eaten still is.
+        assert!(hold_uses_stack(true, true, true));
+        // A block or a tool: mined with.
+        assert!(!hold_uses_stack(false, false, false));
+    }
+
+    #[test]
+    fn the_off_hand_is_used_only_where_no_block_is_aimed_at() {
+        assert!(hold_uses_item(false, false, true, false));
+        assert!(!hold_uses_item(false, false, true, true));
+    }
+
+    #[test]
+    fn the_main_hand_and_a_rocket_are_used_over_a_block() {
+        assert!(hold_uses_item(false, true, false, true));
+        assert!(hold_uses_item(true, false, false, true));
+        assert!(!hold_uses_item(false, false, false, false));
     }
 }
 

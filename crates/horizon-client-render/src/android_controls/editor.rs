@@ -302,7 +302,7 @@ impl TouchControls {
                 && let Some(selected) = e.selected
             {
                 let slot = self.settings.slot(selected);
-                self.settings.layouts[self.settings.mode.index()][slot].toggleable ^= true;
+                self.settings.layouts[self.settings.mode.index()][slot].cycle_press_mode();
             } else if layout::contains([0.565, 0.46, 0.115, 0.06], p)
                 && let Some(selected) = e.selected
             {
@@ -432,7 +432,13 @@ impl TouchControls {
             plate(b, a, [0.32, 0.88, 0.36, 0.07], "Remove button", false);
             let p = self.placement(selected);
             plate(b, a, [0.32, 0.46, 0.115, 0.06], "PassThru", p.passthrough);
-            plate(b, a, [0.442, 0.46, 0.115, 0.06], "Toggle", p.toggleable);
+            plate(
+                b,
+                a,
+                [0.442, 0.46, 0.115, 0.06],
+                p.press_mode().name(),
+                p.toggleable || p.is_single(),
+            );
             plate(b, a, [0.565, 0.46, 0.115, 0.06], "Swipe", p.swipeable);
             plate(
                 b,
@@ -651,8 +657,8 @@ impl TouchControls {
             return true;
         }
         if e.palette && started && layout::contains([0.22, 0.84, 0.56, 0.07], p) {
-            if self.settings.custom_buttons.len() < 192 {
-                let index = self.settings.custom_buttons.len();
+            // At the limit the plate says so (`draw_custom_editor`) and a press does nothing more.
+            if self.settings.custom_buttons.len() < layout::MAX_CUSTOM_BUTTONS {                let index = self.settings.custom_buttons.len();
                 self.settings
                     .custom_buttons
                     .push(CustomButton::new("key.keyboard.unknown".into(), index));
@@ -680,7 +686,7 @@ impl TouchControls {
             }
             if layout::contains([0.442, 0.46, 0.115, 0.06], p) {
                 if let Some(btn) = self.settings.custom_buttons.get_mut(idx) {
-                    btn.layouts[mode_idx].toggleable ^= true;
+                    btn.layouts[mode_idx].cycle_press_mode();
                 }
                 return true;
             }
@@ -883,7 +889,12 @@ impl TouchControls {
     fn draw_custom_editor(&self, b: &mut HudBatch, a: &HudAtlas, e: &Editor) {
         let (w, h) = (b.width, b.height);
         if e.palette {
-            plate(b, a, [0.22, 0.84, 0.56, 0.07], "Create button...", false);
+            let label = if self.settings.custom_buttons.len() < layout::MAX_CUSTOM_BUTTONS {
+                "Create button..."
+            } else {
+                "Button limit reached"
+            };
+            plate(b, a, [0.22, 0.84, 0.56, 0.07], label, false);
         }
         if let Some(i) = e.selected_custom
             && let Some(btn) = self.settings.custom_buttons.get(i)
@@ -892,7 +903,13 @@ impl TouchControls {
         {
             let p = btn.layouts[self.settings.mode.index()];
             plate(b, a, [0.32, 0.46, 0.115, 0.06], "PassThru", p.passthrough);
-            plate(b, a, [0.442, 0.46, 0.115, 0.06], "Toggle", p.toggleable);
+            plate(
+                b,
+                a,
+                [0.442, 0.46, 0.115, 0.06],
+                p.press_mode().name(),
+                p.toggleable || p.is_single(),
+            );
             plate(b, a, [0.565, 0.46, 0.115, 0.06], "Swipe", p.swipeable);
             plate(
                 b,

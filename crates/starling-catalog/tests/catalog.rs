@@ -37,8 +37,7 @@ fn every_older_mod_file_the_ios_catalog_lists_may_be_downloaded() {
             .replace("{repo}", "shopifygav222/horizon-pocket-edition-ios");
         let index: serde_json::Value = serde_json::from_str(&text).unwrap();
         let projects = index["projects"].as_array().unwrap();
-        assert_eq!(projects.len(), 67);
-        for p in projects {
+        assert_eq!(projects.len(), 67);        for p in projects {
             let f = &p["versions"][0]["file"];
             let (url, name) = (f["url"].as_str().unwrap(), f["name"].as_str().unwrap());
             kept += usize::from(url.contains("/packaging/ios/older-bundles/"));

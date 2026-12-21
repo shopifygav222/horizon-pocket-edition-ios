@@ -31,6 +31,22 @@ pub fn play_beside_others() -> bool {
     }
 }
 
+/// Horizon PE: with `on`, the game's sound plays with the ring switch on silent, still beside other
+/// apps' ("Play sound on silent", on Options > Music & Sounds); off, as [`play_beside_others`] has
+/// it, the switch silences the game. False where there is no session to set, or the system
+/// refused.
+pub fn play_with_silent_switch(on: bool) -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        ios::play_with_silent_switch(on)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = on;
+        false
+    }
+}
+
 #[cfg(target_os = "ios")]
 mod ios {
     use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
@@ -43,7 +59,30 @@ mod ios {
     /// MixWithOthers | DefaultToSpeaker | AllowBluetoothA2DP: other apps keep playing, the
     /// game's sound goes to the speaker (and Bluetooth headphones for playback).
     const OPTIONS: usize = 0x1 | 0x8 | 0x20;
-
+    /// The "playback" category, which the ring switch does not silence, with the option to mix
+    /// with other apps' sound (`AVAudioSessionCategoryOptionMixWithOthers`, 1).
+    pub fn play_with_silent_switch(on: bool) -> bool {
+        if !on {
+            return play_beside_others();
+        }
+        // SAFETY: a class method returning the shared session; any thread may call it.
+        let session: Option<Retained<AnyObject>> =
+            unsafe { msg_send![class!(AVAudioSession), sharedInstance] };
+        let Some(session) = session else {
+            return false;
+        };
+        let category = NSString::from_str("AVAudioSessionCategoryPlayback");
+        // SAFETY: `setCategory:withOptions:error:` with a category's name, an option set of
+        // NSUInteger and no error wanted (the BOOL says enough).
+        unsafe {
+            msg_send![
+                &*session,
+                setCategory: &*category,
+                withOptions: 1usize,
+                error: std::ptr::null_mut::<*mut AnyObject>()
+            ]
+        }
+    }
     pub fn play_beside_others() -> bool {
         // SAFETY: a class method returning the shared session; any thread may call it.
         let session: Option<Retained<AnyObject>> =

@@ -41,6 +41,9 @@ pub use editor::{Editor, EditorDragKind, PickerStep};
 pub mod layout;
 /// Horizon PE: this port's own rules for the controls (pocket.rs).
 pub mod pocket;
+/// Horizon PE: a button's Single mode, and swipe presses that last while the finger is over the
+/// button (single.rs).
+mod single;
 /// Horizon PE: "Hitbox size", the attack that just misses and still lands (wide_hits.rs).
 pub mod wide_hits;
 pub use layout::{
@@ -192,6 +195,66 @@ enum Role {
     Button(Button),
 }
 
+/// Horizon PE: where the player put the game's own "H" and "..." buttons (`Control::MenuButtons`):
+/// what was drawn at the factory's place is scaled about a point (`about`, the centre of where
+/// the buttons stand at the factory), moved by `shift` (GUI pixels) and faded by `alpha`; a touch
+/// is asked of the buttons as it would have been where they were first drawn (`unmoved`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MenuXform {
+    pub shift: [f32; 2],
+    pub scale: [f32; 2],
+    pub alpha: f32,
+    /// Shown now: on a screen as the player set the buttons to show in menus, and in play as
+    /// they set them for the game.
+    pub shown: bool,
+}
+
+impl Default for MenuXform {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl MenuXform {
+    /// The buttons where the factory draws them, whole and shown.
+    pub const IDENTITY: Self = Self {
+        shift: [0.0; 2],
+        scale: [1.0; 2],
+        alpha: 1.0,
+        shown: true,
+    };
+
+    /// What was drawn since `start`, carried to where the buttons are.
+    pub fn apply(&self, b: &mut HudBatch, start: usize, about: [f32; 2]) {
+        if self.scale != [1.0; 2] {
+            b.scale_since(start, about[0], about[1], self.scale[0], self.scale[1]);
+        }
+        b.translate_since(start, self.shift[0], self.shift[1]);
+        b.fade_since(start, self.alpha);
+    }
+
+    /// A point on the screen as it was before the buttons were moved: what a test of the
+    /// buttons' own places asks of it.
+    pub fn unmoved(&self, p: [f32; 2], about: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|axis| {
+            let scale = if self.scale[axis] > 0.0 {
+                self.scale[axis]
+            } else {
+                1.0
+            };
+            about[axis] + (p[axis] - self.shift[axis] - about[axis]) / scale
+        })
+    }
+
+    /// The rectangle `r` (x, y, width, height) of one of the buttons, where it is now.
+    pub fn moved_rect(&self, [x, y, w, h]: [f32; 4], about: [f32; 2]) -> [f32; 4] {
+        let at = |v: f32, axis: usize| {
+            about[axis] + (v - about[axis]) * self.scale[axis] + self.shift[axis]
+        };
+        [at(x, 0), at(y, 1), w * self.scale[0], h * self.scale[1]]
+    }
+}
+
 /// The factory top row from left to right, each control with its place (a fraction of the
 /// screen's width): the microphone, the five that were always there, the two waypoint
 /// buttons, and the voice menu and push-to-talk past the Bridge button.
@@ -249,6 +312,11 @@ pub struct TouchControls {
     key_drawer_open: Option<u8>,
     key_drawer_since: Option<Instant>,
     custom_fingers: BTreeMap<u64, String>,
+    /// Horizon PE: the fingers whose custom button was pressed by sliding onto it (Hold mode), and
+    /// which button: let go once the finger is off it. And the fingers that spent their touch on a
+    /// Single button (single.rs).
+    swiped: BTreeMap<u64, usize>,
+    once: BTreeMap<u64, single::Once>,
     latched_custom: BTreeSet<String>,
     latched_controls: u32,
     custom_events: Vec<(String, bool)>,
@@ -290,6 +358,9 @@ pub struct TouchControls {
     pub swimming: bool,
     pub mounted: bool,
     pub sneaking: bool,
+    /// Horizon PE: the player is sprinting, by the button's press or on their own (auto sprint):
+    /// the Sprint button shows it, as the Sneak button shows a toggled crouch.
+    pub sprinting: bool,
     pub toggle_crouch: bool,
     /// Horizon PE: the controller's own "toggle sneak" is on: a press of the sneak button flips
     /// sneaking by itself, as `toggle_crouch` does.
@@ -297,6 +368,12 @@ pub struct TouchControls {
     /// Horizon PE: the hotbar's size, and where the Inventory button goes for it
     /// (`fit_big_hotbar`).
     pub hotbar_fit: pocket::HotbarFit,
+    /// Horizon PE: where the game draws the "H" and "..." buttons at the factory (x, y, width,
+    /// height as fractions of the screen), told by the game each frame; 0 until it has.
+    pub menu_cluster: [f32; 4],
+    /// Horizon PE: what the layout's entry for the menu buttons was set to, with the mode it was
+    /// set for, while the editor shows them at the factory's place (`sync_menu_buttons`).
+    menu_mirror: Option<(usize, layout::Placement)>,
     /// Snapshotted by a world gesture; drift cannot turn eating into mining.
     pub hold_uses_item: bool,
     pub holding_use: bool,
@@ -340,6 +417,8 @@ impl Default for TouchControls {
             key_drawer_open: None,
             key_drawer_since: None,
             custom_fingers: BTreeMap::new(),
+            swiped: BTreeMap::new(),
+            once: BTreeMap::new(),
             latched_custom: BTreeSet::new(),
             latched_controls: 0,
             custom_events: Vec::new(),
@@ -370,9 +449,12 @@ impl Default for TouchControls {
             swimming: false,
             mounted: false,
             sneaking: false,
+            sprinting: false,
             toggle_crouch: false,
             pad_toggle_sneak: false,
             hotbar_fit: pocket::HotbarFit::default(),
+            menu_cluster: [0.0; 4],
+            menu_mirror: None,
             hold_uses_item: false,
             holding_use: false,
             holding: false,
@@ -611,6 +693,21 @@ impl TouchControls {
         }
         false
     }
+    /// Horizon PE: a finger has ended: let go of whatever it held in the controls, whichever
+    /// part of the game took its end event (a screen, the hub, a hotbar slide). An end the
+    /// controls never heard left the Attack button, or the hold on the world that breaks blocks,
+    /// down for good: on servers the character kept attacking and breaking until an inventory
+    /// was opened and closed (which clears every finger). Nothing happens when the controls
+    /// already let go of the finger, as they do for an end they hear.
+    pub fn release_pointer(&mut self, id: u64) {
+        if self.custom_fingers.contains_key(&id) {
+            self.custom_update(id, [0.0; 2], false, true);
+        }
+        self.passthrough_fingers.remove(&id);
+        self.zoom_release(id);
+        self.fingers.remove(&id);
+        self.once.remove(&id);
+    }
     pub fn tap(&mut self, button: Button) {
         self.pending.set(button, true);
     }
@@ -677,6 +774,13 @@ impl TouchControls {
         if !self.in_app(c) {
             return false;
         }
+        // Horizon PE: the menu buttons are drawn and touched by the game itself, never as a
+        // control of these: the editor shows them to be placed.
+        if c == Control::MenuButtons {
+            return self.editor.is_some()
+                && self.settings.control_style == ControlStyle::Mcpe
+                && self.settings.button_visibility[c as usize] != 2;
+        }
         if c == Control::Shield && !self.shield_available && self.editor.is_none() {
             return false;
         }
@@ -740,6 +844,9 @@ impl TouchControls {
         }
     }
     pub fn placement(&self, c: Control) -> layout::Placement {
+        if c == Control::MenuButtons {
+            return self.menu_buttons_placement();
+        }
         let mut p = self.settings.placement(c);
         let factory_swap = c == Control::Offhand
             && self.settings.layouts[self.settings.mode.index()][c as usize].center == [0.80, 0.96]
@@ -852,6 +959,14 @@ impl TouchControls {
         {
             p.center[0] = x;
         }
+        // Horizon PE: the D-pad's middle button stands in the middle of the D-pad as it is shown.
+        // Each control is fitted to the screen and moved out of the camera cutout's strip on its
+        // own, so a D-pad that reached into the strip (every iPhone's landscape sides) moved over
+        // and the button in its middle did not: it stood off the middle, over an arrow. One the
+        // player placed somewhere else stays where they put it.
+        if c != Control::Move && self.settings.in_dpad_middle(c) {
+            p.center = self.placement(Control::Move).center;
+        }
         if factory_swap {
             // Keep the factory Swap beside Inventory in physical button units,
             // including portrait displays and the left-handed layout.
@@ -875,6 +990,146 @@ impl TouchControls {
         let saved = self.settings.layouts[self.settings.mode.index()][Control::Bridge as usize];
         saved.center == [0.70, 0.055] && saved.size == 0.075
     }
+    /// Horizon PE: the player has placed the menu buttons in this layout. Not so while the layout's
+    /// entry is what the editor was shown (`sync_menu_buttons`), or the factory's mark.
+    fn menu_buttons_placed_now(&self) -> bool {
+        let mode = self.settings.mode.index();
+        let raw = self.settings.layouts[mode][Control::MenuButtons as usize];
+        if raw == layout::menu_buttons_default() {
+            return false;
+        }
+        if self.settings.menu_buttons_placed[mode] {
+            return true;
+        }
+        matches!(self.menu_mirror, Some((m, mirror)) if m == mode && !same_place(&raw, &mirror))
+    }
+    /// Horizon PE: the menu buttons stand where the game draws them, as the factory has it.
+    pub fn menu_buttons_factory(&self) -> bool {
+        !self.menu_buttons_placed_now()
+    }
+    /// Whether the game has told where it draws them.
+    fn menu_cluster_known(&self) -> bool {
+        self.menu_cluster[2] > 0.0 && self.menu_cluster[3] > 0.0
+    }
+    /// The menu buttons where the game draws them: the whole of the two as one box.
+    fn menu_buttons_factory_placement(&self) -> layout::Placement {
+        if !self.menu_cluster_known() {
+            return layout::menu_buttons_default();
+        }
+        let [x, y, w, h] = self.menu_cluster;
+        let mut p = layout::Placement::new(x + w / 2.0, y + h / 2.0, h);
+        p.width_ratio = w * self.aspect() / h;
+        p.opacity = 1.0;
+        p.visible_in_game = true;
+        p.visible_in_menu = true;
+        p
+    }
+    /// Where the menu buttons are, as a placement (fractions of the screen): the factory's, or the
+    /// player's, kept on the screen.
+    fn menu_buttons_placement(&self) -> layout::Placement {
+        if !self.menu_buttons_placed_now() {
+            return self.menu_buttons_factory_placement();
+        }
+        let mut p = self.settings.placement(Control::MenuButtons);
+        let aspect = self.aspect();
+        let half = [
+            p.size * p.width_ratio / aspect / 2.0,
+            p.size * p.height_ratio / 2.0,
+        ];
+        p.center = std::array::from_fn(|axis| {
+            p.center[axis].clamp(half[axis].min(0.5), (1.0 - half[axis]).max(0.5))
+        });
+        p
+    }
+    /// Horizon PE: every frame, before the menu buttons are drawn or touched. While the editor is
+    /// open and they stand where the factory draws them, the layout's entry is set to that place
+    /// (what the editor then changes starts from where the buttons are); when the entry has
+    /// changed from it, the player placed them (`menu_buttons_placed`); when the editor is shut
+    /// and nothing changed, the entry is the factory's mark again, as it is saved.
+    pub fn sync_menu_buttons(&mut self) {
+        let mode = self.settings.mode.index();
+        let slot = Control::MenuButtons as usize;
+        let raw = self.settings.layouts[mode][slot];
+        let mark = layout::menu_buttons_default();
+        if self.settings.menu_buttons_placed[mode] {
+            if raw == mark {
+                // "Reset" in the editor: the factory's again.
+                self.settings.menu_buttons_placed[mode] = false;
+            }
+            self.menu_mirror = None;
+            return;
+        }
+        if let Some((m, mirror)) = self.menu_mirror
+            && m == mode
+            && !same_place(&raw, &mirror)
+            && raw != mark
+        {
+            self.settings.menu_buttons_placed[mode] = true;
+            self.menu_mirror = None;
+            return;
+        }
+        if self.editor.is_some()
+            && self.settings.control_style == ControlStyle::Mcpe
+            && self.menu_cluster_known()
+        {
+            let mut seed = self.menu_buttons_factory_placement();
+            if self.settings.left_handed {
+                seed.center[0] = 1.0 - seed.center[0];
+            }
+            self.settings.layouts[mode][slot] = seed;
+            self.menu_mirror = Some((mode, seed));
+            // Not a change of the player's: the editor's check for unsaved changes, and its
+            // Cancel, start from it too.
+            if let Some(e) = self.editor.as_mut() {
+                e.original.layouts[mode][slot] = seed;
+            }
+        } else if let Some((m, mirror)) = self.menu_mirror.take()
+            && m == mode
+            && same_place(&raw, &mirror)
+        {
+            self.settings.layouts[mode][slot] = mark;
+        }
+    }
+    /// Horizon PE: where the game's "H" and "..." buttons are drawn and touched this frame, from
+    /// where the player put them: `gui` is the screen's size in GUI pixels.
+    pub fn menu_buttons_xform(&self, gui: [f32; 2], in_menu: bool) -> MenuXform {
+        if self.settings.control_style != ControlStyle::Mcpe {
+            return MenuXform::IDENTITY;
+        }
+        let factory = self.menu_buttons_factory();
+        let raw = self.settings.layouts[self.settings.mode.index()][Control::MenuButtons as usize];
+        let (in_game_on, in_menu_on) = if factory {
+            (true, true)
+        } else {
+            (raw.visible_in_game, raw.visible_in_menu)
+        };
+        let shown = if in_menu {
+            in_menu_on
+        } else {
+            in_game_on && self.settings.button_visibility[Control::MenuButtons as usize] != 2
+        };
+        let [lx, ly, lw, lh] = self.menu_cluster;
+        if factory || !self.menu_cluster_known() {
+            return MenuXform {
+                shown,
+                ..MenuXform::IDENTITY
+            };
+        }
+        let p = self.menu_buttons_placement();
+        let aspect = self.aspect();
+        MenuXform {
+            shift: [
+                (p.center[0] - (lx + lw / 2.0)) * gui[0],
+                (p.center[1] - (ly + lh / 2.0)) * gui[1],
+            ],
+            scale: [
+                (p.size * p.width_ratio / aspect / lw).clamp(0.25, 4.0),
+                (p.size * p.height_ratio / lh).clamp(0.25, 4.0),
+            ],
+            alpha: p.opacity.clamp(0.0, 1.0),
+            shown,
+        }
+    }
     /// Horizon PE: the Inventory button is where the factory put it, at the hotbar's right end
     /// (the left one for a left hand).
     fn inventory_is_factory(&self) -> bool {
@@ -893,20 +1148,17 @@ impl TouchControls {
         let aspect = self.aspect();
         let factory = self.inventory_is_factory() && self.visible(Control::Inventory);
         let swap = factory && self.visible(Control::Offhand);
+        // What the hotbar keeps clear of is what is there in every control scheme, not only the
+        // one in use: the hotbar is then as big in the D-pad scheme as in the joystick ones (the
+        // Sneak button stands in the D-pad's middle in one and beside the hotbar in the others,
+        // and a hotbar that grew in one scheme alone made "Hotbar size" mean two things).
         let mut obstacles = Vec::new();
-        for c in Control::ALL {
-            let beside = c == Control::Inventory || (c == Control::Offhand && swap);
-            // A joystick that appears under the thumb has no place of its own to keep clear.
-            let roaming = c == Control::Move && self.dynamic_joystick();
-            if self.visible(c) && !(factory && beside) && !roaming {
-                obstacles.push(self.placement(c).rect(aspect));
-            }
+        let in_use = self.settings.mode;
+        for mode in [Mode::Crosshair, Mode::Tap, Mode::Dpad] {
+            self.settings.mode = mode;
+            self.hotbar_obstacles(&mut obstacles);
         }
-        for index in 0..self.settings.custom_buttons.len() {
-            if self.custom_visible_for_state(index, false) {
-                obstacles.push(self.custom_placement(index).rect(aspect));
-            }
-        }
+        self.settings.mode = in_use;
         let own = self.placement(Control::Inventory).rect(aspect);
         let mut block = own;
         if swap {
@@ -926,6 +1178,28 @@ impl TouchControls {
             inventory_own: own[2] / block[2].max(f32::EPSILON),
             left_handed: self.settings.left_handed,
         });
+    }
+    /// Horizon PE: the rectangles (x, y, width, height as fractions of the surface) of the buttons
+    /// shown in the control scheme in use that the hotbar keeps clear of.
+    fn hotbar_obstacles(&self, obstacles: &mut Vec<[f32; 4]>) {
+        let aspect = self.aspect();
+        let factory = self.inventory_is_factory() && self.visible(Control::Inventory);
+        let swap = factory && self.visible(Control::Offhand);
+        for c in Control::ALL {
+            let beside = c == Control::Inventory || (c == Control::Offhand && swap);
+            // A joystick that appears under the thumb has no place of its own to keep clear.
+            let roaming = c == Control::Move && self.dynamic_joystick();
+            if self.visible(c) && !(factory && beside) && !roaming {
+                obstacles.push(self.placement(c).rect(aspect));
+            }
+        }
+        for index in 0..self.settings.custom_buttons.len() {
+            // An invisible button (0% opacity) is no obstacle: the hotbar does not give way to it.
+            let p = self.custom_placement(index);
+            if self.custom_visible_for_state(index, false) && p.opacity > 0.0 {
+                obstacles.push(p.rect(aspect));
+            }
+        }
     }
     /// Horizon PE: a finger landing at `point` on the hotbar's strip is the hotbar's: no button
     /// is there, or only the room a joystick may appear in (the hotbar is not that room).
@@ -947,6 +1221,10 @@ impl TouchControls {
             _ => return None,
         })
     }
+    /// Whether the Sprint button shows the player sprinting, by its own press or on its own.
+    fn sprint_lit(&self, control: Control) -> bool {
+        control == Control::Sprint && self.sprinting && !(self.inventory_mode || self.in_inventory)
+    }
     pub fn draw(&self, b: &mut HudBatch, a: &HudAtlas) {
         set_current_hud_opacity_scale(if self.editor.is_some() {
             1.0
@@ -965,7 +1243,7 @@ impl TouchControls {
         if self.editor.is_some() {
             self.draw_editor_toolbar(b, a);
         }
-        let state = self.state();
+        let state = self.drawn_state();
         for control in Control::ALL {
             if !self.visible_for_state(control, self.in_menu) {
                 continue;
@@ -1039,6 +1317,7 @@ impl TouchControls {
                     } else {
                         self.sneaking
                     })
+                || self.sprint_lit(control)
                 || Self::button(control).is_some_and(|bt| {
                     state.held(bt)
                         || (bt == Button::LeftTrigger && state.triggers[0] > 0.0)
@@ -1165,7 +1444,8 @@ impl TouchControls {
                     | Control::Zoom
                     | Control::Waypoints
                     | Control::AddWaypoint
-                    | Control::Bridge => "gui",
+                    | Control::Bridge
+                    | Control::MenuButtons => "gui",
                     Control::Inventory => "ui/more-dots",
                     Control::Settings => "ui/gear",
                     Control::Offhand | Control::Shield => "ui/joystick_knob",
@@ -1195,6 +1475,10 @@ impl TouchControls {
                     Control::Bridge => {
                         let on = (pressed || self.bridge_on) && self.editor.is_none();
                         bridge_button(b, a, bounds, on, color);
+                    }
+                    Control::MenuButtons => {
+                        let [nx, ny, nw, nh] = p.rect(self.aspect());
+                        menu_buttons_box(b, a, [nx * w, ny * h, nw * w, nh * h], color);
                     }
                     Control::Offhand | Control::Shield => {
                         let label = if control == Control::Offhand {
@@ -1402,6 +1686,7 @@ impl TouchControls {
         }
         if ended {
             self.passthrough_fingers.remove(&id);
+            self.once.remove(&id);
             self.zoom_release(id);
             self.ptt_release(id);
             if let Some((
@@ -1573,10 +1858,12 @@ impl TouchControls {
                         Role::Ignore
                     }
                 }
+                // Horizon PE: a Sprint button set to Single presses once, whatever "Toggle Sprint" says.
                 Some(Control::Sprint)
-                    if self.local_sprint
-                        || self.settings.sprint_toggle
-                        || self.placement(Control::Sprint).toggleable =>
+                    if !self.placement(Control::Sprint).is_single()
+                        && (self.local_sprint
+                            || self.settings.sprint_toggle
+                            || self.placement(Control::Sprint).toggleable) =>
                 {
                     self.sprint_latched = !self.sprint_latched;
                     Role::Ignore
@@ -1596,6 +1883,16 @@ impl TouchControls {
                     if self.placement(c).passthrough {
                         self.passthrough_fingers.insert(id);
                     }
+                    // Horizon PE: Single presses once and holds nothing (`spend_press`).
+                    if self.placement(c).is_single() && Self::button(c).is_some() {
+                        self.once.insert(
+                            id,
+                            single::Once {
+                                on: single::Spent::Control(c),
+                                left: false,
+                            },
+                        );
+                    }
                     Self::button(c).map_or(Role::Ignore, Role::Button)
                 }
                 None => Role::Look {
@@ -1613,6 +1910,7 @@ impl TouchControls {
                     Button::RightTrigger => self.pending.triggers[1] = 1.0,
                     _ => self.pending.set(button, true),
                 }
+                self.spend_press(id, point);
             }
             return [0.0; 2];
         }
@@ -1674,6 +1972,7 @@ impl TouchControls {
         self.cancel_editor_gesture();
         self.inventory_shift = false;
         self.clear_custom();
+        self.once.clear();
         self.fingers.clear();
         self.passthrough_fingers.clear();
         self.latched_controls = 0;
@@ -2470,6 +2769,7 @@ pub fn draw_single_mcpe_control(
         Control::Waypoints => "ui/waypoints_icon",
         Control::AddWaypoint => "ui/add_waypoint_icon",
         Control::Bridge => "ui/bridge_icon",
+        Control::MenuButtons => "ui/more-dots",
     };
     match control {
         Control::Chat if a.sprites.contains_key("gui/bedrock/gui") => {
@@ -2488,6 +2788,7 @@ pub fn draw_single_mcpe_control(
         Control::Waypoints => waypoint_button(b, a, bounds, false, color),
         Control::AddWaypoint => waypoint_button(b, a, bounds, true, color),
         Control::Bridge => bridge_button(b, a, bounds, pressed, color),
+        Control::MenuButtons => menu_buttons_box(b, a, [x, y, w, h], color),
         Control::Offhand | Control::Shield => {
             let label = if control == Control::Offhand {
                 "Swap"
@@ -2797,6 +3098,28 @@ fn line(
     }
 }
 /// Starling utility plates, with monochrome glyphs matching the other controls.
+/// Horizon PE: two entries of the layout for the menu buttons are the same place to the player:
+/// the editor writes back what it read, rounded a little in its own way.
+fn same_place(a: &layout::Placement, b: &layout::Placement) -> bool {
+    let near = |x: f32, y: f32| (x - y).abs() < 1e-4;
+    near(a.center[0], b.center[0])
+        && near(a.center[1], b.center[1])
+        && near(a.size, b.size)
+        && near(a.opacity, b.opacity)
+        && near(a.width_ratio, b.width_ratio)
+        && near(a.height_ratio, b.height_ratio)
+        && a.visible_in_game == b.visible_in_game
+        && a.visible_in_menu == b.visible_in_menu
+}
+
+/// Horizon PE: the menu buttons in the editor: the "H" and the "..." as the game draws them, side
+/// by side in the box they stand in (the game's own two, 33 and 33 GUI pixels with 3 between).
+fn menu_buttons_box(b: &mut HudBatch, a: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
+    let each = w * 33.0 / 69.0;
+    text_button(b, a, [x, y, each, h], "H", false, color, false);
+    text_button(b, a, [x + w - each, y, each, h], "...", false, color, false);
+}
+
 fn starling_utility(
     b: &mut HudBatch,
     a: &HudAtlas,
@@ -3227,6 +3550,49 @@ mod tests {
         t.update(4, point, false, true);
         assert!(!t.poll_state().held(Button::LeftStick));
     }
+    /// Horizon PE: a finger that ended where the controls did not hear it (a screen, the hub, a
+    /// hotbar slide took the end) is let go of all the same: the Attack button it held and the
+    /// hold on the world it made, which breaks blocks, stop; another finger's stay as they are.
+    #[test]
+    fn a_finger_that_ended_elsewhere_is_let_go_of() {
+        let mut touch = TouchControls::default();
+        touch.settings.mode = Mode::Tap;
+        touch.settings.split_controls = false;
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        let on_world = [0.88, 0.2];
+        touch
+            .fingers
+            .insert(1, (Role::Button(Button::RightTrigger), [0.9, 0.8]));
+        touch.fingers.insert(
+            2,
+            (
+                Role::Look {
+                    start: on_world,
+                    since: long_ago,
+                    dragged: false,
+                    held_use: false,
+                    committed: false,
+                },
+                on_world,
+            ),
+        );
+        assert!(touch.attack_button_held());
+        assert_eq!(touch.poll_state().triggers[1], 1.0);
+        // The Attack finger's end goes to something else: the button is let go of, and the
+        // other finger's hold on the world goes on.
+        touch.release_pointer(1);
+        assert!(!touch.attack_button_held());
+        assert_eq!(touch.poll_state().triggers[1], 1.0, "the hold on the world");
+        // Then that finger's: nothing is held.
+        touch.release_pointer(2);
+        assert_eq!(touch.poll_state().triggers, [0.0; 2]);
+        assert!(!touch.holding && touch.fingers.is_empty());
+        // A finger the controls never had, or already let go of: nothing to do.
+        touch.release_pointer(2);
+        touch.release_pointer(9);
+        assert!(touch.fingers.is_empty());
+    }
+
     #[test]
     fn global_button_scale_changes_hit_geometry_without_rewriting_saved_layouts() {
         let mut touch = TouchControls::default();
@@ -3655,7 +4021,7 @@ mod tests {
         let settings = Settings::default();
         let mut old = serde_json::to_value(&settings).unwrap();
         for row in old["layouts"].as_array_mut().unwrap() {
-            assert_eq!(row.as_array().unwrap().len(), 21);
+            assert_eq!(row.as_array().unwrap().len(), 22);
             row.as_array_mut().unwrap().truncate(14);
         }
         old["button_visibility"]
@@ -3685,7 +4051,7 @@ mod tests {
         let again: Settings =
             serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
         assert_eq!(again.layouts, settings.layouts);
-        assert_eq!(Control::ALL.len(), 21);
+        assert_eq!(Control::ALL.len(), 22);
         assert_eq!(Control::ALL[Control::Voice as usize], Control::Voice);
     }
     #[test]
@@ -4047,6 +4413,35 @@ mod tests {
             assert_eq!(t.hotbar_fit, pocket::HotbarFit::default());
         }
     }
+    /// Horizon PE: "Hotbar size" means the same in the D-pad scheme as in the joystick ones: the
+    /// hotbar grows as much in each (it kept clear of the buttons of the scheme in use alone, and
+    /// on a big phone the D-pad scheme allowed a bigger one: its Sneak button is not beside it).
+    #[test]
+    fn the_hotbar_is_as_big_in_every_control_scheme() {
+        for (surface, gui, points) in [
+            ([1334.0_f32, 750.0], 3.0, 2.0),
+            ([2556.0, 1179.0], 4.0, 3.0),
+            ([2796.0, 1290.0], 5.0, 3.0),
+        ] {
+            let per_mm = 163.0 / 25.4 * points;
+            for mm in [3.0, 5.0, 6.6, 8.0, 9.0, 10.0] {
+                let mut fits = Vec::new();
+                for mode in [Mode::Crosshair, Mode::Tap, Mode::Dpad] {
+                    let mut t = TouchControls::default();
+                    t.viewport(surface[0] as u32, surface[1] as u32);
+                    t.settings.mode = mode;
+                    t.settings.hotbar_mm = mm;
+                    t.fit_big_hotbar(surface, [0.0, 0.0, surface[0], surface[1]], gui, per_mm);
+                    assert_eq!(t.settings.mode, mode, "the scheme in use is left as it was");
+                    fits.push((t.hotbar_fit.zoom, t.hotbar_fit.slot_mm));
+                }
+                assert!(
+                    fits.windows(2).all(|pair| pair[0] == pair[1]),
+                    "{surface:?} at {mm} mm: {fits:?}"
+                );
+            }
+        }
+    }
     #[test]
     fn flight_clears_ground_latch_and_descends_only_until_release() {
         let mut t = TouchControls::default();
@@ -4098,6 +4493,73 @@ mod tests {
         t.settings.left_handed = true;
         t.update(2, [0.87, 0.66], true, false);
         assert_eq!(t.state().left, [0.0, 1.0]);
+    }
+    /// Horizon PE: the button in the D-pad's middle stays in its middle when the D-pad is moved
+    /// out of the camera cutout's strip (both sides of an iPhone held sideways): each control was
+    /// moved out of it on its own, so the D-pad moved over and its middle button did not, and
+    /// stood off the middle, over an arrow. The same with the two swapped and left-handed.
+    #[test]
+    fn the_dpads_middle_button_stays_in_the_dpads_middle() {
+        for (w, h) in [(2532, 1170), (2556, 1179), (2796, 1290), (2360, 1640)] {
+            for (left_handed, swap) in [(false, false), (true, false), (false, true), (true, true)]
+            {
+                let mut t = TouchControls::default();
+                t.viewport(w, h);
+                t.settings.mode = Mode::Dpad;
+                t.settings.left_handed = left_handed;
+                t.settings.swap_jump_sneak = swap;
+                t.safe_insets(w, h, [177, 0, 177, 63]);
+                let dpad = t.placement(Control::Move).center;
+                let middle = if swap { Control::Jump } else { Control::Sneak };
+                let at = format!("{w}x{h}, left {left_handed}, swap {swap}");
+                assert_eq!(t.placement(middle).center, dpad, "{at}");
+                // The strip did move the D-pad, so this is the case that went wrong.
+                let saved = t.settings.placement(Control::Move).center;
+                assert!((dpad[0] - saved[0]).abs() > 0.005, "{at}: {dpad:?}");
+                // The other of the two is the round button at the other side, not in the middle.
+                let other = if swap { Control::Sneak } else { Control::Jump };
+                assert_ne!(t.placement(other).center, dpad, "{at}");
+            }
+        }
+        // A middle button the player placed elsewhere stays where they put it.
+        let mut t = TouchControls::default();
+        t.viewport(2532, 1170);
+        t.settings.mode = Mode::Dpad;
+        t.settings.layouts[Mode::Dpad.index()][Control::Sneak as usize].center = [0.30, 0.50];
+        assert_ne!(
+            t.placement(Control::Sneak).center,
+            t.placement(Control::Move).center
+        );
+        assert!((t.placement(Control::Sneak).center[0] - 0.30).abs() < 1e-5);
+        // And none of this touches the joystick schemes.
+        for mode in [Mode::Crosshair, Mode::Tap] {
+            t.settings.mode = mode;
+            assert!(!t.settings.in_dpad_middle(Control::Sneak));
+        }
+    }
+    /// Horizon PE: dragging the D-pad in the editor takes the button in its middle along, while
+    /// that button is still in the middle; one placed elsewhere is left.
+    #[test]
+    fn the_dpads_middle_button_goes_with_the_dpad_in_the_editor() {
+        let mut s = Settings::default();
+        let row = Mode::Dpad.index();
+        let (dpad, middle) = (Control::Move as usize, Control::Sneak as usize);
+        let before = s.layouts[row][dpad].center;
+        assert_eq!(before, s.layouts[row][middle].center, "factory");
+        s.layouts[row][dpad].center = [0.20, 0.60];
+        s.follow_dpad(before);
+        assert_eq!(s.layouts[row][middle].center, [0.20, 0.60]);
+        // Moved off the middle by the player: it stays, and so does the D-pad's drag.
+        s.layouts[row][middle].center = [0.50, 0.50];
+        let before = s.layouts[row][dpad].center;
+        s.layouts[row][dpad].center = [0.10, 0.70];
+        s.follow_dpad(before);
+        assert_eq!(s.layouts[row][middle].center, [0.50, 0.50]);
+        // The joystick schemes' rows are not touched.
+        assert_eq!(
+            s.layouts[Mode::Crosshair.index()][Control::Sneak as usize].center,
+            [0.81, 0.86]
+        );
     }
     #[test]
     fn editing_owns_input_and_cancel_restores_layouts() {
@@ -4321,6 +4783,162 @@ mod tests {
     /// off (or held); the two waypoint buttons right of the top row, taps. Each is there only
     /// while a mod it is for is in the app and on (and in the editor while one is in the app),
     /// and a layout saved before them loads whole with them at their places.
+    /// Horizon PE: the game's "H" and "..." buttons stand where it draws them until the player
+    /// places them, whatever the screen: nothing moved, scaled or faded; the editor lists them
+    /// but a play does not take them for controls.
+    #[test]
+    fn the_menu_buttons_stand_where_the_game_draws_them_until_placed() {
+        let mut touch = TouchControls::default();
+        touch.viewport(2400, 1080);
+        // The game draws the two at (3, 3), 69 x 20 GUI pixels, on a 640 x 288 view.
+        touch.menu_cluster = [3.0 / 640.0, 3.0 / 288.0, 69.0 / 640.0, 20.0 / 288.0];
+        assert!(touch.menu_buttons_factory());
+        let p = touch.placement(Control::MenuButtons);
+        assert!((p.center[0] - 37.5 / 640.0).abs() < 1e-5, "{p:?}");
+        assert!((p.center[1] - 13.0 / 288.0).abs() < 1e-5, "{p:?}");
+        let [_, _, w, h] = p.rect(touch.aspect());
+        assert!((w - 69.0 / 640.0).abs() < 1e-5 && (h - 20.0 / 288.0).abs() < 1e-5);
+        let gui = [640.0, 288.0];
+        assert_eq!(touch.menu_buttons_xform(gui, false), MenuXform::IDENTITY);
+        assert!(!touch.visible(Control::MenuButtons), "the game draws them");
+        // Hidden in the editor's list: not shown in play, still on a screen.
+        touch.settings.button_visibility[Control::MenuButtons as usize] = 2;
+        assert!(!touch.menu_buttons_xform(gui, false).shown);
+        assert!(touch.menu_buttons_xform(gui, true).shown);
+        // The game has not told yet where it draws them: the mark, and nothing moves.
+        let mut early = TouchControls::default();
+        early.viewport(2400, 1080);
+        assert!(early.menu_buttons_factory());
+        assert_eq!(early.menu_buttons_xform(gui, false), MenuXform::IDENTITY);
+        assert_eq!(
+            early.placement(Control::MenuButtons),
+            layout::menu_buttons_default()
+        );
+    }
+
+    /// Horizon PE: in the editor the menu buttons are a box to move, size and fade like the
+    /// others; a tap on it places nothing, a drag does, and Reset gives the factory's back.
+    #[test]
+    fn the_menu_buttons_are_placed_in_the_editor() {
+        let mut touch = TouchControls::default();
+        touch.viewport(2400, 1080);
+        touch.menu_cluster = [0.40, 0.30, 0.10, 0.07];
+        let mode = touch.settings.mode.index();
+        let slot = Control::MenuButtons as usize;
+        let mark = layout::menu_buttons_default();
+        touch.sync_menu_buttons();
+        assert_eq!(touch.settings.layouts[mode][slot], mark);
+        touch.open_editor();
+        touch.sync_menu_buttons();
+        assert!(touch.visible(Control::MenuButtons));
+        // The editor is shown where they are, and that is no change of the player's.
+        let seeded = touch.settings.layouts[mode][slot];
+        assert_ne!(seeded, mark);
+        assert_eq!(
+            touch.editor.as_ref().unwrap().original.layouts[mode][slot],
+            seeded
+        );
+        assert!(touch.menu_buttons_factory());
+        let at = touch.placement(Control::MenuButtons).center;
+        assert!(
+            (at[0] - 0.45).abs() < 1e-5 && (at[1] - 0.335).abs() < 1e-5,
+            "{at:?}"
+        );
+        // The editor writes a tap back as it read it, a hair off: that places nothing.
+        touch.settings.layouts[mode][slot].center[0] += 0.00001;
+        touch.sync_menu_buttons();
+        assert!(touch.menu_buttons_factory());
+        // A drag writes a place of the player's: that places them.
+        touch.settings.layouts[mode][slot].center = [0.75, 0.25];
+        touch.sync_menu_buttons();
+        assert!(!touch.menu_buttons_factory());
+        assert!(touch.settings.menu_buttons_placed[mode]);
+        let p = touch.placement(Control::MenuButtons);
+        assert!(
+            (p.center[0] - 0.75).abs() < 1e-4 && (p.center[1] - 0.25).abs() < 1e-4,
+            "{p:?}"
+        );
+        // The game draws them moved by that much, the same size, whole.
+        let gui = [640.0, 288.0];
+        let x = touch.menu_buttons_xform(gui, false);
+        assert!((x.shift[0] - 0.30 * 640.0).abs() < 0.05, "{x:?}");
+        assert!((x.shift[1] + 0.085 * 288.0).abs() < 0.05, "{x:?}");
+        assert!(x.scale.iter().all(|s| (s - 1.0).abs() < 1e-3), "{x:?}");
+        assert_eq!(x.alpha, 1.0);
+        assert!(x.shown);
+        // Kept as it was placed once the editor is shut, whatever the game's cluster is.
+        touch.editor = None;
+        touch.menu_cluster = [0.01, 0.02, 0.2, 0.1];
+        touch.sync_menu_buttons();
+        assert!(!touch.menu_buttons_factory());
+        let again = touch.placement(Control::MenuButtons);
+        assert!((again.center[0] - 0.75).abs() < 1e-4, "{again:?}");
+        // Reset in the editor (the layout's entry back as the factory has it): not placed.
+        touch.settings.layouts[mode][slot] = mark;
+        touch.sync_menu_buttons();
+        assert!(touch.menu_buttons_factory());
+        assert!(!touch.settings.menu_buttons_placed[mode]);
+    }
+
+    /// Horizon PE: a screen the editor was shut on without a change leaves the layout's entry as
+    /// the factory has it, so it is saved so; Cancel after a change does too.
+    #[test]
+    fn the_menu_buttons_entry_is_the_marks_again_when_the_editor_shuts_unchanged() {
+        let mut touch = TouchControls::default();
+        touch.viewport(2400, 1080);
+        touch.menu_cluster = [0.40, 0.30, 0.10, 0.07];
+        let mode = touch.settings.mode.index();
+        let slot = Control::MenuButtons as usize;
+        let mark = layout::menu_buttons_default();
+        touch.open_editor();
+        touch.sync_menu_buttons();
+        assert_ne!(touch.settings.layouts[mode][slot], mark);
+        touch.editor = None;
+        touch.sync_menu_buttons();
+        assert_eq!(touch.settings.layouts[mode][slot], mark);
+        assert!(touch.menu_buttons_factory());
+        // A change, then Cancel (the settings as the editor was opened on).
+        touch.open_editor();
+        touch.sync_menu_buttons();
+        touch.settings.layouts[mode][slot].center = [0.6, 0.2];
+        let original = touch.editor.as_ref().unwrap().original.clone();
+        touch.settings = original;
+        touch.editor = None;
+        touch.sync_menu_buttons();
+        assert_eq!(touch.settings.layouts[mode][slot], mark);
+        assert!(touch.menu_buttons_factory());
+        assert!(!touch.settings.menu_buttons_placed[mode]);
+    }
+
+    /// Horizon PE: the transform of the menu buttons moves a drawing, and a touch is asked of the
+    /// place the drawing came from.
+    #[test]
+    fn a_menu_buttons_transform_and_its_touches_agree() {
+        let x = MenuXform {
+            shift: [100.0, -20.0],
+            scale: [2.0, 1.5],
+            alpha: 0.5,
+            shown: true,
+        };
+        let about = [37.5, 13.0];
+        for point in [[3.0, 3.0], [37.5, 13.0], [72.0, 23.0]] {
+            let there = [
+                about[0] + (point[0] - about[0]) * 2.0 + 100.0,
+                about[1] + (point[1] - about[1]) * 1.5 - 20.0,
+            ];
+            let back = x.unmoved(there, about);
+            assert!((back[0] - point[0]).abs() < 1e-4 && (back[1] - point[1]).abs() < 1e-4);
+        }
+        // The factory's "H" (3, 3, 33 x 20) is at the left end of the moved box.
+        let [rx, ry, rw, rh] = x.moved_rect([3.0, 3.0, 33.0, 20.0], about);
+        assert!((rx - (37.5 + (3.0 - 37.5) * 2.0 + 100.0)).abs() < 1e-4);
+        assert!((ry - (13.0 + (3.0 - 13.0) * 1.5 - 20.0)).abs() < 1e-4);
+        assert_eq!([rw, rh], [66.0, 30.0]);
+        // Whole and unmoved: the point is the point.
+        let same = MenuXform::IDENTITY;
+        assert_eq!(same.unmoved([5.0, 6.0], about), [5.0, 6.0]);
+    }
+
     #[test]
     fn the_zoom_and_waypoint_buttons_show_with_their_mods_and_join_old_layouts() {
         let mut touch = TouchControls::default();
@@ -4454,7 +5072,7 @@ mod tests {
         for voice in [false, true] {
             touch.voice_in_app = voice;
             let listed = touch.palette();
-            assert_eq!(listed.len(), if voice { 21 } else { 18 });
+            assert_eq!(listed.len(), if voice { 22 } else { 19 });
             let places: Vec<_> = (0..listed.len()).map(editor::palette_rect).collect();
             for (i, a) in places.iter().enumerate() {
                 assert!(
@@ -4573,5 +5191,16 @@ mod tests {
             moved.layouts[2][Control::Zoom as usize].center,
             [0.0225, 0.135]
         );
+    }
+    #[test]
+    fn the_sprint_button_lights_while_the_player_sprints() {
+        let mut t = TouchControls::default();
+        assert!(!t.sprint_lit(Control::Sprint));
+        t.sprinting = true;
+        assert!(t.sprint_lit(Control::Sprint));
+        assert!(!t.sprint_lit(Control::Sneak));
+        // Over an inventory the buttons are its Shift, not the player's.
+        t.in_inventory = true;
+        assert!(!t.sprint_lit(Control::Sprint));
     }
 }

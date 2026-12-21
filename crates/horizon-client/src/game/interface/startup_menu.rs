@@ -16,6 +16,10 @@ pub(super) struct StartupMenu {
     options: OptionsUi,
     /// The options screen is up (also the setup's Settings, game/setup.rs).
     pub(super) options_open: bool,
+    /// iOS: the window's keyboard is up for a text box of the options (the game's own screens ask
+    /// for it in `touch`).
+    #[cfg(target_os = "ios")]
+    keyboard: bool,
     /// The credits from Credits & Attribution, and their last frame.
     win: Option<(horizon_client::win_screen::WinScreen, Instant)>,
     /// The touch layout editor from Controls' Touch Controls, and the layout it edits (saved in
@@ -702,7 +706,7 @@ impl Loading {
                                 packs::mark_loading(&[]);
                             }
                         }
-                        self.loaded = Some(result);
+                        horizon_client::startup_clock::milestone("the resources are loaded");                        self.loaded = Some(result);
                         self.delivered = true;
                         break;
                     }
@@ -789,10 +793,14 @@ impl Loading {
         );
     }
 
+    /// The size the menu is drawn at: the renderer's, else the boot renderer's (what the title is
+    /// drawn on while the world's renderer is not made yet), else the default window's.
     fn menu_size(&self) -> [u32; 2] {
         self.renderer
             .as_ref()
-            .map_or([1280, 720], |r| [r.config.width, r.config.height])
+            .map(|r| [r.config.width, r.config.height])
+            .or_else(|| self.boot_renderer.as_ref().map(|b| b.size()))
+            .unwrap_or([1280, 720])
     }
 
     fn save_menu_address(&mut self) {
@@ -1054,6 +1062,7 @@ impl Loading {
                 Event::NativeSettings(_)
                 | Event::NativeSetting(..)
                 | Event::HudEditor
+                | Event::RaisedPlace
                 | Event::OpenCatalog(_)
                 | Event::NativeGame(_) => {}
                 // Saved by `Changed`; the game reads the native mods' set as it starts.
@@ -1669,14 +1678,13 @@ impl Loading {
                 self.update_menu_cursor();
                 if self.menu.options_open && self.menu.dragging {
                     self.menu_options_click(true, false);
-                } else if let Some(title) = &mut self.menu.title {
-                    let size = self
-                        .renderer
-                        .as_ref()
-                        .map_or([1280, 720], |r| [r.config.width, r.config.height]);
-                    let b = HudBatch::new(size, self.settings.gui_scale_inputs());
-                    title.drag(self.menu.cursor, (b.width, b.height));
-                    title.drag_field(&self.gui.as_ref().unwrap().atlas, self.menu.cursor.0);
+                } else {
+                    // The size the title is drawn at (the boot renderer's, while it is).
+                    let b = HudBatch::new(self.menu_size(), self.settings.gui_scale_inputs());
+                    if let Some(title) = &mut self.menu.title {
+                        title.drag(self.menu.cursor, (b.width, b.height));
+                        title.drag_field(&self.gui.as_ref().unwrap().atlas, self.menu.cursor.0);
+                    }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if self.menu.options_open => {
@@ -1816,6 +1824,16 @@ impl Loading {
                             event.text.as_deref(),
                         );
                         self.menu_option_events(events);
+                    } else if !handled
+                        && matches!(event.physical_key, PhysicalKey::Unidentified(_))
+                        && self.menu.options.typing()
+                        && let Some(text) = event.text.as_deref()
+                    {
+                        // An iPhone's keyboard: its characters come with no key code.
+                        let typed: String = text.chars().filter(|c| !c.is_control()).collect();
+                        if !typed.is_empty() {
+                            self.menu.options.type_text(atlas, &typed);
+                        }
                     }
                 } else {
                     let batch = HudBatch::new(self.menu_size(), self.settings.gui_scale_inputs());
@@ -1829,6 +1847,17 @@ impl Loading {
     }
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
+        // iOS: the window's keyboard while a box of the options has the focus.
+        #[cfg(target_os = "ios")]
+        {
+            let typing = self.menu.options_open && self.menu.options.typing();
+            if typing != self.menu.keyboard
+                && let Some(window) = &self.window
+            {
+                window.set_ime_allowed(typing);
+                self.menu.keyboard = typing;
+            }
+        }
         self.menu.options.diagnostics_status = super::diagnostics::status();
         if let Some(r) = &self.renderer {
             self.menu
@@ -1886,6 +1915,17 @@ impl Loading {
                 .renderer
                 .as_ref()
                 .map_or(Default::default(), |r| r.output());
+            // The phone's keyboard covers the screen's lower part: Raised's name window rises.
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            {
+                let up = self.menu.options.typing() && batch.scale > 0.0;
+                let covered = if up {
+                    crate::android::ime_height() as f32 / batch.scale
+                } else {
+                    0.0
+                };
+                self.menu.options.set_keyboard_lift(covered);
+            }
             self.menu
                 .options
                 .draw_background(&self.settings, output, batch, &gui.atlas);
@@ -2045,6 +2085,7 @@ mod tests {
             shown: false,
             ui_at: None,
             title_drawn: false,
+            early: Default::default(),
             menu: StartupMenu::default(),
             error: None,
             failure: None,
@@ -2320,6 +2361,73 @@ mod tests {
         loading.title_drawn = false;
         loading.ui_at = Instant::now().checked_sub(Duration::from_secs(2));
         assert!(loading.ready_for_handoff());
+    }
+
+    #[test]
+    fn the_title_is_drawn_early_once_its_files_are_in_with_its_marker_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(early_title::MARKER);
+        let (_send, receiver) = std::sync::mpsc::channel();
+        let mut loading = loading(receiver);
+        // A platform that keeps its console draws no early title, whatever it has loaded.
+        loading.gui = Some(gui(dir.path()));
+        assert!(!loading.early_title());
+        loading.guard_early_title();
+        assert!(!marker.exists());
+        loading.gui = None;
+
+        loading.early = early_title::EarlyTitle::start(marker.clone(), true);
+        assert!(
+            !loading.early_title(),
+            "the boot screen shows until the menu files are in"
+        );
+        loading.guard_early_title();
+        assert!(!marker.exists(), "no title, no marker");
+        loading.gui = Some(gui(dir.path()));
+        assert!(loading.early_title());
+        // The marker is down before the title's first frame, and stays while frames follow.
+        loading.guard_early_title();
+        assert!(marker.exists());
+        loading.guard_early_title();
+        assert!(marker.exists());
+        // A failure's screen, or a window in the background, is not the title: the marker goes,
+        // and the title brings it back.
+        loading.failure = Some("a failure".into());
+        loading.guard_early_title();
+        assert!(!marker.exists());
+        loading.failure = None;
+        loading.guard_early_title();
+        assert!(marker.exists());
+        loading.suspended = true;
+        loading.guard_early_title();
+        assert!(!marker.exists());
+        loading.suspended = false;
+        loading.guard_early_title();
+        assert!(marker.exists());
+        // The handoff took the game up: the marker goes and the title is not drawn early again.
+        loading.early.handed_over();
+        assert!(!marker.exists());
+        assert!(!loading.early_title());
+    }
+
+    #[test]
+    fn a_start_after_one_that_ended_in_the_early_title_keeps_its_console_until_the_game_is_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(early_title::MARKER);
+        std::fs::write(&marker, "left behind").unwrap();
+        let (_send, receiver) = std::sync::mpsc::channel();
+        let mut loading = loading(receiver);
+        loading.early = early_title::EarlyTitle::start(marker.clone(), true);
+        loading.gui = Some(gui(dir.path()));
+        assert!(
+            !loading.early_title(),
+            "the last start's marker is still there"
+        );
+        loading.guard_early_title();
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "left behind");
+        loading.early.handed_over();
+        assert!(!marker.exists(), "the game is up: the next start is free");
+        assert!(early_title::EarlyTitle::start(marker, true).allowed());
     }
 
     #[test]

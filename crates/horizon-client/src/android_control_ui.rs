@@ -26,6 +26,9 @@ pub struct TouchUi {
     /// GUI-space offset below the title screen account button; zero in game.
     pub utility_offset_y: f32,
     pub hub_visible: bool,
+    /// Horizon PE: where the player put the "H" and "..." buttons (`Control::MenuButtons`), set
+    /// each frame by the game: what they draw and touch is carried by it.
+    pub menu_xform: crate::android_controls::MenuXform,
     /// Horizon PE: a hotbar slot's width as it is drawn now, in millimetres, for the Buttons
     /// tab's "Hotbar Size" (0: the game's own size). None where no hotbar is drawn (the title).
     pub hotbar_slot_mm: Option<f32>,
@@ -124,6 +127,7 @@ impl Default for TouchUi {
         Self {
             utility_offset_y: 0.,
             hub_visible: true,
+            menu_xform: Default::default(),
             pause_in_background: true,
             expanded: false,
             floating_menu: false,
@@ -1195,6 +1199,13 @@ impl TouchUi {
             Gesture::None
         }
     }
+    /// Horizon PE: where the "H" and "..." buttons stand at the factory, side by side at the top
+    /// left (x, y, width, height in GUI pixels of the area they are drawn in); the "..." alone where
+    /// the hub's own button is off.
+    pub fn legacy_cluster(&self) -> [f32; 4] {
+        let width = if self.hub_visible { 69.0 } else { 33.0 };
+        [3.0, 3.0 + self.utility_offset_y, width, 20.0]
+    }
     pub fn action(&self, w: f32, h: f32, p: [f32; 2], menu: bool) -> Option<Action> {
         let right = w - if self.virtual_mouse_available {
             115.
@@ -1236,6 +1247,18 @@ impl TouchUi {
                 return Some(Action::Key(KeyCode::Escape));
             }
         }
+        // Horizon PE: the "..." button and what it opens are where the player put them
+        // (`MenuXform`): a touch is asked of them as of where they were drawn first, and none is
+        // in play when they are not shown there.
+        let p = if self.goy_mode {
+            p
+        } else {
+            if !menu && !self.menu_xform.shown {
+                return None;
+            }
+            let [cx, cy, cw, ch] = self.legacy_cluster();
+            self.menu_xform.unmoved(p, [cx + cw / 2.0, cy + ch / 2.0])
+        };
         let p = [
             p[0] + if self.hub_visible { 0. } else { 36. },
             p[1] - self.utility_offset_y,
@@ -1315,6 +1338,19 @@ impl TouchUi {
                 b.fill(a, x, y, w, h, rgba(245, 245, 245, bar));
             }
         }
+        // Horizon PE: from here, the "..." button and what it opens, carried to where the player
+        // put them (`MenuXform`).
+        if !menu && !self.menu_xform.shown {
+            return;
+        }
+        let start = b.vertices.len();
+        self.draw_utility(b, a);
+        let [cx, cy, cw, ch] = self.legacy_cluster();
+        self.menu_xform
+            .apply(b, start, [cx + cw / 2.0, cy + ch / 2.0]);
+    }
+    /// The "..." button and, opened, the keys under it, where the factory has them.
+    fn draw_utility(&self, b: &mut HudBatch, a: &HudAtlas) {
         if !self.expanded {
             if !self.goy_mode && crate::android_controls::current_hud_opacity_scale() > 0.01 {
                 button(
@@ -2011,7 +2047,7 @@ pub fn draw_goy_hud(
                 || (!custom.third_key.is_empty() && tok == custom.third_key)
         });
         let is_vmouse_on = custom.key == "mouse.virtual.toggle" && virtual_mouse;
-        let held = is_active_token && !p.toggleable;
+        let held = (is_active_token && !p.toggleable) || tc.once_pressed_custom(i);
         let toggled = (is_active_token && p.toggleable) || is_vmouse_on;
 
         let raw_fill = if held {
@@ -2169,12 +2205,18 @@ impl TouchUi {
                 bh,
             )
         } else {
-            (
-                3.0 * gui_unit,
-                (3.0 + self.utility_offset_y) * gui_unit,
-                33.0 * gui_unit,
-                20.0 * gui_unit,
-            )
+            // Horizon PE: where the player put the "H" (`MenuXform`), or nowhere while the buttons
+            // are not shown (the hub open still has its button to close it by).
+            let [cx, cy, cw, ch] = self.legacy_cluster();
+            let [x, y, w, h] = self.menu_xform.moved_rect(
+                [3.0, 3.0 + self.utility_offset_y, 33.0, 20.0],
+                [cx + cw / 2.0, cy + ch / 2.0],
+            );
+            if self.menu_xform.shown || self.floating_menu {
+                (x * gui_unit, y * gui_unit, w * gui_unit, h * gui_unit)
+            } else {
+                (-1.0e4, -1.0e4, 0.0, 0.0)
+            }
         };
         let btn_rect = [btn_x, btn_y, btn_w, btn_h];
 
@@ -3218,8 +3260,9 @@ impl TouchUi {
             hud_scale.clamp(0.0, 1.0)
         };
 
-        if bubble_alpha > 0.001 {
+        if bubble_alpha > 0.001 && (self.floating_menu || self.menu_xform.shown) {
             let gui_unit = ui.batch.scale / ui.density;
+            let bubble_start = ui.batch.vertices.len();
             let (bx, by, bw, bh) = if settings.control_style == ControlStyle::Mcpe {
                 (
                     3.0 * gui_unit,
@@ -3294,6 +3337,12 @@ impl TouchUi {
                         bubble_alpha,
                     ),
                 );
+            }
+            // Horizon PE: the "H" where the player put it (`MenuXform`).
+            if settings.control_style == ControlStyle::Mcpe {
+                let [cx, cy, cw, ch] = self.legacy_cluster();
+                self.menu_xform
+                    .apply(&mut *ui.batch, bubble_start, [cx + cw / 2.0, cy + ch / 2.0]);
             }
         }
 
@@ -4810,7 +4859,9 @@ fn hud_editor_lists(
     if tc.settings.control_style == ControlStyle::GoyControl && c != Control::Move {
         return false;
     }
-    tc.in_app(c) && (tc.visible(c) || ed.show_hidden)
+    // Horizon PE: the menu buttons are listed whenever the editor is (they are no control of a
+    // play: `visible` says so while the editor's touch handler holds the editor out of `tc`).
+    tc.in_app(c) && (tc.visible(c) || ed.show_hidden || c == Control::MenuButtons)
 }
 
 fn push_undo_snapshot(
@@ -6776,15 +6827,7 @@ pub fn draw_hud_editor(
                             p.passthrough,
                             false,
                         ),
-                        (
-                            if p.toggleable {
-                                "Nhấn để bật/tắt"
-                            } else {
-                                "Nhấn giữ"
-                            },
-                            p.toggleable,
-                            false,
-                        ),
+                        (p.press_mode().label(), p.toggleable || p.is_single(), false),
                         (
                             if p.swipeable {
                                 "Vuốt: Bật"
@@ -7552,11 +7595,18 @@ pub fn touch_hud_editor(
                         } else if let Some(c) = ed.selected {
                             let slot = tc.settings.slot(c);
                             let pl = &mut tc.settings.layouts[mode_idx][slot];
+                            let before = pl.center;
                             let [_, _, rw, rh] = pl.rect(aspect);
                             pl.center = [
                                 center[0].clamp(rw * 0.5, (1.0 - rw * 0.5).max(rw * 0.5)),
                                 center[1].clamp(rh * 0.5, (1.0 - rh * 0.5).max(rh * 0.5)),
                             ];
+                            // Horizon PE: the button in the D-pad's middle goes with the D-pad.
+                            if c == Control::Move
+                                && tc.settings.mode == crate::android_controls::Mode::Dpad
+                            {
+                                tc.settings.follow_dpad(before);
+                            }
                         }
                         if ended {
                             ed.active_drag = None;
@@ -8492,9 +8542,7 @@ pub fn touch_hud_editor(
                                 0 => mutate_placement(tc, &ed, &|pl| {
                                     pl.passthrough = !pl.passthrough
                                 }),
-                                1 => {
-                                    mutate_placement(tc, &ed, &|pl| pl.toggleable = !pl.toggleable)
-                                }
+                                1 => mutate_placement(tc, &ed, &|pl| pl.cycle_press_mode()),
                                 2 => mutate_placement(tc, &ed, &|pl| pl.swipeable = !pl.swipeable),
                                 _ => {
                                     if let Some(idx) = ed.selected_custom {
@@ -8707,8 +8755,15 @@ pub fn touch_hud_editor(
                         }
                         3 => {
                             // + Add Button (supported in BOTH MCPE and GoyControl modes!)
-                            if tc.settings.custom_buttons.len() < 192 {
-                                push_undo_snapshot(&mut ed, &tc.settings);
+                            if tc.settings.custom_buttons.len()
+                                >= crate::android_controls::layout::MAX_CUSTOM_BUTTONS
+                            {
+                                ed.status_msg = Some(format!(
+                                    "Button limit reached ({}).",
+                                    crate::android_controls::layout::MAX_CUSTOM_BUTTONS
+                                ));
+                                tc.clicked = true;
+                            } else {                                push_undo_snapshot(&mut ed, &tc.settings);
                                 let idx = tc.settings.custom_buttons.len();
                                 let is_goy = tc.settings.control_style == ControlStyle::GoyControl;
                                 let mut nb = CustomButton::new("key.mouse.left".into(), idx);
@@ -9070,6 +9125,41 @@ mod tests {
         assert!(r[0] >= dx + HUB_TITLE_END && r[0] < dx + HUB_LINE_END);
         // The narrowest (352): none.
         assert!(hub_launcher_button(dx, 20.0, 352.0).is_none());
+    }
+
+    /// Horizon PE: the "..." button, moved by the player in the editor (`MenuXform`), is hit where
+    /// it is drawn now and no longer where the factory had it; hidden in play it is hit nowhere,
+    /// and on a screen it is hit as the player set them to show there.
+    #[test]
+    fn the_more_button_is_hit_where_the_player_put_it() {
+        let mut ui = TouchUi::default();
+        let (w, h) = (640.0, 288.0);
+        // The factory's: 39 to 72 across, 3 to 23 down.
+        assert!(matches!(
+            ui.action(w, h, [50.0, 10.0], false),
+            Some(Action::More)
+        ));
+        ui.menu_xform = crate::android_controls::MenuXform {
+            shift: [100.0, 50.0],
+            ..Default::default()
+        };
+        assert!(matches!(
+            ui.action(w, h, [150.0, 60.0], false),
+            Some(Action::More)
+        ));
+        assert!(ui.action(w, h, [50.0, 10.0], false).is_none());
+        // Not shown in play: none there; on a screen: there.
+        ui.menu_xform.shown = false;
+        assert!(ui.action(w, h, [150.0, 60.0], false).is_none());
+        assert!(matches!(
+            ui.action(w, h, [150.0, 60.0], true),
+            Some(Action::More)
+        ));
+        // Its factory place and the cluster the game tells the controls of.
+        ui.utility_offset_y = 24.0;
+        assert_eq!(ui.legacy_cluster(), [3.0, 27.0, 69.0, 20.0]);
+        ui.hub_visible = false;
+        assert_eq!(ui.legacy_cluster(), [3.0, 27.0, 33.0, 20.0]);
     }
 
     /// The hub's "..." and its "H" button drawn between a camera cutout's strips (as
