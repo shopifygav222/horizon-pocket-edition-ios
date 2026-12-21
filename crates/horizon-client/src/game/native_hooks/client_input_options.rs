@@ -5,7 +5,9 @@ use super::*;
 #[allow(dead_code)]
 impl Game<'_> {
     pub(in crate::game) fn set_local_player_velocity(&mut self, velocity: [f64; 3]) -> bool {
-        let Some(player) = self.player.as_mut() else { return false };
+        let Some(player) = self.player.as_mut() else {
+            return false;
+        };
         if !velocity.iter().all(|v| v.is_finite() && v.abs() <= 10.0) {
             return false;
         }

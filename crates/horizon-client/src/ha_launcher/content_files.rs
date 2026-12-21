@@ -289,7 +289,9 @@ mod tests {
 pub fn animation_resources(source: &Path, output: &Path) -> crate::ha_launcher::client::Result<()> {
     use std::io::Write;
     let mut input = zip::ZipArchive::new(std::fs::File::open(source)?)?;
-    if input.len() > 16384 { return Err("Unexpected animation archive".into()); }
+    if input.len() > 16384 {
+        return Err("Unexpected animation archive".into());
+    }
     let mut out = zip::ZipWriter::new(std::fs::File::create_new(output)?);
     let options = zip::write::SimpleFileOptions::default();
     out.start_file("pack.mcmeta", options)?;
@@ -299,23 +301,31 @@ pub fn animation_resources(source: &Path, output: &Path) -> crate::ha_launcher::
     for i in 0..input.len() {
         let mut entry = input.by_index(i)?;
         let name = entry.name()?.into_owned();
-        if entry.is_dir() || !(name.starts_with("assets/ans/") || name.starts_with("assets/ans_ui/")) {
+        if entry.is_dir()
+            || !(name.starts_with("assets/ans/") || name.starts_with("assets/ans_ui/"))
+        {
             continue;
         }
-        if name.contains(['\\', ':']) || name.split('/').any(|s| matches!(s, "" | "." | ".."))
-            || entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+        if name.contains(['\\', ':'])
+            || name.split('/').any(|s| matches!(s, "" | "." | ".."))
+            || entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000)
+        {
             return Err("Unsafe animation resource".into());
         }
         let size = entry.size();
         total = total.checked_add(size).ok_or("Animation size overflow")?;
-        if total > 128 << 20 { return Err("Animation assets too large".into()); }
+        if total > 128 << 20 {
+            return Err("Animation assets too large".into());
+        }
         settings |= name == "assets/ans/entity/_settings.json";
         out.start_file(name.as_str(), options)?;
         if std::io::copy(&mut (&mut entry).take(size + 1), &mut out)? != size {
             return Err("Animation resource size mismatch".into());
         }
     }
-    if !settings { return Err("Missing animation settings".into()); }
+    if !settings {
+        return Err("Missing animation settings".into());
+    }
     out.finish()?.sync_all()?;
     Ok(())
 }

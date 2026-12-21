@@ -433,7 +433,9 @@ pub fn put_ans_pack() {
     if std::fs::read_to_string(&marker).ok().as_deref() == Some(&stamp) {
         return;
     }
-    let dir = std::env::current_dir().unwrap_or_default().join("resourcepacks");
+    let dir = std::env::current_dir()
+        .unwrap_or_default()
+        .join("resourcepacks");
     match std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(dir.join("AnsAnimation.zip"), &bytes))
         .and_then(|()| std::fs::write(&marker, &stamp))

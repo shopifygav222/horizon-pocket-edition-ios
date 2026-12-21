@@ -1,7 +1,8 @@
 //! The catalog's list without its screen or the network: the pages adding up and the finger.
 use starling_catalog::browser::{Kind, Project, SourceId};
 use starling_catalog::list::{
-    friendly, near_end, rows_shown, shown_part, Feed, Kept, Scroller, Tail, KEPT_FOR, PAGE, SLOP,};
+    friendly, near_end, rows_shown, shown_part, Feed, Kept, Scroller, Tail, KEPT_FOR, PAGE, SLOP,
+};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

@@ -17,7 +17,10 @@ impl Lang {
         let mut lang = Self::default();
         for wanted in ["en_us", locale] {
             // Prefer translations shipped by the pack over Starling's defaults.
-            if wanted.split(['_', '-']).next().is_some_and(|l| l.eq_ignore_ascii_case("vi"))
+            if wanted
+                .split(['_', '-'])
+                .next()
+                .is_some_and(|l| l.eq_ignore_ascii_case("vi"))
                 && pack.name().to_ascii_lowercase().contains("eclipse")
                 && lang.get("option.WATER_INTERACTION").is_some()
             {

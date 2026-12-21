@@ -433,17 +433,25 @@ impl ModList {
                 let mut ids = BTreeSet::new();
                 if let Ok(exe) = std::env::current_exe() {
                     for name in ["native-mods.json", "catalog-mods.json"] {
-                        let Ok(bytes) = fs::read(exe.with_file_name(name)) else { continue };
-                        let Ok(data) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
+                        let Ok(bytes) = fs::read(exe.with_file_name(name)) else {
+                            continue;
+                        };
+                        let Ok(data) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                            continue;
+                        };
                         for entry in data["mods"].as_array().into_iter().flatten() {
-                            if let Some(id) = entry["id"].as_str() { ids.insert(id.to_owned()); }
+                            if let Some(id) = entry["id"].as_str() {
+                                ids.insert(id.to_owned());
+                            }
                         }
                     }
                 }
                 ids
             });
             let mut list = list;
-            for id in ids { list.offer_builtin(id); }
+            for id in ids {
+                list.offer_builtin(id);
+            }
             list
         };
         list
@@ -499,7 +507,10 @@ impl ModList {
     }
     pub fn serialize(&self) -> String {
         let on = self.enabled.iter().map(|id| format!("mod.{id}:true\n"));
-        let off = self.disabled.difference(&self.available_only).map(|id| format!("mod.{id}:false\n"));
+        let off = self
+            .disabled
+            .difference(&self.available_only)
+            .map(|id| format!("mod.{id}:false\n"));
         let keys = self.keys.iter().flat_map(|(id, keys)| {
             keys.iter()
                 .map(move |(name, key)| format!("key.{id}.{name}:{key}\n"))
@@ -575,7 +586,11 @@ impl ModList {
                 "ans_beyond" => Some("punchy"),
                 _ => None,
             };
-            if let Some(other) = other.filter(|id| self.installed.iter().any(|r| r.native.is_some() && !r.dev && r.id == *id)) {
+            if let Some(other) = other.filter(|id| {
+                self.installed
+                    .iter()
+                    .any(|r| r.native.is_some() && !r.dev && r.id == *id)
+            }) {
                 self.enabled.remove(other);
                 self.disabled.insert(other.into());
             }
@@ -844,8 +859,12 @@ mod tests {
         let mut list = ModList::default();
         for id in ["punchy", "ans_beyond", "other"] {
             list.installed.push(Installed {
-                id: id.into(), title: id.into(), description: String::new(),
-                problem: None, dev: false, native: Some(NativePage::default()),
+                id: id.into(),
+                title: id.into(),
+                description: String::new(),
+                problem: None,
+                dev: false,
+                native: Some(NativePage::default()),
             });
         }
         list.turn_on("ans_beyond");

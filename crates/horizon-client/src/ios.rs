@@ -259,10 +259,7 @@ fn import_mod(home: &Path, path: &Path, name: &str) -> Result<&'static str, Stri
             ));
         }
     };
-    crate::ha_launcher::documents::imported(
-        message,
-        crate::ha_launcher::content_files::Kind::Mods,
-    );
+    crate::ha_launcher::documents::imported(message, crate::ha_launcher::content_files::Kind::Mods);
     Ok(message)
 }
 

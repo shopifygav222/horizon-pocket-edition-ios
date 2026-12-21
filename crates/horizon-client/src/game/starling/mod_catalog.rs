@@ -587,8 +587,14 @@ fn draw_page_head(
         // Horizon PE: compiled into the app, with no file here to remove.
         RowState::BuiltIn => {
             let off = card.disabled_built.contains(&project.id);
-            button(ui, rect, if off { "Enable" } else { "Disable" }, off,
-                Act::ToggleEmbedded(project.id.clone()), drawn);
+            button(
+                ui,
+                rect,
+                if off { "Enable" } else { "Disable" },
+                off,
+                Act::ToggleEmbedded(project.id.clone()),
+                drawn,
+            );
         }
         RowState::Install => button(ui, rect, "Install", true, Act::Install(page.index), drawn),
     }
@@ -760,7 +766,8 @@ fn built_in(id: &str) -> bool {
 fn removal_note(native_id: Option<&str>) -> String {
     match native_id {
         Some(id) if built_in(id) => {
-            "Remove from this instance? The built-in mod stays available to install again.".to_owned()
+            "Remove from this instance? The built-in mod stays available to install again."
+                .to_owned()
         }
         _ => "This deletes its file from your game folder. You can install it again from here."
             .to_owned(),
@@ -931,7 +938,9 @@ fn local_items(home: &std::path::Path, shelf: Shelf) -> Vec<Local> {
             }
         }
         for (id, version) in built_in_mods() {
-            if selection.available_only.contains(&id) { continue; }
+            if selection.available_only.contains(&id) {
+                continue;
+            }
             let listed = items
                 .iter()
                 .any(|i| i.native && i.mod_id.as_deref() == Some(id.as_str()));
@@ -1900,7 +1909,10 @@ impl Game<'_> {
         // Synthetic rows have no file. Removing them deactivates the implementation.
         #[cfg(target_os = "ios")]
         if item.file.is_empty() && item.entry.is_none() && item.mod_id.is_some() {
-            if item.native && let Some(id) = item.mod_id.as_deref() && built_in(id) {
+            if item.native
+                && let Some(id) = item.mod_id.as_deref()
+                && built_in(id)
+            {
                 self.settings.mods.uninstall_builtin(id);
                 self.settings.mods.save(&Self::game_dir());
                 self.sync_native_switches();
@@ -2240,7 +2252,10 @@ impl Game<'_> {
                             .chain(horizon_client::mod_builds::older().keys())
                             .filter(|id| id.as_str() != "punchy_pe")
                             .cloned()
-                            .chain(horizon_client::mod_builds::community_native().map(|(id, _)| id.to_owned())),
+                            .chain(
+                                horizon_client::mod_builds::community_native()
+                                    .map(|(id, _)| id.to_owned()),
+                            ),
                     );
                     // And only the content mods without code: one with WebAssembly can't run
                     // in an iPhone app (horizon_client::mod_builds::runnable_content).
@@ -2749,8 +2764,13 @@ impl Game<'_> {
                 if card.built.contains(&id) {
                     let enabled = !self.settings.mods.disabled.contains(&id);
                     self.toggle_local_mod(&Local {
-                        file: String::new(), title: id.clone(), enabled,
-                        about: String::new(), entry: None, mod_id: Some(id), native: true,
+                        file: String::new(),
+                        title: id.clone(),
+                        enabled,
+                        about: String::new(),
+                        entry: None,
+                        mod_id: Some(id),
+                        native: true,
                     });
                     self.refresh_installed();
                 }

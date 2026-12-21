@@ -241,7 +241,8 @@ pub const VI_118: Notes = Notes {
     ],
     fixed: &["Khôi phục các mod cũ trong Catalog."],
     earlier: &[],
-    mods_list: false,};
+    mods_list: false,
+};
 
 const NOTES: &[Notes] = &[
     Notes {

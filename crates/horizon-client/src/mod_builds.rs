@@ -223,23 +223,37 @@ fn community() -> &'static serde_json::Value {
 
 /// Permanent launcher entries, independent of the writable game directory.
 pub fn community_projects() -> &'static [serde_json::Value] {
-    community()["projects"].as_array().map(Vec::as_slice).unwrap_or_default()
+    community()["projects"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
 }
 
 pub fn community_native() -> impl Iterator<Item = (&'static str, &'static str)> {
-    community()["projects"].as_array().into_iter().flatten().filter_map(|p| {
-        if p["kind"] != "native-mod" {
-            return None;
-        }
-        Some((p["id"].as_str()?, p["versions"][0]["version"].as_str()?))
-    })
+    community()["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            if p["kind"] != "native-mod" {
+                return None;
+            }
+            Some((p["id"].as_str()?, p["versions"][0]["version"].as_str()?))
+        })
 }
 
 #[cfg(test)]
 #[test]
 fn shared_phone_catalog_has_unique_mods_and_both_eclipse_formats() {
     let all = horizon_mod_package::index::Index::parse(&phone_catalog()).unwrap();
-    for id in ["eclipse_horizon", "eclipse_fidelity", "eclipse_grass", "ans_beyond", "gui_tween", "shooting_star"] {
+    for id in [
+        "eclipse_horizon",
+        "eclipse_fidelity",
+        "eclipse_grass",
+        "ans_beyond",
+        "gui_tween",
+        "shooting_star",
+    ] {
         assert!(all.projects.iter().any(|p| p.id == id), "{id}");
     }
     assert!(!all.projects.iter().any(|p| p.id == "punchy_pe"));
@@ -252,7 +266,8 @@ pub fn phone_catalog() -> String {
     if let Some(projects) = index["projects"].as_array_mut() {
         projects.extend(local_sdk());
         if let Some(extra) = community()["projects"].as_array() {
-            projects.retain(|p| p["id"] != "punchy_pe" && !extra.iter().any(|q| q["id"] == p["id"]));
+            projects
+                .retain(|p| p["id"] != "punchy_pe" && !extra.iter().any(|q| q["id"] == p["id"]));
             projects.extend(extra.iter().cloned());
         }
     }
@@ -857,8 +872,7 @@ mod tests {
         );
         assert!(built_with.contains_key("voice_chat") && built_with.contains_key("earshot"));
         assert!(
-            built_with.contains_key("freecam_plus")
-                && built_with.contains_key("universal_viewer")
+            built_with.contains_key("freecam_plus") && built_with.contains_key("universal_viewer")
         );
         assert!(!engine.is_empty());
         assert!(built_with.keys().all(|id| names_a_mod(id, "0")));

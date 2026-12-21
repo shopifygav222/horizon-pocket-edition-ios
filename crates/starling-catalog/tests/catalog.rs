@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// release"), on every edition (the owner's iPhone, 1.1.2's tests). Nothing else on that host is.
 #[test]
 fn every_older_mod_file_the_ios_catalog_lists_may_be_downloaded() {
-    use starling_catalog::browser::{FileRef, download};
+    use starling_catalog::browser::{download, FileRef};
     let file = |url: &str, name: &str| FileRef {
         url: url.to_owned(),
         name: name.to_owned(),

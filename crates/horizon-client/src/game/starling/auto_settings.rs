@@ -25,15 +25,64 @@ const ACTION: &str = "horizon_pe.auto.action.";
 fn shortcuts(id: &str) -> &'static [(&'static str, &'static str, &'static str)] {
     match id {
         "ans_beyond" => &[("animations", "Animation studio", "Tuỳ chỉnh hoạt ảnh")],
-        "musica" => &[("lyrics", "Music & lyrics", "Nhạc và lời bài hát"), ("lyrics list", "Playlist", "Danh sách phát"), ("lyrics play", "Play / stop", "Phát / dừng"), ("lyrics next", "Next track", "Bài tiếp theo"), ("lyrics previous", "Previous track", "Bài trước"), ("lyrics toggle", "Show / hide lyrics", "Hiện / ẩn lời bài hát"),
-            ("lyrics sooner", "Lyrics 100 ms earlier", "Lời sớm hơn 100 ms"),
+        "musica" => &[
+            ("lyrics", "Music & lyrics", "Nhạc và lời bài hát"),
+            ("lyrics list", "Playlist", "Danh sách phát"),
+            ("lyrics play", "Play / stop", "Phát / dừng"),
+            ("lyrics next", "Next track", "Bài tiếp theo"),
+            ("lyrics previous", "Previous track", "Bài trước"),
+            (
+                "lyrics toggle",
+                "Show / hide lyrics",
+                "Hiện / ẩn lời bài hát",
+            ),
+            (
+                "lyrics sooner",
+                "Lyrics 100 ms earlier",
+                "Lời sớm hơn 100 ms",
+            ),
             ("lyrics later", "Lyrics 100 ms later", "Lời trễ hơn 100 ms"),
-            ("lyrics pause", "Pause / resume external lyrics", "Tạm dừng / tiếp tục lời nhạc ngoài")],
-        "building_generator" => &[("buildgen", "Building editor", "Thiết kế công trình"), ("buildgen here", "Move preview in front", "Đặt bản xem trước ở phía trước")],
-        "cpm_horizon" => &[("modelmenu", "Gestures", "Cử chỉ"), ("modelnext", "Next model", "Mẫu tiếp theo"), ("modelshow", "Show / hide models", "Hiện / ẩn mô hình")],
-        "voicechat_client" => &[("svc", "Voice & microphone", "Giọng nói và micro"), ("svc mute", "Mute microphone", "Tắt micro")],
-        "gliders" => &[("glide", "Equipped glider: open / fold", "Đeo dù trước · Mở / gập")],
-        "iceandfire_rust" => &[("dragon fire", "Mounted: breath (1 s)", "Cưỡi rồng: phun lửa 1 giây"), ("dragon bite", "Mounted: bite", "Cưỡi rồng: cắn"), ("dragon down", "Mounted: descend (1 s)", "Cưỡi rồng: hạ thấp 1 giây")],
+            (
+                "lyrics pause",
+                "Pause / resume external lyrics",
+                "Tạm dừng / tiếp tục lời nhạc ngoài",
+            ),
+        ],
+        "building_generator" => &[
+            ("buildgen", "Building editor", "Thiết kế công trình"),
+            (
+                "buildgen here",
+                "Move preview in front",
+                "Đặt bản xem trước ở phía trước",
+            ),
+        ],
+        "cpm_horizon" => &[
+            ("modelmenu", "Gestures", "Cử chỉ"),
+            ("modelnext", "Next model", "Mẫu tiếp theo"),
+            ("modelshow", "Show / hide models", "Hiện / ẩn mô hình"),
+        ],
+        "voicechat_client" => &[
+            ("svc", "Voice & microphone", "Giọng nói và micro"),
+            ("svc mute", "Mute microphone", "Tắt micro"),
+        ],
+        "gliders" => &[(
+            "glide",
+            "Equipped glider: open / fold",
+            "Đeo dù trước · Mở / gập",
+        )],
+        "iceandfire_rust" => &[
+            (
+                "dragon fire",
+                "Mounted: breath (1 s)",
+                "Cưỡi rồng: phun lửa 1 giây",
+            ),
+            ("dragon bite", "Mounted: bite", "Cưỡi rồng: cắn"),
+            (
+                "dragon down",
+                "Mounted: descend (1 s)",
+                "Cưỡi rồng: hạ thấp 1 giây",
+            ),
+        ],
         _ => &[],
     }
 }
@@ -513,8 +562,12 @@ fn colour(text: &str) -> Option<u32> {
 /// An entry as a row of the page.
 fn setting_of(file: &str, entry: &Entry) -> Option<NativeSetting> {
     // These are already wired to the native hand controls, not generic text rows.
-    if file == "ans_beyond.txt" && entry.path.len() == 1
-        && matches!(entry.path[0].as_str(), "held_items" | "first_person_items_follow_arm")
+    if file == "ans_beyond.txt"
+        && entry.path.len() == 1
+        && matches!(
+            entry.path[0].as_str(),
+            "held_items" | "first_person_items_follow_arm"
+        )
     {
         return None;
     }
@@ -722,38 +775,66 @@ impl Game<'_> {
             #[cfg(target_os = "ios")]
             if needs_pack {
                 let status = match (vi, self.ans_download.is_some()) {
-                    (true, true) => "Đang tải…", (false, true) => "Downloading…",
-                    (true, false) => "Tải và bật · 38 MB", (false, false) => "Install & enable · 38 MB",
+                    (true, true) => "Đang tải…",
+                    (false, true) => "Downloading…",
+                    (true, false) => "Tải và bật · 38 MB",
+                    (false, false) => "Install & enable · 38 MB",
                 };
-                settings.insert(0, NativeSetting {
-                    key: format!("{ACTION}install_ans"),
-                    label: "Actions & Beyond 1.2.0".into(), tooltip: None,
-                    value: NativeSettingValue::Choice { options: vec![status.into()], index: 0 },
-                });
+                settings.insert(
+                    0,
+                    NativeSetting {
+                        key: format!("{ACTION}install_ans"),
+                        label: "Actions & Beyond 1.2.0".into(),
+                        tooltip: None,
+                        value: NativeSettingValue::Choice {
+                            options: vec![status.into()],
+                            index: 0,
+                        },
+                    },
+                );
                 return;
             }
-            let selected = self.pending_mod_action.as_ref().is_some_and(|(id, cmd)| id == mod_id && cmd == action);
+            let selected = self
+                .pending_mod_action
+                .as_ref()
+                .is_some_and(|(id, cmd)| id == mod_id && cmd == action);
             let status = match (vi, selected) {
                 (true, true) => "Về game để chạy · Nhấn huỷ",
                 (true, false) => "Chọn",
                 (false, true) => "Resume to run · Tap to cancel",
                 (false, false) => "Select",
             };
-            settings.insert(0, NativeSetting {
-                key: format!("{ACTION}{action}"),
-                label: (if vi { vn } else { en }).into(),
-                tooltip: Some((if vi { "Bật mod rồi trở lại thế giới để thực hiện." } else { "Enable the mod and return to play to run this action." }).into()),
-                value: NativeSettingValue::Choice { options: vec![status.into()], index: 0 },
-            });
+            settings.insert(
+                0,
+                NativeSetting {
+                    key: format!("{ACTION}{action}"),
+                    label: (if vi { vn } else { en }).into(),
+                    tooltip: Some(
+                        (if vi {
+                            "Bật mod rồi trở lại thế giới để thực hiện."
+                        } else {
+                            "Enable the mod and return to play to run this action."
+                        })
+                        .into(),
+                    ),
+                    value: NativeSettingValue::Choice {
+                        options: vec![status.into()],
+                        index: 0,
+                    },
+                },
+            );
         }
         let dir = Self::auto_config_dir();
         if mod_id == "kungfukitty" && !dir.is_symlink() {
             use std::io::Write;
             let path = dir.join("kungfukitty-server.toml");
-            if !path.exists() && std::fs::create_dir_all(&dir).is_ok()
+            if !path.exists()
+                && std::fs::create_dir_all(&dir).is_ok()
                 && let Ok(mut file) = std::fs::File::create_new(path)
             {
-                let _ = file.write_all(b"# Protect and assist owner. Off: self-defense only.\nwolfLikeCats = true\n");
+                let _ = file.write_all(
+                    b"# Protect and assist owner. Off: self-defense only.\nwolfLikeCats = true\n",
+                );
             }
         }
         let mut shown = 0;
@@ -823,11 +904,14 @@ impl Game<'_> {
                 if !self.native_on(&id) {
                     self.ui.options.mods_note = Some(if vietnamese() {
                         format!("{id}: Bật mod trước khi sử dụng")
-                    } else { format!("{id}: Enable this mod first") });
+                    } else {
+                        format!("{id}: Enable this mod first")
+                    });
                     return true;
                 }
                 let next = (id, action.to_owned());
-                self.pending_mod_action = (self.pending_mod_action.as_ref() != Some(&next)).then_some(next);
+                self.pending_mod_action =
+                    (self.pending_mod_action.as_ref() != Some(&next)).then_some(next);
             }
             return true;
         }
@@ -992,13 +1076,20 @@ mod tests {
 #[cfg(target_os = "ios")]
 impl Game<'_> {
     fn ans_loaded(&self) -> bool {
-        let src = horizon_client::client_resources::ClientResources::new(self.options.resources.clone());
-        ["assets/ans/entity/_settings.json", "assets/ans/entity/player.json"]
-            .iter().all(|path| src.read(path).is_some_and(|data| !data.is_empty()))
+        let src =
+            horizon_client::client_resources::ClientResources::new(self.options.resources.clone());
+        [
+            "assets/ans/entity/_settings.json",
+            "assets/ans/entity/player.json",
+        ]
+        .iter()
+        .all(|path| src.read(path).is_some_and(|data| !data.is_empty()))
     }
 
     fn install_ans(&mut self) {
-        if self.ans_download.is_some() { return; }
+        if self.ans_download.is_some() {
+            return;
+        }
         let game = Self::game_dir();
         let (tx, rx) = std::sync::mpsc::channel();
         self.ans_download = Some(rx);
@@ -1006,14 +1097,20 @@ impl Game<'_> {
         std::thread::spawn(move || {
             let result = (|| -> Result<String, String> {
                 use crate::ha_launcher::client::content_files::Kind;
-                let project = horizon_client::mod_builds::community_projects().iter()
-                    .find(|p| p["id"] == "ans_animation_resources").ok_or("Missing A&B catalog entry")?;
+                let project = horizon_client::mod_builds::community_projects()
+                    .iter()
+                    .find(|p| p["id"] == "ans_animation_resources")
+                    .ok_or("Missing A&B catalog entry")?;
                 let name = "ans-resources-1.2.0.zip";
                 let path = game.join("resourcepacks").join(name);
                 if path.is_file() && !path.is_symlink() {
-                    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
-                        .map_err(|e| e.to_string())?;
-                    for key in ["assets/ans/entity/_settings.json", "assets/ans/entity/player.json"] {
+                    let mut zip =
+                        zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
+                            .map_err(|e| e.to_string())?;
+                    for key in [
+                        "assets/ans/entity/_settings.json",
+                        "assets/ans/entity/player.json",
+                    ] {
                         zip.by_name(key).map_err(|_| format!("Missing {key}"))?;
                     }
                     return Ok(name.into());
@@ -1025,7 +1122,13 @@ impl Game<'_> {
     }
 
     pub(in crate::game) fn refresh_ans_page(&mut self) {
-        if let Some(i) = self.settings.mods.installed.iter().position(|m| m.id == "ans_beyond") {
+        if let Some(i) = self
+            .settings
+            .mods
+            .installed
+            .iter()
+            .position(|m| m.id == "ans_beyond")
+        {
             self.old_native_settings_refresh(i);
             self.auto_settings_refresh(i);
         }

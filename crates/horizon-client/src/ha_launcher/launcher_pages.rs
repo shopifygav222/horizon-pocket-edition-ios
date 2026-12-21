@@ -5313,23 +5313,73 @@ impl Launcher {
             SettingsCategory::Client => {
                 use crate::ha_launcher::client::ui_theme::ThemePreset;
                 let c = &self.catalog.config;
-                let mut rows = vec![
-                    ("Starling Client", if vi { "Ghi nhớ màu, bố cục, chuyển động và DPI riêng" } else { "Separate colors, layout, motion and scale" },
-                     SettingControl::Toggle(c.client_mode, Action::SwitchClient)),
-                ];
+                let mut rows = vec![(
+                    "Starling Client",
+                    if vi {
+                        "Ghi nhớ màu, bố cục, chuyển động và DPI riêng"
+                    } else {
+                        "Separate colors, layout, motion and scale"
+                    },
+                    SettingControl::Toggle(c.client_mode, Action::SwitchClient),
+                )];
                 if c.client_mode {
                     rows.extend([
-                        (if vi { "Bảng màu" } else { "Palette" }, "Cyber Cyan · Emerald Forest · Sakura Rose",
-                         SettingControl::Button(c.theme.preset.label(), Action::SettingsCat(SettingsCategory::Theme), true)),
-                        (if vi { "Đổi màu nhanh" } else { "Quick color" }, if vi { "Chạm để chuyển bảng màu" } else { "Tap to cycle presets" },
-                         SettingControl::Button("Next ›", Action::SelectThemePreset(match c.theme.preset {
-                             ThemePreset::CyberCyan => ThemePreset::EmeraldForest,
-                             ThemePreset::EmeraldForest => ThemePreset::SakuraRose,
-                             _ => ThemePreset::CyberCyan,
-                         }), false)),
-                        (if vi { "Thanh bên" } else { "Sidebar" }, "Horizon PC", SettingControl::Toggle(c.desktop_shell, Action::DesktopShell)),
-                        (if vi { "Giảm chuyển động" } else { "Reduce motion" }, "Starling Client", SettingControl::Toggle(c.disable_launcher_animations, Action::ToggleLauncherAnimations)),
-                        (if vi { "Tỉ lệ giao diện" } else { "Interface scale" }, "DPI", SettingControl::Button(c.ui_scale_label(), Action::UiScale, false)),
+                        (
+                            if vi { "Bảng màu" } else { "Palette" },
+                            "Cyber Cyan · Emerald Forest · Sakura Rose",
+                            SettingControl::Button(
+                                c.theme.preset.label(),
+                                Action::SettingsCat(SettingsCategory::Theme),
+                                true,
+                            ),
+                        ),
+                        (
+                            if vi {
+                                "Đổi màu nhanh"
+                            } else {
+                                "Quick color"
+                            },
+                            if vi {
+                                "Chạm để chuyển bảng màu"
+                            } else {
+                                "Tap to cycle presets"
+                            },
+                            SettingControl::Button(
+                                "Next ›",
+                                Action::SelectThemePreset(match c.theme.preset {
+                                    ThemePreset::CyberCyan => ThemePreset::EmeraldForest,
+                                    ThemePreset::EmeraldForest => ThemePreset::SakuraRose,
+                                    _ => ThemePreset::CyberCyan,
+                                }),
+                                false,
+                            ),
+                        ),
+                        (
+                            if vi { "Thanh bên" } else { "Sidebar" },
+                            "Horizon PC",
+                            SettingControl::Toggle(c.desktop_shell, Action::DesktopShell),
+                        ),
+                        (
+                            if vi {
+                                "Giảm chuyển động"
+                            } else {
+                                "Reduce motion"
+                            },
+                            "Starling Client",
+                            SettingControl::Toggle(
+                                c.disable_launcher_animations,
+                                Action::ToggleLauncherAnimations,
+                            ),
+                        ),
+                        (
+                            if vi {
+                                "Tỉ lệ giao diện"
+                            } else {
+                                "Interface scale"
+                            },
+                            "DPI",
+                            SettingControl::Button(c.ui_scale_label(), Action::UiScale, false),
+                        ),
                     ]);
                 }
                 #[cfg(target_os = "ios")]
@@ -5337,39 +5387,94 @@ impl Launcher {
                     use crate::ha_launcher::client::content_files::Kind as Pack;
                     let install = if vi { "Cài đặt" } else { "Install" };
                     let remove = if vi { "Xoá" } else { "Remove" };
-                    let next = if vi { "Áp dụng khi vào game lần tới" } else { "Applies on next game launch" };
+                    let next = if vi {
+                        "Áp dụng khi vào game lần tới"
+                    } else {
+                        "Applies on next game launch"
+                    };
                     // Iterate the embedded feed, not the files. Uninstalling never hides a card.
                     for project in horizon_client::mod_builds::community_projects() {
                         let (Some(id), Some(title), Some(file)) = (
-                            project["id"].as_str(), project["name"].as_str(),
+                            project["id"].as_str(),
+                            project["name"].as_str(),
                             project["versions"][0]["file"]["name"].as_str(),
-                        ) else { continue };
+                        ) else {
+                            continue;
+                        };
                         let (kind, details) = match project["kind"].as_str() {
                             Some("shader") => (Pack::Shaders, "Horizon · WGSL"),
                             Some("shaderpack") => (Pack::Shaders, "GLSL · Experimental / iOS"),
                             Some("resourcepack") => (Pack::Packs, "Resource pack"),
                             _ => continue,
                         };
-                        if let Some((index, item)) = self.catalog.local.iter().enumerate()
-                            .find(|(_, item)| item.kind == kind && item.file == file) {
-                            rows.push((title, next, SettingControl::Toggle(item.enabled, Action::ToggleLocal(index))));
-                            rows.push((title, details, SettingControl::Button(remove, Action::DeleteLocal(index), false)));
+                        if let Some((index, item)) = self
+                            .catalog
+                            .local
+                            .iter()
+                            .enumerate()
+                            .find(|(_, item)| item.kind == kind && item.file == file)
+                        {
+                            rows.push((
+                                title,
+                                next,
+                                SettingControl::Toggle(item.enabled, Action::ToggleLocal(index)),
+                            ));
+                            rows.push((
+                                title,
+                                details,
+                                SettingControl::Button(remove, Action::DeleteLocal(index), false),
+                            ));
                         } else {
-                            rows.push((title, details, SettingControl::Button(install, Action::InstallCommunityPack(id), true)));
+                            rows.push((
+                                title,
+                                details,
+                                SettingControl::Button(
+                                    install,
+                                    Action::InstallCommunityPack(id),
+                                    true,
+                                ),
+                            ));
                         }
                     }
                     // Native code stays in the IPA. The persisted mod list controls activation.
                     for (id, version) in crate::ha_launcher::portable::bundled() {
-                        let title = horizon_client::mod_builds::community_projects().iter()
+                        let title = horizon_client::mod_builds::community_projects()
+                            .iter()
                             .find(|p| p["id"].as_str() == Some(id.as_str()))
-                            .and_then(|p| p["name"].as_str()).unwrap_or(id.as_str());
+                            .and_then(|p| p["name"].as_str())
+                            .unwrap_or(id.as_str());
                         if self.catalog.available_only.contains(id) {
-                            rows.push((title, version.as_str(), SettingControl::Button(install, Action::ToggleBundled(id.as_str()), true)));
-                        } else if let Some((index, item)) = self.catalog.local.iter().enumerate()
-                            .find(|(_, item)| item.kind == Pack::Mods && item.mod_id == *id) {
-                            rows.push((title, version.as_str(), SettingControl::Toggle(item.enabled, Action::ToggleLocal(index))));
+                            rows.push((
+                                title,
+                                version.as_str(),
+                                SettingControl::Button(
+                                    install,
+                                    Action::ToggleBundled(id.as_str()),
+                                    true,
+                                ),
+                            ));
+                        } else if let Some((index, item)) = self
+                            .catalog
+                            .local
+                            .iter()
+                            .enumerate()
+                            .find(|(_, item)| item.kind == Pack::Mods && item.mod_id == *id)
+                        {
+                            rows.push((
+                                title,
+                                version.as_str(),
+                                SettingControl::Toggle(item.enabled, Action::ToggleLocal(index)),
+                            ));
                             if item.file.starts_with("builtin:") {
-                                rows.push((title, next, SettingControl::Button(remove, Action::DeleteLocal(index), false)));
+                                rows.push((
+                                    title,
+                                    next,
+                                    SettingControl::Button(
+                                        remove,
+                                        Action::DeleteLocal(index),
+                                        false,
+                                    ),
+                                ));
                             }
                         }
                     }
@@ -7312,7 +7417,9 @@ impl Launcher {
                 }
             }
             #[cfg(target_os = "ios")]
-            Some(Action::InstallCommunityPack(id)) => self.catalog.install_community_pack(&self.home, id),
+            Some(Action::InstallCommunityPack(id)) => {
+                self.catalog.install_community_pack(&self.home, id)
+            }
             Some(Action::SwitchClient) => {
                 use crate::ha_launcher::client::ui_theme::{motion, set_active_theme};
                 let mut next = self.catalog.config.clone();
