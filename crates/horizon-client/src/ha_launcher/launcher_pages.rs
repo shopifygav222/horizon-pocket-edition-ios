@@ -6714,6 +6714,7 @@ impl Launcher {
 
                 #[cfg(target_os = "ios")]
                 let (scale_label, target_label): (String, String);
+                #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
                 let mut rows = vec![
                     (
                         "PERFORMANCE PROFILES & GPU PIPELINE",

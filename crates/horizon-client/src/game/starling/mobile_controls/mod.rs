@@ -1696,18 +1696,23 @@ impl Game<'_> {
                     return;
                 }
                 let notch = if wheel > 0.0 { 1 } else { -1 };
-                if self.hotbar_takes_wheel()
-                    && (self.native_wheel_event(wheel as f32)
-                        || self.hotbar_scroll_canceled([0.0, wheel], [0, notch]))
-                {
-                    return;
+                if self.hotbar_takes_wheel() {
+                    if self.native_wheel_event(wheel as f32)
+                        || self.hotbar_scroll_canceled([0.0, wheel], [0, notch])
+                    {
+                        return;
+                    }
+                    let next = horizon_client::mouse::ScrollWheelHandler::next_selection(
+                        wheel,
+                        self.selected as i32,
+                        9,
+                    );
+                    self.selected = next as usize;
+                } else {
+                    // Upstream 1.1.5: with a screen open the wheel scrolls it, one
+                    // step at the pointer — the wheel buttons' menus.
+                    self.android_screen_wheel(wheel as f32);
                 }
-                let next = horizon_client::mouse::ScrollWheelHandler::next_selection(
-                    wheel,
-                    self.selected as i32,
-                    9,
-                );
-                self.selected = next as usize;
             }
             return;
         }
