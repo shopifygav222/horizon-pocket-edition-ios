@@ -358,8 +358,11 @@ impl Game<'_> {
         }
         horizon_threads::release_free_memory();
         let shed = if cfg!(target_os = "ios")
-            && jetsam::limit_small_view(&mut self.settings, system_stats::device_ram(), Some(headroom))
-        {
+            && jetsam::limit_small_view(
+                &mut self.settings,
+                system_stats::device_ram(),
+                Some(headroom),
+            ) {
             Some("limited view, simulation and resolution".to_owned())
         } else {
             jetsam::shed_step(&mut self.settings)

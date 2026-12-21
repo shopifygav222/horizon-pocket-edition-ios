@@ -390,7 +390,7 @@ impl Extras {
         text.push_str(&format!(
             "{JAVA_CREATIVE_KEY}:{}\n",
             bool_text(self.java_creative_inventory)
-));
+        ));
         self.pvp.serialize(&mut text);
         text
     }

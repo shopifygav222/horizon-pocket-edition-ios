@@ -4655,23 +4655,29 @@ impl Game<'_> {
         // picks: the attribute carries creative's and a server's modifiers.
         self.entity_reach = self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0);
         self.block_reach = self.interaction_range("minecraft:block_interaction_range", 4.5, 5.0);
-        if self.pending_mod_action.is_some() && self.playing() && self.player.is_some()
-            && self.lan_acting.is_none() && !self.mod_screen_blocked()
+        if self.pending_mod_action.is_some()
+            && self.playing()
+            && self.player.is_some()
+            && self.lan_acting.is_none()
+            && !self.mod_screen_blocked()
             && let Some((id, action)) = self.pending_mod_action.take()
         {
             // Never forward an unhandled shortcut to chat or the server.
-            let handled = self.native_on(&id) && if id == "ans_beyond" {
-                self.native_mod_screen_open(&id)
-            } else {
-                self.client_mod_command(&action)
-            };
+            let handled = self.native_on(&id)
+                && if id == "ans_beyond" {
+                    self.native_mod_screen_open(&id)
+                } else {
+                    self.client_mod_command(&action)
+                };
             if !handled {
                 let reason = if horizon_client::lang::code().starts_with("vi") {
                     "Mod đã tắt hoặc không nhận thao tác"
                 } else {
                     "Mod disabled or action not handled"
                 };
-                self.chat_line(horizon_client::text::Text::literal(format!("[{id}] {reason}: {action}")));
+                self.chat_line(horizon_client::text::Text::literal(format!(
+                    "[{id}] {reason}: {action}"
+                )));
             }
         }
         self.tick_debug_keys()?;
@@ -11899,7 +11905,9 @@ pub(crate) fn run_with(
     // later turns off stays off, and a pack they deleted comes back only with an update that
     // carries a new one (and a new marker-less first start).
     #[cfg(target_os = "ios")]
-    if !horizon_client::logging::private_home().join(".ans-selected").exists()
+    if !horizon_client::logging::private_home()
+        .join(".ans-selected")
+        .exists()
         && !early_settings
             .resource_packs
             .iter()

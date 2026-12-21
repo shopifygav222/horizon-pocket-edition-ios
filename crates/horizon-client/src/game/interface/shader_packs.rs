@@ -285,12 +285,19 @@ impl AutoProfile {
 }
 
 fn eclipse_wave_defaults(name: &str) -> &'static [(&'static str, &'static str)] {
-    if !name.to_ascii_lowercase().starts_with("eclipse-horizon-fidelity-") {
+    if !name
+        .to_ascii_lowercase()
+        .starts_with("eclipse-horizon-fidelity-")
+    {
         return &[];
     }
     // Full interaction, but a local low-resolution simulation at 30 Hz on phones.
-    &[("WATER_INTERACTION", "2"), ("WATER_SIM_DISTANCE", "2"),
-      ("WATER_SIM_SCALE", "0"), ("WATER_SIM_FRAMERATE", "30")]
+    &[
+        ("WATER_INTERACTION", "2"),
+        ("WATER_SIM_DISTANCE", "2"),
+        ("WATER_SIM_SCALE", "0"),
+        ("WATER_SIM_FRAMERATE", "30"),
+    ]
 }
 
 /// The pack's option values: the chosen `profile` (`LOW`), then what the player chose on the
@@ -334,7 +341,10 @@ fn picked_values(
         // Only use values declared by this pack. Manual overrides are applied below.
         if cfg!(target_os = "ios") {
             for &(key, value) in eclipse_wave_defaults(name) {
-                if options.get(key).is_some_and(|o| o.values.iter().any(|v| v == value)) {
+                if options
+                    .get(key)
+                    .is_some_and(|o| o.values.iter().any(|v| v == value))
+                {
                     values.set(key, value);
                 }
             }
@@ -524,7 +534,9 @@ impl Game<'_> {
             || horizon_shader_api::package::is_pack(&path);
         // tick_native_shader_pack requests maps only after a successful material pipeline.
         if !(cfg!(target_os = "ios") && is_native)
-            && !horizon_client::sprites::labpbr_maps() && !compact_materials(&self.settings) {
+            && !horizon_client::sprites::labpbr_maps()
+            && !compact_materials(&self.settings)
+        {
             horizon_client::sprites::set_labpbr_maps(true);
             self.reload_packs();
             return PackInputs::default();

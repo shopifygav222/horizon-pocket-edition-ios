@@ -2329,7 +2329,11 @@ impl Streaming {
         nearest_first(&mut candidates, room);
         // Candidates are columns, but each section holds a separate mesh job.
         // On iOS charge every job, not just the first one in each column.
-        let mut remaining = if cfg!(target_os = "ios") { room } else { usize::MAX };
+        let mut remaining = if cfg!(target_os = "ios") {
+            room
+        } else {
+            usize::MAX
+        };
         for (_, x, z, sections) in candidates.drain(..) {
             if remaining == 0 {
                 break;

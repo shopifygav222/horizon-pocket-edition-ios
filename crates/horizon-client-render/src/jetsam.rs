@@ -50,7 +50,11 @@ pub fn limit_small_view(s: &mut Settings, ram: Option<u64>, room: Option<u64>) -
     let simulation = s.simulation_distance.min(4);
     let scale = s.horizon.resolution_scale.min(65);
     if (view, simulation, scale)
-        == (s.render_distance, s.simulation_distance, s.horizon.resolution_scale)
+        == (
+            s.render_distance,
+            s.simulation_distance,
+            s.horizon.resolution_scale,
+        )
     {
         return false;
     }

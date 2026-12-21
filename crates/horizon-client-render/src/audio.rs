@@ -2145,7 +2145,9 @@ impl Audio {
     }
     /// The tickable instance sends the new coordinates on its next channel update.
     pub fn move_mod_sound(&mut self, id: InstanceId, at: [f64; 3]) {
-        if let Some(instance) = self.engine.instance_mut(id) && !instance.relative {
+        if let Some(instance) = self.engine.instance_mut(id)
+            && !instance.relative
+        {
             instance.position = at;
         }
     }
