@@ -4,6 +4,10 @@
 //! The pure parsing/validation/helpers are host-testable; the Keychain, HTTP
 //! worker and app-lifecycle glue are iOS-only.
 
+// The glue and its limits are reached on iOS; the desktop lint sees only the
+// pure helpers the host tests call.
+#![cfg_attr(not(target_os = "ios"), allow(dead_code, unused_imports))]
+
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
