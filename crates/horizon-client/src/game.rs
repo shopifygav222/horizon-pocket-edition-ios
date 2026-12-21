@@ -11888,14 +11888,17 @@ pub(crate) fn run_with(
     ) {
         early_settings.save(&options_txt);
     }
-    // Actions & Beyond's pack, selected: its models and textures are what the compiled runtime
-    // reads, so a build carrying the pack has its animations on the first game (preparer.rs
-    // put it there; a pack the player deleted comes back only with an update that re-carries it).
+    // Actions & Beyond's pack, selected once: its models and textures are what the compiled
+    // runtime reads, so a build carrying the pack has its animations on the first game
+    // (preparer.rs put it there). A marker keeps this to that first game: a pack the player
+    // later turns off stays off, and a pack they deleted comes back only with an update that
+    // carries a new one (and a new marker-less first start).
     #[cfg(target_os = "ios")]
-    if !early_settings
-        .resource_packs
-        .iter()
-        .any(|p| p == "file/AnsAnimation.zip")
+    if !horizon_client::logging::private_home().join(".ans-selected").exists()
+        && !early_settings
+            .resource_packs
+            .iter()
+            .any(|p| p == "file/AnsAnimation.zip")
         && std::env::current_dir()
             .unwrap_or_default()
             .join("resourcepacks/AnsAnimation.zip")
@@ -11905,6 +11908,10 @@ pub(crate) fn run_with(
             .resource_packs
             .push("file/AnsAnimation.zip".into());
         early_settings.save(&options_txt);
+        let _ = std::fs::write(
+            horizon_client::logging::private_home().join(".ans-selected"),
+            "1",
+        );
     }
     // A phone's first start: settings for what it can take, saved before anything reads them.
     #[cfg(any(target_os = "android", target_os = "ios"))]

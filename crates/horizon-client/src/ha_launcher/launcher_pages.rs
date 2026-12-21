@@ -7136,9 +7136,9 @@ impl Launcher {
         }
         self.feedback = action.map(|action| (action, std::time::Instant::now()));
         self.focus = None;
-        // iOS already has gesture feedback in HPObserver. Do not start a second
-        // Minecraft mixer or change the game's volumes for a launcher action.
-        #[cfg(not(target_os = "ios"))]
+        // The Minecraft button click, iOS and elsewhere: the launcher's own mixer, opened once
+        // and lazily. (The old iOS gate here hid the click under gesture feedback the launcher
+        // never had — the phone buzzed, Minecraft stayed silent.)
         if action.is_some() && crate::ha_launcher::client::official_install::ready(&self.home) {
             let audio = self.audio.get_or_insert_with(|| {
                 let mut audio = crate::ha_launcher::client::audio::Audio::new(
