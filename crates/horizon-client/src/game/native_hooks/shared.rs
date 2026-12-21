@@ -3355,10 +3355,11 @@ impl Game<'_> {
                 continue;
             };
             for mapping in &page.mappings {
-                let (key, modifiers) = self
-                    .settings
-                    .mods
-                    .binding(&row.id, &mapping.id, (&mapping.key, mapping.modifiers));
+                let (key, modifiers) = self.settings.mods.binding(
+                    &row.id,
+                    &mapping.id,
+                    (&mapping.key, mapping.modifiers),
+                );
                 if key == "key.keyboard.unknown" {
                     continue;
                 }
