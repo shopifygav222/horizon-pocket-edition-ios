@@ -38,6 +38,59 @@ fn observed_overlay_id(overlays: &[(bool, &'static str)]) -> Option<&'static str
     overlays.iter().find_map(|(open, id)| open.then_some(*id))
 }
 
+/// Keys [`Game::auto_assign_mod_keys`] offers a mod whose default another binding
+/// holds, in order. Whatever a binding already holds is skipped there; the game's
+/// own keys are claims of theirs, so they are taken before any of these are.
+const AUTO_KEY_CANDIDATES: &[&str] = &[
+    "key.keyboard.b",
+    "key.keyboard.c",
+    "key.keyboard.f",
+    "key.keyboard.g",
+    "key.keyboard.h",
+    "key.keyboard.i",
+    "key.keyboard.j",
+    "key.keyboard.k",
+    "key.keyboard.l",
+    "key.keyboard.m",
+    "key.keyboard.n",
+    "key.keyboard.r",
+    "key.keyboard.u",
+    "key.keyboard.v",
+    "key.keyboard.x",
+    "key.keyboard.y",
+    "key.keyboard.z",
+    "key.keyboard.0",
+    "key.keyboard.1",
+    "key.keyboard.2",
+    "key.keyboard.3",
+    "key.keyboard.4",
+    "key.keyboard.5",
+    "key.keyboard.6",
+    "key.keyboard.7",
+    "key.keyboard.8",
+    "key.keyboard.9",
+    "key.keyboard.f2",
+    "key.keyboard.f5",
+    "key.keyboard.f6",
+    "key.keyboard.f7",
+    "key.keyboard.f8",
+    "key.keyboard.f9",
+    "key.keyboard.f10",
+    "key.keyboard.f11",
+    "key.keyboard.f12",
+    "key.keyboard.semicolon",
+    "key.keyboard.apostrophe",
+    "key.keyboard.comma",
+    "key.keyboard.period",
+    "key.keyboard.slash",
+    "key.keyboard.left.bracket",
+    "key.keyboard.right.bracket",
+    "key.keyboard.backslash",
+    "key.keyboard.minus",
+    "key.keyboard.equal",
+    "key.keyboard.grave.accent",
+];
+
 impl Game<'_> {
     pub(super) fn observed_screen_view(&self) -> Option<ScreenView<'_>> {
         let book = self.book.as_ref().map(super::books::BookScreen::id);
@@ -3277,6 +3330,61 @@ impl Game<'_> {
         }
         // Starling: and the mods made for the old hooks (native_compat.rs).
         self.list_old_native_mods();
+        self.auto_assign_mod_keys();
+    }
+
+    /// A key another binding already holds: a mod that is on and still at its default
+    /// gets a key of its own, so two mods (or a mod and the game) never share one the
+    /// moment they are on — what Options > Controls then shows as a duplicate keybind.
+    /// A key the player chose is kept. Every key an on mod resolves to is claimed
+    /// before any assignment, so no mod is handed another's default.
+    fn auto_assign_mod_keys(&mut self) {
+        let mut claimed: std::collections::BTreeSet<String> = horizon_client::keybinds::MAPPINGS
+            .iter()
+            .map(|(name, _, _)| self.settings.keys.get(name).to_owned())
+            .filter(|key| key != "key.keyboard.unknown")
+            .collect();
+        // First: what every mod that is on holds now (its choice, else its default).
+        // Second: the ones still at a default nobody else left them take a free key.
+        let mut moves: Vec<(String, String, u32)> = Vec::new();
+        for row in &self.settings.mods.installed {
+            if !self.settings.mods.enabled.contains(&row.id) {
+                continue;
+            }
+            let Some(page) = &row.native else {
+                continue;
+            };
+            for mapping in &page.mappings {
+                let (key, modifiers) = self
+                    .settings
+                    .mods
+                    .binding(&row.id, &mapping.id, (&mapping.key, mapping.modifiers));
+                if key == "key.keyboard.unknown" {
+                    continue;
+                }
+                let chosen = self
+                    .settings
+                    .mods
+                    .keys
+                    .get(&row.id)
+                    .is_some_and(|keys| keys.contains_key(&mapping.id));
+                let first = claimed.insert(key);
+                if !chosen && !first {
+                    // A default another binding already holds: moved in the second pass.
+                    moves.push((row.id.clone(), mapping.id.clone(), modifiers));
+                }
+            }
+        }
+        for (id, name, modifiers) in moves {
+            let Some(free) = AUTO_KEY_CANDIDATES
+                .iter()
+                .find(|candidate| !claimed.contains(**candidate))
+            else {
+                continue;
+            };
+            self.settings.mods.set_binding(&id, &name, free, modifiers);
+            claimed.insert((*free).to_owned());
+        }
     }
     /// The settings mod `mod_id` registered, with their kept values, as its page shows them.
     fn native_page_settings(&self, mod_id: &str) -> Vec<NativeSetting> {
