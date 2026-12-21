@@ -27,6 +27,8 @@ jobs:
           git diff --stat
           git diff > fmt.patch
           if [ -s fmt.patch ]; then
+            # The annotations above truncate long diffs: the whole patch also rides an artifact.
+            true
             # One annotation per 4000-character slice: a single ::error loses its tail.
             python3 - <<'PY'
           import subprocess
@@ -40,3 +42,10 @@ jobs:
           PY
             exit 1
           fi
+      - name: Upload the formatting patch
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fmt-patch
+          path: fmt.patch
+          if-no-files-found: ignore
