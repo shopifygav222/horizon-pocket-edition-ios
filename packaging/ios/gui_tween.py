@@ -10,8 +10,10 @@ def replace(text, anchor, value):
 
 
 def adapt(game, hooks):
-    anchor = 'let draws = hud_layout::hotbar_with_attack_side('
-    game = replace(game, anchor, 'let mut draws = hud_layout::hotbar_with_attack_side(')
+    plain = 'let draws = hud_layout::hotbar_with_attack_side('
+    mut = 'let mut draws = hud_layout::hotbar_with_attack_side('
+    # Upstream v1.1.5 already borrows it mutably; only the plain form needs converting.
+    game = replace(game, mut if plain not in game else plain, mut)
     anchor = '                    hud_layout::paint(batch, &g.gui.atlas, &draws);\n                    for d in &draws {'
     game = replace(game, anchor, '''                    gui_tween_mobile::hotbar(g, &mut draws);
                     let zoom_items = g.native_on("gui_tween") && gui_tween_mobile::enabled(g, "items");
@@ -22,12 +24,16 @@ def adapt(game, hooks):
                                 if zoom_items {
                                     gui_tween_mobile::item(slot as usize, [x as f32 + 8., y as f32 + 8.], &mut batch.vertices[first..]);
                                 }''')
-    anchor = '        let drawn = (!canceled).then(|| draw(self, batch));'
-    hooks = replace(hooks, anchor, '''        let first = batch.vertices.len();
-''' + anchor + '''
+    # The layer's draw grew a match (Raised lifts the layer first): the tween still
+    # takes the vertices between the draw starting and it ending.
+    anchor = '        let drawn = (!canceled).then(|| match horizon_client::raised::layer_of(layer) {'
+    hooks = replace(hooks, anchor, '        let first = batch.vertices.len();\n' + anchor)
+    anchor = '        });\n        self.native_gui_layer_post(layer, batch);'
+    hooks = replace(hooks, anchor, '''        });
         if let Some(vertices) = batch.vertices.get_mut(first..) {
             crate::game::gui_tween_mobile::layer(self, layer, vertices);
-        }''')
+        }
+        self.native_gui_layer_post(layer, batch);''')
     return game, hooks
 
 
