@@ -472,7 +472,7 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
                                 || mod_builds::older().contains_key(&p.id))
                             && newest(index, p, None).is_ok()
                     }
-                    index::Kind::Mod => content.is_none_or(|ids| ids.contains(&p.id)),
+                    index::Kind::Mod => content.is_none_or(|ids| ids.contains_key(&p.id)),
                     _ => true,
                 };
             }

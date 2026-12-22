@@ -41,7 +41,6 @@ pub(super) struct Launcher {
     renderer: Option<Renderer>,
     gui: Option<game::UiResources>,
     gui_loader: Option<std::thread::JoinHandle<std::result::Result<game::UiResources, String>>>,
-    #[cfg(not(target_os = "ios"))]
     pub(super) audio: Option<crate::ha_launcher::client::audio::Audio>,
     cursor: (f64, f64),
     mouse_down: bool,
@@ -208,7 +207,6 @@ impl Launcher {
             renderer: None,
             gui: None,
             gui_loader: None,
-            #[cfg(not(target_os = "ios"))]
             audio: None,
             cursor: (0.0, 0.0),
             mouse_down: false,
@@ -776,7 +774,6 @@ impl ApplicationHandler for Launcher {
             }
             self.edit_text(out);
         }
-        #[cfg(not(target_os = "ios"))]
         if let Some(audio) = &mut self.audio {
             audio.tick(false, &Default::default());
         }

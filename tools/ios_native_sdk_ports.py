@@ -2463,6 +2463,16 @@ def _adapt_kitty(files):
 ''', 1)
 
 
+def _adapt_effortless(files: dict[str, bytes]) -> None:
+    """No scissor stack in the SDK's DrawContext: the two calls already ignore their result."""
+    src = files.get("src/ui.rs", b"").decode("utf-8")
+    if "push_clip" not in src and "pop_clip" not in src:
+        return
+    src = src.replace("    let _ = draw.push_clip(list);\n", "")
+    src = src.replace("    let _ = draw.pop_clip();\n", "")
+    files["src/ui.rs"] = src.encode("utf-8")
+
+
 ADAPTERS = {
     ("kungfukitty", "0.0.3"): _adapt_kitty,
     ("gliders", "0.1.3"): _adapt_gliders,
@@ -2476,6 +2486,7 @@ ADAPTERS = {
     ("living_hands", "1.0.1"): _adapt_living_hands,
     ("earshot", "2.1.3"): _adapt_earshot,
     ("voice_chat", "1.0.3"): _adapt_voice_chat,
+    ("effortless", "0.2.1"): _adapt_effortless,
 }
 
 
