@@ -592,7 +592,7 @@ impl Game<'_> {
     /// flicker whenever the game is not paused, frozen or not, while `TextureManager.tick`
     /// needs the level running normally. `HORIZON_STILL` keeps both with the world.
     pub(super) fn tick_frame_visuals(&mut self, running: bool) {
-        self.hold_fullbright();
+        self.sync_fullbright();
         if running || !self.clock.still() {
             self.fog.tick_flicker();
         }
@@ -669,6 +669,7 @@ impl Game<'_> {
 
     pub(super) fn tick_particles(&mut self) {
         self.tick_thermal_relief();
+        self.tick_jetsam_guard();
         // A client mod's `clear_particles`, before this tick adds any.
         self.apply_mod_particle_clear();
         self.update_animation_inputs();

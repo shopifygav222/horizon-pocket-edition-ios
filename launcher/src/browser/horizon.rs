@@ -81,12 +81,86 @@ fn with_extra(text: String) -> String {
         .iter()
         .filter_map(|p| p["id"].as_str().map(str::to_owned))
         .collect();
+    // Keep the release's SDK version, not the registry's newest. Never restore
+    // a missing or revoked remote package from an older index.
+    if let Some(pins) = EXTRA.get().and_then(|extra| extra["sdk_versions"].as_object()) {
+        projects.retain_mut(|project| {
+            let Some(pin) = project["id"].as_str().and_then(|id| pins.get(id)) else {
+                return true;
+            };
+            let Some(versions) = project["versions"].as_array_mut() else {
+                return false;
+            };
+            versions.retain(|v| &v["version"] == pin);
+            !versions.is_empty()
+        });
+    }
     projects.extend(
         add.iter()
             .filter(|p| p["id"].as_str().is_some_and(|id| !have.contains(id)))
             .cloned(),
     );
     index.to_string()
+}
+
+/// Horizon PE: the version each project is checked in, by id (the phone's lists of what CI
+/// proved: a native mod compiles against this app's mod API, a content mod carries no code an
+/// iPhone can't run). Such a project installs in that version and no other, whatever newer ones
+/// the registry has; one that isn't in it installs in its newest, as the launcher does.
+static PINNED: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
+
+/// Pins the projects of `pins` (id, version) to the version they come with. Only the first call
+/// counts. An empty version pins nothing: it is a list that names none.
+pub fn pin_versions(pins: impl IntoIterator<Item = (String, String)>) {
+    let _ = PINNED.set(
+        pins.into_iter()
+            .filter(|(_, version)| !version.is_empty())
+            .collect(),
+    );
+}
+
+/// The version project `id` is pinned to, if it is ([`pin_versions`]).
+pub fn pinned_version(id: &str) -> Option<&'static str> {
+    PINNED.get()?.get(id).map(String::as_str)
+}
+
+/// What the pins (id to version) say of project `p`: None when it isn't pinned. Else its pinned
+/// version, or why that can't be installed: the index no longer lists it for this game, or it was
+/// taken down. Never another version of it: nobody checked that one.
+pub fn pinned_in<'a>(
+    index: &Index,
+    p: &'a index::Project,
+    pins: &HashMap<String, String>,
+) -> Option<Result<&'a index::Version, String>> {
+    let want = pins.get(&p.id)?;
+    let Some(v) = p
+        .versions
+        .iter()
+        .find(|v| v.game == GAME && v.version == *want)
+    else {
+        return Some(Err(format!(
+            "{} {want} is no longer in the registry, and no other version of it was checked \
+             to work in this app.",
+            p.name
+        )));
+    };
+    Some(match index.revoked(&p.id, &v.file.sha256) {
+        Some(r) => Err(format!("{} {want} was taken down: {}", p.name, r.reason)),
+        None => Ok(v),
+    })
+}
+
+/// Whether the registry no longer has the version `id` is pinned to, or took it down: the catalog
+/// does not offer it then. By the index already read (never the network); false when none was
+/// read, or when `id` isn't pinned.
+pub fn pin_unavailable(id: &str) -> bool {
+    let (Some(index), Some(pins)) = (known_index(), PINNED.get()) else {
+        return false;
+    };
+    index
+        .project(id)
+        .and_then(|p| pinned_in(&index, p, pins))
+        .is_some_and(|pinned| pinned.is_err())
 }
 
 /// The index read last in this run, without asking the network: for what must not wait.
@@ -643,7 +717,12 @@ impl Source for Registry {
         let p = index
             .project(&project.id)
             .ok_or_else(|| format!("{} isn't in Horizon's registry.", project.title))?;
-        let newest = p.versions.first();
+        // The version that would install: the pinned one, which is what the page tells of.
+        let newest = PINNED
+            .get()
+            .and_then(|pins| pinned_in(&index, p, pins))
+            .and_then(Result::ok)
+            .or_else(|| p.versions.first());
         let mut body = p.description.clone();
         if let Some(v) = newest.filter(|v| !v.capabilities.is_empty()) {
             body.push_str("\n\n## What it may do\n\n");
@@ -794,7 +873,7 @@ fn install_from(
     let p = index
         .project(&project.id)
         .ok_or_else(|| format!("{} isn't in Horizon's registry.", project.title))?;
-    let v = newest(index, p)?;
+    let v = version_to_install(index, p)?;
     install_version(index, local, p, v, home, progress).map(|e| vec![e])
 }
 
@@ -827,6 +906,18 @@ fn fetch_datapack_from(
         let _ = fs::remove_file(&path);
     })?;
     Ok((path, v.version.clone()))
+}
+
+/// The version of `p` to install: the one it is pinned to ([`pin_versions`]) and nothing else, or
+/// its newest ([`newest`]) when it isn't pinned.
+fn version_to_install<'a>(
+    index: &Index,
+    p: &'a index::Project,
+) -> Result<&'a index::Version, String> {
+    match PINNED.get().and_then(|pins| pinned_in(index, p, pins)) {
+        Some(pinned) => pinned,
+        None => newest(index, p),
+    }
 }
 
 /// A project's newest version for this game that wasn't taken down.
@@ -882,6 +973,10 @@ fn install_version_guarded(
         return Err(format!("{} was taken down: {}", p.name, r.reason));
     }
     let native = p.kind == index::Kind::NativeMod;
+    #[cfg(target_os = "ios")]
+    if native {
+        return Err(format!("{}: cần bản tích hợp iOS. Không cài mã nguồn vào thư mục mod.", p.id));
+    }
     let relative = match native {
         true => format!("{}/{}.hmod", crate::native_mods::INSTALLED, p.id),
         false => relative(project.kind, &p.id, &v.file.name)?,
@@ -911,6 +1006,11 @@ fn install_version_guarded(
         }
     }
     if old.as_ref().is_some_and(|o| o.version == v.version) {
+        #[cfg(target_os = "ios")]
+        if project.kind == Kind::Mod {
+            index::check_file(index, p, v, &home.join(&relative))?;
+            horizon_mod_package::Package::check_direct_content(&home.join(&relative), &p.id)?;
+        }
         return Ok(old.expect("checked"));
     }
     let target = home.join(&relative);
@@ -945,6 +1045,11 @@ fn install_version_guarded(
                 true => Ok(trust),
                 false => Err(format!("it is {}, not {}", b.id(), p.id)),
             }),
+            #[cfg(target_os = "ios")]
+            false if project.kind == Kind::Mod => {
+                horizon_mod_package::Package::check_direct_content(&path, &p.id)?;
+                Ok(trust)
+            }
             false => Ok(trust),
         }
     });

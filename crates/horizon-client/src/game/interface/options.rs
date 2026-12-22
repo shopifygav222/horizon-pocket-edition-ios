@@ -34,18 +34,41 @@ fn catalog_shelf(shelf: horizon_client::options_ui::CatalogShelf) -> starling_ca
     }
 }
 
+const IOS_FRAME_POLICY: bool = cfg!(target_os = "ios");
+
 /// Starling: on a phone a menu over the world (pause, inventory, ...) draws at most 60 frames a
 /// second. A paused game's menu draws its kept backdrop (`menu_blur_cache`) so cheaply that it
-/// ran at 300+ FPS, warming the phone for nothing. A computer keeps its limit.
-fn menu_frame_cap(limit: i32, has_screen: bool) -> i32 {
-    if horizon_client::PHONE && has_screen {
-        limit.min(60)
-    } else {
+/// ran at 300+ FPS, warming the phone for nothing. A computer keeps its limit, and so does
+/// Unlock FPS outside iOS menus.
+fn menu_frame_cap(limit: i32, has_screen: bool, unlock_fps: bool) -> i32 {
+    if (unlock_fps && !IOS_FRAME_POLICY) || !(horizon_client::PHONE && has_screen) {
         limit
+    } else {
+        limit.min(60)
     }
 }
 
 impl Game<'_> {
+    // Use one policy for CPU pacing, direct redraws and Metal scratch frames.
+    pub(super) fn gameplay_view(&self) -> bool {
+        #[cfg(target_os = "ios")]
+        {
+            self.focused
+                && self.player.is_some()
+                && self.screen == super::Screen::Playing
+                && !self.pad_in_menu()
+                && !self.dialog_open()
+                && !self.catalog_open()
+                && !self.overlay_holds_view()
+                && self.pack_reload.is_none()
+                && self.rest_loader.is_none()
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            self.title.is_none() && self.screen == super::Screen::Playing
+        }
+    }
+
     /// One of the game's folders (packs, shader packs, mods) in the file manager. On a phone the
     /// Files app shows it through Starling's own provider, wherever the game keeps it. A folder it
     /// can't show from the app's private files gets the offer of the Starling folder instead.
@@ -243,8 +266,7 @@ impl Game<'_> {
         self.set_screen(Screen::Options);
         self.options_from_title = from_title;
         let minecart_improvements = self.minecart_improvements();
-        // Restore fullbright when leaving another server.
-        self.hold_fullbright();
+        self.sync_fullbright();
         let ui = &mut self.ui.options;
         // The game puts the skin on (game/own_skin.rs).
         ui.skin_page = true;
@@ -300,6 +322,11 @@ impl Game<'_> {
         }
     }
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
+        // Keep platform attributes outside the native HEAD injection point.
+        self.draw_options_impl(batch)
+    }
+
+    fn draw_options_impl(&mut self, batch: &mut HudBatch) {
         self.watch_pack_folder();
         self.poll_diagnostics();
         self.perf_calibrate_page();
@@ -318,6 +345,13 @@ impl Game<'_> {
             .renderer
             .as_ref()
             .map_or(Default::default(), |r| r.output());
+        // The phone's keyboard covers the screen's lower part: Raised's name window rises above it.
+        let covered = if batch.scale > 0.0 {
+            self.keyboard_height() as f32 / batch.scale
+        } else {
+            0.0
+        };
+        self.ui.options.set_keyboard_lift(covered);
         self.ui
             .options
             .draw_background(&self.settings, output, batch, &self.gui.atlas);
@@ -421,6 +455,11 @@ impl Game<'_> {
         self.handle_option_events(events)
     }
     pub(super) fn options_drag(&mut self) -> Result<()> {
+        // Keep platform attributes outside the native HEAD injection point.
+        self.options_drag_impl()
+    }
+
+    fn options_drag_impl(&mut self) -> Result<()> {
         let size = self.gui_size();
         let framebuffer = self.renderer.as_ref().map_or([1280, 720], |r| {
             [r.config.width as i32, r.config.height as i32]
@@ -437,6 +476,12 @@ impl Game<'_> {
             false,
         );
         self.ui.options = ui;
+        // Drag updates may change settings but cannot be a new button press.
+        #[cfg(target_os = "ios")]
+        let events = events
+            .into_iter()
+            .filter(|event| !matches!(event, Event::ButtonClick))
+            .collect();
         self.handle_option_events(events)
     }
     pub(super) fn options_key(&mut self, key: KeyCode, text: Option<&str>) -> Result<()> {
@@ -568,6 +613,21 @@ impl Game<'_> {
             if !last_error.is_empty() {
                 line = format!("{line}\nError: {last_error}");
             }
+            if let Some(warnings) = v.get("warnings") {
+                for (key, message) in [
+                    (
+                        "missing_endpoint",
+                        "Warning: AI provider endpoint is not set.",
+                    ),
+                    ("missing_model", "Warning: AI provider model is not set."),
+                    ("missing_key", "Warning: API key is not saved to Keychain."),
+                ] {
+                    if warnings.get(key).and_then(|x| x.as_bool()).unwrap_or(false) {
+                        line.push('\n');
+                        line.push_str(message);
+                    }
+                }
+            }
             ai.status_line = line;
         }
         ai.log_text = log;
@@ -582,8 +642,10 @@ impl Game<'_> {
     fn sync_ai_control_page(&mut self) {}
 
     #[cfg(not(target_os = "ios"))]
+    #[allow(dead_code)]
     pub(super) fn sync_ai_control_state(_ai: &mut horizon_client::options_ui::AiControlUiState) {}
 
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub(super) fn ai_control_settings_json_from_state(
         ai: &horizon_client::options_ui::AiControlUiState,
     ) -> String {
@@ -749,7 +811,8 @@ impl Game<'_> {
                         self.ui.options.ai.test_result = "Clipboard is empty.".to_owned();
                     } else {
                         self.ui.options.ai.api_key.set_value(&value);
-                        self.ui.options.ai.test_result = "Pasted API key from clipboard.".to_owned();
+                        self.ui.options.ai.test_result =
+                            "Pasted API key from clipboard.".to_owned();
                     }
                 }
                 Event::AiRevealApiKey => {
@@ -824,6 +887,10 @@ impl Game<'_> {
                     self.show_calibration((0.0, 0.0));
                 }
                 Event::Language(code) => {
+                    // The settings' language is what the control hub and the launcher
+                    // name it by, so the picker writes it with the translations.
+                    self.settings.language = code.clone();
+                    self.settings.save(&Self::options_path());
                     self.load_language(&code);
                 }
                 Event::Packs(_) => {
@@ -958,6 +1025,7 @@ impl Game<'_> {
                 }
                 Event::Credits => self.open_win_screen(false, super::win::Finish::Options),
                 Event::HudEditor => self.open_hud_editor(true),
+                Event::RaisedPlace => self.open_raised_place(),
                 // AccessibilityOptionsScreen's link button: ConfirmLinkScreen
                 // back to the options screen.
                 Event::AccessibilityHelp => {
@@ -1079,12 +1147,14 @@ impl Game<'_> {
         {
             self.settings.horizon.save(dir);
         }
-        self.hold_fullbright();
+        self.sync_fullbright();
         let s = &self.settings;
         if let Some(r) = self.renderer.as_mut() {
             r.gamma = s.gamma;
             r.improved_transparency = s.improved_transparency;
-            r.set_present_mode(s.vsync, s.horizon.present_mode);
+            let (vsync, mode) = s.horizon.presentation(s.vsync);
+            r.unlock_render = !IOS_FRAME_POLICY && s.horizon.unlock_fps && !s.vsync;
+            r.set_present_mode(vsync, mode);
             r.animated_textures = s.horizon.animated_textures;
             r.screenshot_quality = s.horizon.screenshot_quality;
             r.set_mipmap_levels(s.mipmap_levels.max(0) as u32);
@@ -1257,21 +1327,39 @@ impl Game<'_> {
             now_ms: self.started.elapsed().as_millis() as i64,
             latest_input_ms: self.last_input.duration_since(self.started).as_millis() as i64,
             has_level: self.title.is_none(),
-            has_screen: self.title.is_some() || self.screen != super::Screen::Playing,
+            has_screen: !self.gameplay_view(),
             has_overlay: false,
         };
-        let limit = framerate_limit(self.settings.max_fps as i32, context);
-        let limit = self
-            .settings
-            .horizon
-            .battery_limit(limit, self.title.is_none(), self.focused);
-        // A phone that runs hot draws fewer frames until it cools (`thermal_relief`): applied
-        // here, as Battery Mode's, so the option itself stays what the player chose.
+        // Unlock FPS: 260 is the unlimited sentinel, not a 260 FPS ceiling.
+        let unlock = IOS_FRAME_POLICY || self.settings.horizon.unlock_fps;
+        let limit = if IOS_FRAME_POLICY {
+            let cap = (self.settings.max_fps as i32).clamp(1, 260);
+            let active = if self.focused && !context.iconified {
+                cap
+            } else {
+                cap.min(30)
+            };
+            self.settings
+                .horizon
+                .battery_limit(active, self.title.is_none(), self.focused)
+        } else if unlock {
+            260
+        } else {
+            framerate_limit(self.settings.max_fps as i32, context)
+        };
+        let limit = if unlock {
+            limit
+        } else {
+            self.settings
+                .horizon
+                .battery_limit(limit, self.title.is_none(), self.focused)
+        };
+        // Thermal relief is disabled on PE. OS throttling is independent of this limiter.
         let limit = self.thermal.fps(limit);
         // Starling: a phone's menu over the world draws at most 60 frames a second
         // (`menu_frame_cap`). No `cfg` here: dynamic_fps_for_rust hooks this function, and
         // horizon-mixins refuses a target body with one.
-        let limit = menu_frame_cap(limit, context.has_screen);
+        let limit = menu_frame_cap(limit, context.has_screen, unlock);
         // A native mod may only lower it (`native_framerate_limit`).
         let mut hooked = limit;
         self.native_framerate_limit(
@@ -1286,20 +1374,9 @@ impl Game<'_> {
             limit
         }
     }
-    /// `Minecraft.runTick`'s frame limiter: `FramerateLimiter.limitDisplayFPS`
-    /// below 260 frames per second, sleeping then spin-waiting until the
-    /// frame's slot ends (not in scripted frame-count runs).
-    /// iOS: the frame cap, paced by the display. An iPhone presents only on its screen's
-    /// refreshes, whatever the VSync option says, and the limiter's own clock beside them
-    /// halved the frame rate for as long as the two stayed in step (60 became 30 until
-    /// something moved one of them: `window::display_paced_wait`). The wait is counted from
-    /// when the display handed this frame its image. False when no image was handed over
-    /// this frame (nothing drawn, or frame generation presents): the limiter paces it.
-    ///
-    /// Horizon PE: the screen is asked for the cap's own rate first (`prefer_display_rate`), and
-    /// the rate it then runs at is what a frame waits by: at the cap's rate, none.
+    /// Update iOS display hints and learn from drawable acquisition times.
     #[cfg(target_os = "ios")]
-    fn display_paced(&mut self, limit: i32) -> bool {
+    fn display_paced(&mut self, limit: i32) {
         use horizon_client::window::CapPacing;
         use std::sync::{Mutex, PoisonError};
         // Horizon PE: a cap of half the screen's highest rate is held the screen's way while
@@ -1311,6 +1388,16 @@ impl Game<'_> {
             .and_then(|w| w.current_monitor())
             .and_then(|m| m.refresh_rate_millihertz())
             .map_or(60.0, |mhz| f64::from(mhz) / 1000.0);
+        // Direct redraws may render to a scratch target between two presents.
+        // Pace every such frame, not just frames which acquired a drawable.
+        if !self.settings.vsync {
+            Self::prefer_display_rate(highest);
+            return;
+        }
+        if limit >= 260 {
+            Self::prefer_display_rate(highest);
+            return;
+        }
         let generated = self.settings.horizon.frame_generation
             != horizon_client::graphics::FrameGeneration::Off;
         let (counting, scene, pack) = self.cap_pacing_frame();
@@ -1324,7 +1411,7 @@ impl Game<'_> {
         pacing.context(limit, pack, std::time::Instant::now());
         Self::prefer_display_rate(pacing.rate(limit, generated, highest));
         let Some(acquired) = self.renderer.as_mut().and_then(|r| r.acquired_at.take()) else {
-            return false;
+            return;
         };
         if CapPacing::applies(limit, generated, highest)
             && let Some(mode) = pacing.frame(acquired, counting, scene)
@@ -1344,24 +1431,8 @@ impl Game<'_> {
                 log::warn!("Horizon: {} is not written: {e}", path.display());
             }
         }
-        // The rate the screen runs at, as iOS's display link says: never taken below 60, which
-        // is what was asked at least.
-        let refresh = horizon_gamecontroller::display_frame_rate()
-            .filter(|rate| (59.0..=highest + 1.0).contains(rate))
-            .unwrap_or(highest);
-        if let Some(wait) = horizon_client::window::display_paced_wait(limit, refresh) {
-            let until = acquired + wait;
-            // Short sleeps: a long one runs late by a share of its length.
-            loop {
-                let left = until.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() {
-                    break;
-                }
-                std::thread::sleep(left.min(std::time::Duration::from_millis(1)));
-            }
-        }
+        // The shared frame limiter owns the deadline; do not sleep twice.
         pacing.started(std::time::Instant::now());
-        true
     }
 
     /// Horizon PE: what `display_paced`'s frame cap pacing (`window::CapPacing`) is told of this
@@ -1417,9 +1488,45 @@ impl Game<'_> {
         }
         let limit = self.framerate_limit();
         #[cfg(target_os = "ios")]
-        if self.display_paced(limit) {
-            return;
-        }
+        let limit = {
+            let cap = if self.settings.vsync {
+                let hz = self
+                    .window
+                    .as_ref()
+                    .and_then(|w| w.current_monitor())
+                    .and_then(|m| m.refresh_rate_millihertz())
+                    .filter(|&mhz| mhz > 0)
+                    .unwrap_or(60_000);
+                limit.min(((hz + 500) / 1000).clamp(1, 259) as i32)
+            } else {
+                limit
+            };
+            // Keep display hints but also enforce non-divisor caps (e.g. 50 on 60 Hz).
+            // Only log transitions, not every frame. Distinguish policy from
+            // Metal drawable backpressure on fixed-refresh displays.
+            static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let state = cap as u64
+                | (u64::from(self.settings.vsync) << 32)
+                | (u64::from(self.settings.horizon.battery) << 33)
+                | (u64::from(self.settings.max_fps) << 40);
+            if LAST.swap(state, std::sync::atomic::Ordering::Relaxed) != state {
+                log::info!(
+                    "iOS FPS: requested={} effective={cap} (260=unlimited) vsync={} battery={}",
+                    self.settings.max_fps,
+                    self.settings.vsync,
+                    self.settings.horizon.battery
+                );
+            }
+            self.display_paced(cap);
+            if self.focused && self.window.is_some() && !self.options.offscreen {
+                self.ios_next_frame = (1..260).contains(&cap).then(|| {
+                    self.previous + std::time::Duration::from_secs_f64(1.0 / f64::from(cap))
+                });
+                return;
+            }
+            self.ios_next_frame = None;
+            cap
+        };
         match self.settings.horizon.pacing {
             horizon_client::graphics::Pacing::Precise => {
                 horizon_client::window::end_frame(&mut self.limiter, limit, &mut self.frame_clock)
@@ -1433,27 +1540,14 @@ impl Game<'_> {
 }
 
 impl Game<'_> {
-    /// Fullbright as this window may draw it (`fullbright_held`): the renderer's flag and the
-    /// graphics screen's row. Each tick (`tick_frame_visuals`) and when settings apply, so
-    /// joining or leaving a server needs no call of its own.
-    pub(super) fn hold_fullbright(&mut self) {
-        let held = fullbright_held(
-            self.remote.as_ref().map(|_| self.integrated.is_some()),
-            self.replay.playing(),
-        );
-        self.settings.fullbright_held = held;
+    /// The renderer's Fullbright flag as the player's setting has it, wherever they play: Horizon
+    /// PE lets it light a multiplayer server's world too (Starling held it off there). Each tick
+    /// (`tick_frame_visuals`) and when settings apply.
+    pub(super) fn sync_fullbright(&mut self) {
         if let Some(r) = self.renderer.as_mut() {
-            r.fullbright = self.settings.extras.fullbright && !held;
+            r.fullbright = self.settings.extras.fullbright;
         }
     }
-}
-
-/// Fullbright is held off on another's server, where it would light what the server shows
-/// dark: a connection without this window's integrated server, as a multiplayer server
-/// or a LAN guest has. Single player, a LAN host and Replay Studio keep it.
-/// `connection`: none, or whether it plays on this window's integrated server.
-fn fullbright_held(connection: Option<bool>, studio: bool) -> bool {
-    connection == Some(false) && !studio
 }
 
 /// The named device can be a connected pad that has not driven the game yet.
@@ -1623,23 +1717,6 @@ mod resize_state_tests {
 }
 
 #[cfg(test)]
-mod fullbright_tests {
-    use super::fullbright_held;
-
-    #[test]
-    fn fullbright_is_held_only_on_another_servers_world() {
-        // The title screen, with no connection.
-        assert!(!fullbright_held(None, false));
-        // Single player and a LAN host play their own save; so does a splitscreen seat in P1's.
-        assert!(!fullbright_held(Some(true), false));
-        // A multiplayer server, or another player's world opened to LAN.
-        assert!(fullbright_held(Some(false), false));
-        // Replay Studio plays a recording, not a server.
-        assert!(!fullbright_held(Some(false), true));
-    }
-}
-
-#[cfg(test)]
 mod controller_context_tests {
     use super::detected_controller_style;
     use horizon_client::{controller_ui::Device, gamepad::GlyphStyle};
@@ -1676,8 +1753,19 @@ mod menu_frame_cap_tests {
     #[test]
     fn a_menu_caps_the_frame_rate_on_a_phone_only() {
         let capped = if horizon_client::PHONE { 60 } else { 300 };
-        assert_eq!(menu_frame_cap(300, true), capped);
-        assert_eq!(menu_frame_cap(300, false), 300);
-        assert_eq!(menu_frame_cap(30, true), 30);
+        assert_eq!(menu_frame_cap(300, true, false), capped);
+        assert_eq!(menu_frame_cap(300, false, false), 300);
+        assert_eq!(menu_frame_cap(30, true, false), 30);
+    }
+
+    /// iOS unlocks only the gameplay view.
+    #[test]
+    fn unlock_fps_keeps_the_limit_in_menus() {
+        assert_eq!(
+            menu_frame_cap(300, true, true),
+            if super::IOS_FRAME_POLICY { 60 } else { 300 }
+        );
+        assert_eq!(menu_frame_cap(30, true, true), 30);
+        assert_eq!(menu_frame_cap(300, false, true), 300);
     }
 }

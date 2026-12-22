@@ -20,30 +20,47 @@ const BUILT_WITH: Option<&str> = option_env!("HORIZON_MOD_BUILDS_URL");
 /// compiled against this source's mod API.
 const BUILDABLE: &str = include_str!("../../../packaging/ios/catalog-buildable.json");
 
-/// The ids of the list `text` for the engine `engine`; None when it is not a list or is another
-/// engine's.
+/// The mods of the list `list` (`{"mods": {"<id>": "<version>"}}`) that `id_ok` takes, each with
+/// the version its check proved: CI compiled that version, and no other. The version is empty
+/// when the list names none a build could ask for (an older list of ids alone): the mod is then
+/// installed in its newest, as before the lists named versions. None when it is no list of mods.
+fn checked_in(
+    list: &serde_json::Value,
+    id_ok: impl Fn(&str) -> bool,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    Some(
+        list["mods"]
+            .as_object()?
+            .iter()
+            .filter(|(id, _)| id_ok(id))
+            .map(|(id, version)| {
+                let version = version.as_str().filter(|v| names_a_version(v));
+                (id.clone(), version.unwrap_or_default().to_owned())
+            })
+            .collect(),
+    )
+}
+
+/// The mods of the list `text` for the engine `engine`, each with its checked version
+/// ([`checked_in`]); None when it is not a list or is another engine's.
 fn buildable_in(
     text: &str,
     engine: Option<&str>,
-) -> Option<(String, std::collections::BTreeSet<String>)> {
+) -> Option<(String, std::collections::BTreeMap<String, String>)> {
     let list: serde_json::Value = serde_json::from_str(text).ok()?;
     let of = list["engine"].as_str()?;
     if engine.is_some_and(|engine| engine != of) {
         return None;
     }
-    let mods = list["mods"]
-        .as_object()?
-        .keys()
-        .filter(|id| names_a_mod(id, "0"))
-        .cloned()
-        .collect();
+    let mods = checked_in(&list, |id| names_a_mod(id, "0"))?;
     Some((of.to_owned(), mods))
 }
 
-/// The catalog's native mods a build of this app can take, by id: the list the app was built
-/// with, or the repository's newer one for the same engine (mods published since), asked for
-/// once. It blocks: the catalog asks from its search thread.
-pub fn buildable() -> &'static std::collections::BTreeSet<String> {
+/// The catalog's native mods a build of this app can take, by id, each with the version the
+/// check compiled (the catalog installs that one, not a newer one nobody checked): the list the
+/// app was built with, or the repository's newer one for the same engine (mods published since),
+/// asked for once. It blocks: the catalog asks from its search thread.
+pub fn buildable() -> &'static std::collections::BTreeMap<String, String> {
     LIST.get_or_init(|| {
         let (engine, built_with) = buildable_in(BUILDABLE, None).unwrap_or_default();
         let url = format!(
@@ -53,6 +70,13 @@ pub fn buildable() -> &'static std::collections::BTreeSet<String> {
         fetched(&url)
             .and_then(|text| buildable_in(&text, Some(&engine)))
             .map_or(built_with, |(_, newer)| newer)
+            .into_iter()
+            .chain(local_sdk().into_iter().filter_map(|p| {
+                let id = p["id"].as_str()?.to_owned();
+                let version = p["version"].as_str().unwrap_or_default().to_owned();
+                Some((id, version))
+            }))
+            .collect()
     })
 }
 
@@ -74,18 +98,20 @@ fn fetched(url: &str) -> Option<String> {
 /// run, and the registry's index does not say which do.
 const CONTENT: &str = include_str!("../../../packaging/ios/catalog-content.json");
 
-/// The ids of the list `text`; None when it is not a list.
-fn content_in(text: &str) -> Option<std::collections::BTreeSet<String>> {
+/// The mods of the list `text`, each with the version whose package was opened and found to be
+/// content alone ([`checked_in`]); None when it is not a list.
+fn content_in(text: &str) -> Option<std::collections::BTreeMap<String, String>> {
     let list: serde_json::Value = serde_json::from_str(text).ok()?;
-    Some(list["mods"].as_object()?.keys().cloned().collect())
+    checked_in(&list, |_| true)
 }
 
-/// The catalog's content mods this app runs, by id: the repository's list (mods published since
-/// the app was built), else the one the app was built with, asked for once. None when neither
-/// reads: then nothing is known, and nothing is to be hidden for it. It blocks: the catalog asks
-/// from its search thread.
-pub fn runnable_content() -> Option<&'static std::collections::BTreeSet<String>> {
-    static LIST: std::sync::OnceLock<Option<std::collections::BTreeSet<String>>> =
+/// The catalog's content mods this app runs, by id, each with the version that was checked (the
+/// catalog installs that one: a newer one may carry code): the repository's list (mods published
+/// since the app was built), else the one the app was built with, asked for once. None when
+/// neither reads: then nothing is known, and nothing is to be hidden for it. It blocks: the
+/// catalog asks from its search thread.
+pub fn runnable_content() -> Option<&'static std::collections::BTreeMap<String, String>> {
+    static LIST: std::sync::OnceLock<Option<std::collections::BTreeMap<String, String>>> =
         std::sync::OnceLock::new();
     LIST.get_or_init(|| {
         let url = format!(
@@ -100,15 +126,30 @@ pub fn runnable_content() -> Option<&'static std::collections::BTreeSet<String>>
 }
 
 /// [`buildable`]'s list, once it was asked for.
-static LIST: std::sync::OnceLock<std::collections::BTreeSet<String>> = std::sync::OnceLock::new();
+static LIST: std::sync::OnceLock<std::collections::BTreeMap<String, String>> =
+    std::sync::OnceLock::new();
 
 /// [`buildable`] without the network, for what is drawn: the list the catalog asked for, if it
 /// has, else the one the app was built with.
-pub fn buildable_known() -> &'static std::collections::BTreeSet<String> {
-    static OWN: std::sync::OnceLock<std::collections::BTreeSet<String>> =
+pub fn buildable_known() -> &'static std::collections::BTreeMap<String, String> {
+    static OWN: std::sync::OnceLock<std::collections::BTreeMap<String, String>> =
         std::sync::OnceLock::new();
     LIST.get()
         .unwrap_or_else(|| OWN.get_or_init(|| buildable_in(BUILDABLE, None).unwrap_or_default().1))
+}
+
+/// A newer registry entry is not proof the release can compile that version.
+pub fn sdk_version(id: &str) -> Option<&'static str> {
+    static PINS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    let list = PINS.get_or_init(|| serde_json::from_str(BUILDABLE).unwrap_or_default());
+    list["mods"].get(id)?.as_str()
+}
+
+#[cfg(test)]
+#[test]
+fn release_sdk_versions_are_exact() {
+    assert_eq!(sdk_version("appleskin_hzn"), Some("0.2.1"));
+    assert_eq!(sdk_version("missing_mod"), None);
 }
 
 /// The older-format mods a build of this release may take (packaging/ios/older-mods.json: the
@@ -161,6 +202,80 @@ fn older_in(text: &str) -> std::collections::BTreeMap<String, Older> {
 /// format no more.
 const OLDER_CATALOG: &str = include_str!("../../../packaging/ios/registry/older-catalog.json");
 
+fn local_sdk() -> Vec<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(include_str!(
+        "../../../packaging/ios/registry/local-sdk.json"
+    ))
+    .ok()
+    .and_then(|mut index| index["projects"].take().as_array().cloned())
+    .unwrap_or_default()
+}
+
+// The launcher and in-game store both consume this exact feed. A listing is not
+// a claim that a native package was compiled into the current IPA.
+fn community() -> &'static serde_json::Value {
+    static FEED: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    FEED.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../mods/horizon/community.json"))
+            .unwrap_or_default()
+    })
+}
+
+/// Permanent launcher entries, independent of the writable game directory.
+pub fn community_projects() -> &'static [serde_json::Value] {
+    community()["projects"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+pub fn community_native() -> impl Iterator<Item = (&'static str, &'static str)> {
+    community()["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            if p["kind"] != "native-mod" {
+                return None;
+            }
+            Some((p["id"].as_str()?, p["versions"][0]["version"].as_str()?))
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn shared_phone_catalog_has_unique_mods_and_both_eclipse_formats() {
+    let all = horizon_mod_package::index::Index::parse(&phone_catalog()).unwrap();
+    for id in [
+        "eclipse_horizon",
+        "eclipse_fidelity",
+        "eclipse_grass",
+        "ans_beyond",
+        "gui_tween",
+        "shooting_star",
+    ] {
+        assert!(all.projects.iter().any(|p| p.id == id), "{id}");
+    }
+    assert!(!all.projects.iter().any(|p| p.id == "punchy_pe"));
+    assert!(community_native().any(|pair| pair == ("punchy", "0.1.8")));
+}
+
+/// Extra projects for the phone shelf, including SDK mods (not legacy mixins).
+pub fn phone_catalog() -> String {
+    let mut index: serde_json::Value = serde_json::from_str(OLDER_CATALOG).unwrap_or_default();
+    if let Some(projects) = index["projects"].as_array_mut() {
+        projects.extend(local_sdk());
+        if let Some(extra) = community()["projects"].as_array() {
+            projects
+                .retain(|p| p["id"] != "punchy_pe" && !extra.iter().any(|q| q["id"] == p["id"]));
+            projects.extend(extra.iter().cloned());
+        }
+    }
+    let pins: serde_json::Value = serde_json::from_str(BUILDABLE).unwrap_or_default();
+    index["sdk_versions"] = pins["mods"].clone();
+    resolve_catalog(&index.to_string(), vietnamese())
+}
+
 /// [`OLDER_CATALOG`] as the catalog adds it to the registry's index: a file kept in this
 /// repository (a Mods edition mod's, packaged) is downloaded from the branch or tag the app was
 /// built from, which has it.
@@ -175,13 +290,17 @@ pub fn older_catalog() -> String {
 
 /// [`older_catalog`], in Vietnamese or not.
 fn older_catalog_in(vietnamese: bool) -> String {
+    resolve_catalog(OLDER_CATALOG, vietnamese)
+}
+
+fn resolve_catalog(text: &str, vietnamese: bool) -> String {
     let at = option_env!("HORIZON_IOS_BRANCH")
         .filter(|at| !at.is_empty())
         .unwrap_or("main");
     let repo = option_env!("HORIZON_IOS_REPO")
         .filter(|repo| !repo.is_empty())
         .unwrap_or(UPSTREAM_REPO);
-    let text = OLDER_CATALOG.replace("{ref}", at).replace("{repo}", repo);
+    let text = text.replace("{ref}", at).replace("{repo}", repo);
     if vietnamese {
         in_vietnamese(text)
     } else {
@@ -247,13 +366,15 @@ fn needs_full_in(list: &std::collections::BTreeMap<String, Older>, mods: &[Strin
 /// The most mods a build takes (the service's own limit is its to change; this is the app's).
 pub const MOST_MODS: usize = 24;
 
-/// This fork's own mod builds service (packaging/mod-builds-worker/HUONG-DAN.md), asked before
-/// the repository's `HORIZON_MOD_BUILDS_URL` variable (a wrong one can't hide it): the address its
+/// This fork's own mod builds service (packaging/mod-builds-worker/HUONG-DAN.md): the address its
 /// Cloudflare Worker answers at, with no slash at its end.
 const FORK_SERVICE: &str = "https://horizon-pe-mod-builds.vetcuongje.workers.dev";
 
 /// The service's address, without a slash at its end; None when this build has none.
 pub fn service() -> Option<&'static str> {
+    if cfg!(target_os = "ios") {
+        return None;
+    }
     address(Some(FORK_SERVICE)).or_else(|| address(BUILT_WITH))
 }
 
@@ -275,12 +396,16 @@ pub fn names_a_mod(id: &str, version: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && !id.starts_with('_');
-    let version_ok = (1..=32).contains(&version.len())
+    id_ok && names_a_version(version)
+}
+
+/// The version half of [`names_a_mod`].
+fn names_a_version(version: &str) -> bool {
+    (1..=32).contains(&version.len())
         && version
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-'))
-        && version.as_bytes()[0].is_ascii_alphanumeric();
-    id_ok && version_ok
+        && version.as_bytes()[0].is_ascii_alphanumeric()
 }
 
 /// `id@version`, as a request names a mod.
@@ -525,6 +650,11 @@ pub const HNMOD_CHANNEL: &str = "hnmod";
 /// so, with how many are ahead when the service knows, so nobody takes the wait for a build
 /// that hangs.
 pub fn waiting_line(ahead: Option<u32>, minutes: u64) -> String {
+    if minutes >= 15 {
+        return format!(
+            "Queued for {minutes} min. Still waiting for a GitHub macOS runner; no IPA yet. You can leave this screen."
+        );
+    }
     let line = match ahead {
         Some(0) => "Yours is next: waiting for a free machine".to_owned(),
         Some(1) => "In line: 1 other player's build is ahead of yours".to_owned(),
@@ -689,13 +819,45 @@ mod tests {
     fn the_content_list_has_no_mod_with_code() {
         let listed = content_in(CONTENT).expect("the list the app carries");
         assert!(listed.len() >= 30, "{}", listed.len());
-        assert!(listed.contains("additional_lights"));
+        assert!(listed.contains_key("additional_lights"));
         for code in ["jade_horizon", "clumps", "world_atlas", "speedometer"] {
-            assert!(!listed.contains(code), "{code}");
+            assert!(!listed.contains_key(code), "{code}");
         }
         assert!(content_in("<html>").is_none());
         assert!(content_in(r#"{"checked":"x"}"#).is_none());
         assert_eq!(content_in(r#"{"mods":{}}"#).map(|l| l.len()), Some(0));
+    }
+
+    /// The catalog installs the version CI checked, so the lists the app carries must name one for
+    /// every mod, or a mod without one would be installed in its newest, unchecked.
+    #[test]
+    fn the_lists_the_app_carries_name_the_checked_version_of_each_mod() {
+        for (what, list) in [
+            (
+                "catalog-buildable.json",
+                buildable_in(BUILDABLE, None).unwrap().1,
+            ),
+            ("catalog-content.json", content_in(CONTENT).unwrap()),
+        ] {
+            assert!(!list.is_empty(), "{what}");
+            for (id, version) in &list {
+                assert!(names_a_version(version), "{what}: {id}: {version:?}");
+            }
+        }
+        // The versions come as the check wrote them, whatever the id.
+        let content =
+            content_in(r#"{"mods":{"Hello":"1.2.3","dark":"x y","older":1,"plain":""}}"#).unwrap();
+        assert_eq!(
+            content.into_iter().collect::<Vec<_>>(),
+            [
+                ("Hello".to_owned(), "1.2.3".to_owned()),
+                // A version no build could ask for, or none: the mod stays listed, unpinned
+                // (empty), as a list of ids alone always read.
+                ("dark".to_owned(), String::new()),
+                ("older".to_owned(), String::new()),
+                ("plain".to_owned(), String::new()),
+            ]
+        );
     }
 
     #[test]
@@ -704,16 +866,33 @@ mod tests {
         // What is drawn knows the list without asking for it; the mods that change the game's own
         // source without a pure-mod_api iOS port are not on it.
         assert_eq!(buildable_known(), &built_with);
-        assert!(!built_with.contains("horizonmatica") && !built_with.contains("first_person_body"));
-        assert!(built_with.contains("voice_chat") && built_with.contains("earshot"));
-        assert!(built_with.contains("freecam_plus") && built_with.contains("universal_viewer"));
+        assert!(
+            !built_with.contains_key("horizonmatica")
+                && !built_with.contains_key("first_person_body")
+        );
+        assert!(built_with.contains_key("voice_chat") && built_with.contains_key("earshot"));
+        assert!(
+            built_with.contains_key("freecam_plus") && built_with.contains_key("universal_viewer")
+        );
         assert!(!engine.is_empty());
-        assert!(built_with.iter().all(|id| names_a_mod(id, "0")));
+        assert!(built_with.keys().all(|id| names_a_mod(id, "0")));
         let text =
             r#"{"engine":"starling-0.9.0","mods":{"zoom":"1.0.0","Bad Id":"1","gamma":"2"}}"#;
         let (of, mods) = buildable_in(text, Some("starling-0.9.0")).unwrap();
         assert_eq!(of, "starling-0.9.0");
-        assert_eq!(mods.into_iter().collect::<Vec<_>>(), ["gamma", "zoom"]);
+        assert_eq!(
+            mods.into_iter().collect::<Vec<_>>(),
+            [
+                ("gamma".to_owned(), "2".to_owned()),
+                ("zoom".to_owned(), "1.0.0".to_owned())
+            ]
+        );
+        // A list of ids alone (before the lists named versions) still reads: the mods are on it,
+        // with no version to hold them to.
+        let (_, old) =
+            buildable_in(r#"{"engine":"e","mods":{"zoom":true,"gamma":null}}"#, None).unwrap();
+        assert_eq!(old.get("zoom").map(String::as_str), Some(""));
+        assert_eq!(old.len(), 2);
         // Another engine's list, and what is no list.
         assert!(buildable_in(text, Some("starling-0.10.0")).is_none());
         assert!(buildable_in("<html>", None).is_none());
@@ -787,6 +966,7 @@ mod tests {
 
     #[test]
     fn a_waiting_build_says_whose_builds_it_waits_for() {
+        assert!(waiting_line(Some(0), 1148).contains("no IPA yet"));
         let said = |ahead| waiting_line(ahead, 4);
         assert_eq!(
             said(Some(12)),
@@ -946,7 +1126,10 @@ mod tests {
             );
             assert!(v.api.starts_with("native-1/"), "{}: {}", p.id, v.api);
             let kept = root.join("packaging/ios/older-bundles").join(&v.file.name);
-            let path = if kept.is_file() {
+            let local = root.join("mods/horizon").join(&v.file.name);
+            let path = if local.is_file() {
+                local
+            } else if kept.is_file() {
                 kept
             } else if let Some(dir) = &fetched {
                 dir.join(&v.file.name)
@@ -982,7 +1165,12 @@ mod tests {
             if !file.url.starts_with("https://raw.githubusercontent.com/") {
                 continue;
             }
-            let path = root.join("packaging/ios/older-bundles").join(&file.name);
+            let folder = if file.url.contains("/mods/horizon/") {
+                "mods/horizon"
+            } else {
+                "packaging/ios/older-bundles"
+            };
+            let path = root.join(folder).join(&file.name);
             let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             assert_eq!(bytes.len() as u64, file.size, "{}", p.id);
             let digest: String = sha2::Sha256::digest(&bytes)
@@ -1045,8 +1233,6 @@ mod tests {
             .filter(|(_, m)| m.hnmod)
             .map(|(id, _)| id.as_str())
             .collect();
-        // physics, Punchy PE and Actions & Stuff PE were dropped from the Catalog's list
-        // (758b57bd7c; their files stay in older-bundles/): the channel is what the list has.
         let expected = [
             "accurate_block_placement",
             "block_counter",
@@ -1054,6 +1240,11 @@ mod tests {
             "fps_hud",
             "liteminer",
             "low_health_alert",
+            "lively_hands",
+            "baritone",
+            "fast_trading",
+            "spotify_hud",
+            "zoomify",
         ];
         assert_eq!(channel, expected.into_iter().collect());
         let index = horizon_mod_package::index::Index::parse(&older_catalog()).unwrap();
@@ -1062,9 +1253,13 @@ mod tests {
             let tagged = p.tags.iter().any(|t| t == HNMOD_CHANNEL);
             assert_eq!(tagged, channel.contains(p.id.as_str()), "{}", p.id);
             if tagged {
-                let file = root
-                    .join("packaging/ios/older-bundles")
-                    .join(&p.versions[0].file.name);
+                let version = &p.versions[0];
+                let folder = if version.file.url.contains("/mods/horizon/") {
+                    "mods/horizon"
+                } else {
+                    "packaging/ios/older-bundles"
+                };
+                let file = root.join(folder).join(&version.file.name);
                 assert!(file.is_file(), "{}", file.display());
             }
         }

@@ -5,10 +5,10 @@
 /// tiled one, the screen held close and the app filling it.
 pub const PHONE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
-/// The app's name where the game says it: Horizon Pocket Edition's short name on iOS (this
-/// port, IOS-SYNC.md), Starling elsewhere. Credits keep naming Starling.
+/// The app's name where the game says it: Starling iOS on iOS (this port, IOS-SYNC.md),
+/// Starling elsewhere. Credits keep naming Starling.
 pub const APP_NAME: &str = if cfg!(target_os = "ios") {
-    "Horizon PE"
+    "Starling iOS"
 } else {
     "Starling"
 };
@@ -85,6 +85,8 @@ pub mod java_text;
 mod jei_sprites;
 pub mod jigsaw_block;
 pub mod keypad;
+pub mod raised;
+pub mod raised_screen;
 pub mod terrain_model;
 pub use horizon_polytone::creative_tabs as polytone_creative_tabs;
 pub use horizon_world::json_folder;
@@ -149,6 +151,7 @@ pub mod pvp_hud;
 pub mod spectator_shaders;
 pub use horizon_assets::resource_source;
 pub mod api_context;
+pub mod jetsam;
 pub mod radial_editor;
 pub mod radial_overlay;
 pub mod random_source;

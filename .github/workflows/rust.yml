@@ -16,7 +16,33 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    - name: System libraries
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libudev-dev
     - name: Build
-      run: cargo build --verbose
+      run: |
+        echo "::error::PROBE-BEFORE"
+        set -o pipefail
+        CARGO_TERM_COLOR=never cargo build --verbose 2>&1 | tee build.log || {
+          rc=$?
+          echo "::error::PROBE-IN-BLOCK rc=$rc"
+          sed 's/\x1b\[[0-9;]*m//g' build.log > plain.log
+          grep -E '^error(\[[0-9]+\])?:' plain.log | head -30 | sed 's/^/::error::/' || true
+          grep -m1 -A15 '^error' plain.log | sed 's/^/::error::/' || true
+          grep -m1 -A15 'panicked at' plain.log | sed 's/^/::error::/' || true
+          grep -m1 -A15 '^error\[' plain.log | sed 's/^/::error::/' || true
+          echo "::error::cargo build failed (exit $rc)"
+          exit $rc
+        }
     - name: Run tests
-      run: cargo test --verbose
+      run: |
+        set -o pipefail
+        CARGO_TERM_COLOR=never cargo test --verbose 2>&1 | tee test.log || {
+          rc=$?
+          sed 's/\x1b\[[0-9;]*m//g' test.log > plain-test.log
+          grep -E '^error(\[[0-9]+\])?:' plain-test.log | head -30 | sed 's/^/::error::/' || true
+          grep ' FAILED$' plain-test.log | sed 's/^/::error::/' || true
+          grep -m1 -A15 '^error' plain-test.log | sed 's/^/::error::/' || true
+          grep -m1 -A12 'panicked at' plain-test.log | sed 's/^/::error::/' || true
+          echo "::error::cargo test failed (exit $rc)"
+          exit $rc
+        }

@@ -119,6 +119,10 @@ impl BlockStates<'_> {
     pub fn replaceable(&self, state: BlockState) -> Option<bool> {
         self.backend?.block_state_replaceable(state)
     }
+    /// `BlockState.isSolidRender`: a full collision cube alone does not imply occlusion.
+    pub fn is_solid_render(&self, state: BlockState) -> Option<bool> {
+        self.backend?.block_state_is_solid_render(state)
+    }
     /// How hard `state` is to break (`BlockBehaviour.Properties.destroyTime`, as
     /// `BlockState.getDestroySpeed` reads it): stone 1.5, obsidian 50, -1 for a block that
     /// can't be broken. None as for `replaceable`.

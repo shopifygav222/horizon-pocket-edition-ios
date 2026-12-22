@@ -38,6 +38,59 @@ fn observed_overlay_id(overlays: &[(bool, &'static str)]) -> Option<&'static str
     overlays.iter().find_map(|(open, id)| open.then_some(*id))
 }
 
+/// Keys [`Game::auto_assign_mod_keys`] offers a mod whose default another binding
+/// holds, in order. Whatever a binding already holds is skipped there; the game's
+/// own keys are claims of theirs, so they are taken before any of these are.
+const AUTO_KEY_CANDIDATES: &[&str] = &[
+    "key.keyboard.b",
+    "key.keyboard.c",
+    "key.keyboard.f",
+    "key.keyboard.g",
+    "key.keyboard.h",
+    "key.keyboard.i",
+    "key.keyboard.j",
+    "key.keyboard.k",
+    "key.keyboard.l",
+    "key.keyboard.m",
+    "key.keyboard.n",
+    "key.keyboard.r",
+    "key.keyboard.u",
+    "key.keyboard.v",
+    "key.keyboard.x",
+    "key.keyboard.y",
+    "key.keyboard.z",
+    "key.keyboard.0",
+    "key.keyboard.1",
+    "key.keyboard.2",
+    "key.keyboard.3",
+    "key.keyboard.4",
+    "key.keyboard.5",
+    "key.keyboard.6",
+    "key.keyboard.7",
+    "key.keyboard.8",
+    "key.keyboard.9",
+    "key.keyboard.f2",
+    "key.keyboard.f5",
+    "key.keyboard.f6",
+    "key.keyboard.f7",
+    "key.keyboard.f8",
+    "key.keyboard.f9",
+    "key.keyboard.f10",
+    "key.keyboard.f11",
+    "key.keyboard.f12",
+    "key.keyboard.semicolon",
+    "key.keyboard.apostrophe",
+    "key.keyboard.comma",
+    "key.keyboard.period",
+    "key.keyboard.slash",
+    "key.keyboard.left.bracket",
+    "key.keyboard.right.bracket",
+    "key.keyboard.backslash",
+    "key.keyboard.minus",
+    "key.keyboard.equal",
+    "key.keyboard.grave.accent",
+];
+
 impl Game<'_> {
     pub(super) fn observed_screen_view(&self) -> Option<ScreenView<'_>> {
         let book = self.book.as_ref().map(super::books::BookScreen::id);
@@ -212,7 +265,7 @@ impl Game<'_> {
     /// A mod's own screen cannot open now: over the title screen, a book, a
     /// sign editor, a dialog or a prompt, with no player or a
     /// world loading, or on a guest's behalf.
-    fn mod_screen_blocked(&self) -> bool {
+    pub(in crate::game) fn mod_screen_blocked(&self) -> bool {
         self.title.is_some()
             || self.lan_acting.is_some()
             || self.player.is_none()
@@ -2150,7 +2203,11 @@ impl Game<'_> {
         self.native_gui_layer_pre(layer, batch, &mut canceled);
         // Starling: the hooks Horizon's mods have, with `&mut self` (starling/native_compat.rs).
         self.native_gui_layer_pre_old(layer, batch, &mut canceled);
-        let drawn = (!canceled).then(|| draw(self, batch));
+        // Horizon PE: Raised moves the layer the player's groups name (`horizon_client::raised`).
+        let drawn = (!canceled).then(|| match horizon_client::raised::layer_of(layer) {
+            Some(raised) => self.raised_layer(raised, batch, draw),
+            None => draw(self, batch),
+        });
         self.native_gui_layer_post(layer, batch);
         self.native_gui_layer_post_old(layer, batch);
         drawn
@@ -2178,6 +2235,9 @@ impl Game<'_> {
             let Some(layer) = order.mod_layer(at) else {
                 continue;
             };
+            // Horizon PE: Raised moves a mod's layer by the groups that hold it, else by its
+            // "unknown" layer.
+            let mark = crate::game::raised_hud::HudShift::begin(batch);
             let mut canceled = false;
             self.native_gui_layer_pre(layer, batch, &mut canceled);
             self.native_gui_layer_pre_old(layer, batch, &mut canceled);
@@ -2186,6 +2246,7 @@ impl Game<'_> {
             }
             self.native_gui_layer_post(layer, batch);
             self.native_gui_layer_post_old(layer, batch);
+            mark.finish(batch, self.raised_mod_layer_shift(layer));
         }
         // Past `until` itself: it is drawn next, by `gui_layer`.
         self.hud_layer_next = Some(next.max(end + usize::from(until.is_some())));
@@ -3269,6 +3330,62 @@ impl Game<'_> {
         }
         // Starling: and the mods made for the old hooks (native_compat.rs).
         self.list_old_native_mods();
+        self.auto_assign_mod_keys();
+    }
+
+    /// A key another binding already holds: a mod that is on and still at its default
+    /// gets a key of its own, so two mods (or a mod and the game) never share one the
+    /// moment they are on — what Options > Controls then shows as a duplicate keybind.
+    /// A key the player chose is kept. Every key an on mod resolves to is claimed
+    /// before any assignment, so no mod is handed another's default.
+    fn auto_assign_mod_keys(&mut self) {
+        let mut claimed: std::collections::BTreeSet<String> = horizon_client::keybinds::MAPPINGS
+            .iter()
+            .map(|(name, _, _)| self.settings.keys.get(name).to_owned())
+            .filter(|key| key != "key.keyboard.unknown")
+            .collect();
+        // First: what every mod that is on holds now (its choice, else its default).
+        // Second: the ones still at a default nobody else left them take a free key.
+        let mut moves: Vec<(String, String, u32)> = Vec::new();
+        for row in &self.settings.mods.installed {
+            if !self.settings.mods.enabled.contains(&row.id) {
+                continue;
+            }
+            let Some(page) = &row.native else {
+                continue;
+            };
+            for mapping in &page.mappings {
+                let (key, modifiers) = self.settings.mods.binding(
+                    &row.id,
+                    &mapping.id,
+                    (&mapping.key, mapping.modifiers),
+                );
+                if key == "key.keyboard.unknown" {
+                    continue;
+                }
+                let chosen = self
+                    .settings
+                    .mods
+                    .keys
+                    .get(&row.id)
+                    .is_some_and(|keys| keys.contains_key(&mapping.id));
+                let first = claimed.insert(key);
+                if !chosen && !first {
+                    // A default another binding already holds: moved in the second pass.
+                    moves.push((row.id.clone(), mapping.id.clone(), modifiers));
+                }
+            }
+        }
+        for (id, name, modifiers) in moves {
+            let Some(free) = AUTO_KEY_CANDIDATES
+                .iter()
+                .find(|candidate| !claimed.contains(**candidate))
+            else {
+                continue;
+            };
+            self.settings.mods.set_binding(&id, &name, free, modifiers);
+            claimed.insert((*free).to_owned());
+        }
     }
     /// The settings mod `mod_id` registered, with their kept values, as its page shows them.
     fn native_page_settings(&self, mod_id: &str) -> Vec<NativeSetting> {

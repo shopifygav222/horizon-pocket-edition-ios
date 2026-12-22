@@ -82,7 +82,7 @@ const EARLIER_1_1_0: Earlier = Earlier {
 /// Every change of 1.1.2 a player can see (the owner's word, 2026-11-30): its card scrolls.
 const NEW_1_1_2: &[&str] = &[
     "A build with your mods now takes about 5 minutes, not 30 to 60.",
-    "59 older-format mods are in the Catalog, under Older. Tap New mods to see them.",
+    "67 older-format mods are in the Catalog, under Older. Tap New mods to see them.",
     "ViaHorizon in the Catalog joins servers of older versions, 1.8 up to 1.21.",
     "Zoom and waypoint mods bring their touch buttons, shown only with the mod.",
     "The Mods page names a mod that makes a build take 30 to 60 minutes.",
@@ -147,7 +147,10 @@ const NEW_1_1_4: &[&str] = &[
     "Sound Physics: far cliffs and ravines now send back a distant echo.",
     "Every new mod has its switch and settings in Options > Mods.",
 ];
-const FIXED_1_1_4: &[&str] = &["Updates now come from this edition's own releases."];
+const FIXED_1_1_4: &[&str] = &[
+    "Updates now come from this edition's own releases.",
+    "A server's resource pack, as on CubeCraft, no longer spoils the touch buttons.",
+];
 
 /// 1.1.4's notes under a later release's: all of them (it had no Controls part).
 const EARLIER_1_1_4: Earlier = Earlier {
@@ -163,8 +166,40 @@ const EARLIER_1_1_4_AGO: Earlier = Earlier {
     heading: "In 1.1.4",
     ..EARLIER_1_1_4
 };
-const FIXED_1_1_5: &[&str] =
-    &["A server's resource pack, as on CubeCraft, no longer spoils the touch buttons."];
+const NEW_1_1_5: &[&str] = &[
+    "Raised moves the HUD where you want it: Options > Controls > Touch > Raised.",
+    "Each Raised profile keeps its own layout, and New starts from the default one.",
+    "Raised can shrink or hide the scoreboard, boss bars and other overlays.",
+    "The H and ... buttons are one item in the controls editor: move, size, fade.",
+    "Buttons have a new Single mode: one press per touch (Mode in the editor).",
+    "Fullbright now works on servers too: Graphics > Quality > Lighting and entities.",
+    "Sound on silent plays the game with the silent switch on (Music & Sounds).",
+    "The title screen shows while the game loads, not a black screen with a log.",
+    "28 more mods in the Catalog can be built into the app.",
+];
+const FIXED_1_1_5: &[&str] = &[
+    "The D-pad's middle button stays in the middle of the D-pad.",
+    "The hotbar can be as big with the D-pad as with the joystick.",
+    "Attack no longer stays on after a finger lifts as a screen opens.",
+    "One tap no longer keeps placing blocks until the next tap.",
+    "A hold to mine works with a shield or food in the offhand.",
+    "Scroll Wheel Down goes to the next slot, and the wheel buttons scroll menus.",
+    "Buttons at 0% opacity still take touches.",
+    "A Swipe button now holds only while your finger is over it.",
+    "Sprint no longer flickers on and off on a slow server.",
+    "On a friend's world, your items come back after the host signs in or out.",
+    "With a shader pack, leaf edges no longer show what is behind them.",
+    "With a shader pack, far land no longer shows black squares.",
+    "A shader pack that stops the app is turned off at the next start.",
+    "A shader pack now turns on in a world that has a content mod.",
+    "A Catalog mod is built in the version that was checked to build.",
+    "Data packs you add are offered in Create World.",
+    "A resource pack that lists a Java mod as required now installs without it.",
+    "A resource pack with a badly named model file loads its other models.",
+    "A control layout copied into the Controls folder now shows up and loads.",
+    "Bedrock Inventory stays off once you turn it off.",
+    "JEI is gone from the Catalog: its author took the mod's files down.",
+];
 
 /// 1.1.6's notes under a later release's: all of them (it had no Controls part).
 const EARLIER_1_1_6: Earlier = Earlier {
@@ -178,7 +213,7 @@ const EARLIER_1_1_6: Earlier = Earlier {
         "New mods: Death Coordinates, Durability Notifier and Day Clock.",
         "Orbital Laser: 15 orbital strikes, the Uplink wheel and touch controls.",
         "Voice Chat in LAN, Shared Worlds, Earshot and Horizon Voice Chat.",
-        "LiteMiner, Punchy PE, Actions & Stuff PE, Bridging and Physics.",
+        "LiteMiner, Punchy PE, Bridging and Physics.",
         "Full 298-project Horizon Catalog, Resource Packs and Vietnamese UI.",
     ],
     fixed: &[
@@ -187,16 +222,63 @@ const EARLIER_1_1_6: Earlier = Earlier {
     ],
 };
 
-/// 1.1.5's notes under a later release's: all of them (a fix alone).
+/// 1.1.5's notes under a later release's: all of them (it had no Controls part).
 const EARLIER_1_1_5: Earlier = Earlier {
     heading: "In 1.1.5, the release before",
     version: "1.1.5",
     controls: &[],
-    new: &[],
+    new: NEW_1_1_5,
     fixed: FIXED_1_1_5,
 };
 
+pub const VI_118: Notes = Notes {
+    version: "1.1.8",
+    controls: &["Chọn ảnh PNG hoặc GIF làm con trỏ trong phần Điều khiển."],
+    new: &[
+        "Horizon Pocket Edition nay mang tên Starling iOS.",
+        "Có hai bản cài: tiêu chuẩn và tích hợp mod.",
+        "Tùy chỉnh bộ đếm FPS và hiệu ứng chuyển trang của trình khởi chạy.",
+    ],
+    fixed: &["Khôi phục các mod cũ trong Catalog."],
+    earlier: &[],
+    mods_list: false,
+};
+
 const NOTES: &[Notes] = &[
+    Notes {
+        version: "2.0.0",
+        // This release: upstream's 1.1.5 merged in, both mod lists in one build, and this
+        // edition's own fixes. No Controls part: the changes are options and buttons to turn on.
+        controls: &[],
+        new: &[
+            "Upstream's 1.1.5 is merged in: Raised HUD editing and Single-mode buttons.",
+            "Fullbright on servers, Sound on silent, and the H and ... buttons in the editor.",
+            "Every catalog and buildable mod compiles into one build, off until you Install.",
+            "Each mod's touch button gets its own key, so two never share one.",
+            "Eclipse shader: water ripples when you wade in, and boats ride the swell.",
+        ],
+        fixed: &[
+            "A shader pack that stops the app is turned off at the next start.",
+            "A control layout copied into the Controls folder now shows up and loads.",
+            "The D-pad's middle button stays in the middle of the D-pad.",
+            "A hold to mine works with a shield or food in the offhand.",
+            "JEI is gone from the Catalog: its author took the mod's files down.",
+        ],
+        earlier: &[],
+        mods_list: false,
+    },
+    Notes {
+        version: "1.1.8",
+        controls: &["Pick a PNG or GIF cursor in Controls."],
+        new: &[
+            "Horizon Pocket Edition is now Starling iOS.",
+            "Choose the standard edition or the edition with bundled mods.",
+            "Customize the FPS counter and launcher transitions.",
+        ],
+        fixed: &["Restored older mods in the Catalog."],
+        earlier: &[],
+        mods_list: false,
+    },
     Notes {
         version: "1.1.7",
         // This fork's own release: the unlocked frame cap, the Rec button, the pause Mods row.
@@ -237,7 +319,7 @@ const NOTES: &[Notes] = &[
             "New mods: Death Coordinates, Durability Notifier and Day Clock.",
             "Orbital Laser: 15 orbital strikes, the Uplink wheel and touch controls.",
             "Voice Chat in LAN, Shared Worlds, Earshot and Horizon Voice Chat.",
-            "LiteMiner, Punchy PE, Actions & Stuff PE, Bridging and Physics.",
+            "LiteMiner, Punchy PE, Bridging and Physics.",
             "Full 298-project Horizon Catalog, Resource Packs and Vietnamese UI.",
         ],
         fixed: &[
@@ -257,11 +339,14 @@ const NOTES: &[Notes] = &[
     },
     Notes {
         version: "1.1.5",
-        // Horizon PE 1.1.4's fix, synced into this fork: a fix alone, no Controls or New part.
+        // Raised and the rest are things to turn on, not how the game is played: no Controls
+        // part. Every change a player can see, as 1.1.2's card (the owner's word, 2026-12-19:
+        // flawless): the card scrolls, the most noticed lines first.
         controls: &[],
-        new: &[],
+        new: NEW_1_1_5,
         fixed: FIXED_1_1_5,
-        // This fork's 1.1.4 and the releases before it: said again, the newest first.
+        // 1.1.4, 1.1.3, 1.1.2, 1.1.1 and 1.1.0 came out days before: their news is said again,
+        // the newest first, for whoever skipped them. 1.1.2's part names the New mods button.
         earlier: &[
             EARLIER_1_1_4,
             EARLIER_1_1_3,
@@ -347,6 +432,18 @@ pub fn notes(version: &str) -> Option<&'static Notes> {
 /// card's list. The authors' own summaries are the Catalog's; some say nothing on a phone or
 /// only name the mod. Every older-format mod a build of this release takes has its line (tested).
 const NEW_MODS_1_1_2: &[(&str, &str)] = &[
+    ("baritone", "pathfinding and automated navigation"),
+    ("fast_trading", "quick villager trades"),
+    ("spotify_hud", "a music status overlay for Spotify"),
+    ("zoomify", "adjustable camera zoom"),
+    ("auto_tool", "pick a suitable tool from the hotbar"),
+    ("orbital", "orbital laser effects"),
+    (
+        "physics",
+        "block fragments, falling structures and rolling items",
+    ),
+    ("punchy", "first-person hand movements and camera animation"),
+    ("wrench", "rotate supported blocks with a stick"),
     ("appleskin", "how much hunger and saturation a food gives"),
     (
         "armor_status",
@@ -450,10 +547,6 @@ const NEW_MODS_1_1_2: &[(&str, &str)] = &[
     (
         "biomecompass",
         "craft a compass that finds the nearest biome you pick",
-    ),
-    (
-        "block_debris",
-        "a broken block bursts into small pieces of itself",
     ),
     ("chat_animation", "new chat messages slide up and fade in"),
     (
@@ -599,6 +692,9 @@ mod tests {
 
     #[test]
     fn the_notes_show_once_for_an_update_and_for_a_new_install() {
+        assert!(due("1.1.8", Some("1.1.7")).is_some());
+        assert!(due("1.1.8", Some("1.1.8")).is_none());
+        assert_eq!(VI_118.version, notes("1.1.8").unwrap().version);
         let notes = due("1.1.0", None).expect("a new install");
         assert_eq!(notes.version, "1.1.0");
         assert!(due("1.1.0", Some("1.0.0")).is_some(), "an update");
@@ -720,16 +816,12 @@ mod tests {
         );
     }
 
-    /// 1.1.4's card has its own notes, then 1.1.3's, 1.1.2's, 1.1.1's and 1.1.0's; 1.1.2's had
-    /// 1.1.1's and 1.1.0's.
+    /// 1.1.5's card has its own notes, then 1.1.4's, 1.1.3's, 1.1.2's, 1.1.1's and 1.1.0's;
+    /// 1.1.2's had 1.1.1's and 1.1.0's.
     #[test]
     fn the_newest_card_carries_the_releases_before_it_in_order() {
-        let notes = notes("1.1.4").expect("1.1.4's notes");
+        let notes = notes("1.1.5").expect("1.1.5's notes");
         let carried: Vec<_> = notes.earlier.iter().map(|e| e.version).collect();
-        assert_eq!(carried, ["1.1.3", "1.1.2", "1.1.1", "1.1.0"]);
-        // This fork's 1.1.5 carries its 1.1.4, then the same four.
-        let newest = super::notes("1.1.5").expect("1.1.5's notes");
-        let carried: Vec<_> = newest.earlier.iter().map(|e| e.version).collect();
         assert_eq!(carried, ["1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0"]);
         // 1.1.6 carries 1.1.5, then the same five.
         let newest = super::notes("1.1.6").expect("1.1.6's notes");
@@ -771,7 +863,6 @@ mod tests {
                     assert_eq!(earlier.controls, theirs.controls);
                 }
                 for (ours, own) in [(earlier.new, theirs.new), (earlier.fixed, theirs.fixed)] {
-                    // Empty only where the release had no such part (1.1.5's New).
                     assert!(!ours.is_empty() || own.is_empty());
                     for line in ours {
                         assert!(own.contains(line), "{line}");
@@ -791,16 +882,15 @@ mod tests {
         );
     }
 
-    /// Each line is one short sentence. (1.1.2's card names every change, the owner's word,
-    /// and scrolls; the releases before kept theirs to a screen.)
+    /// Each line is one short sentence. (1.1.2's and 1.1.5's cards name every change, the
+    /// owner's word, and scroll; the releases before kept theirs to a screen.)
     #[test]
     fn the_notes_are_short() {
         for notes in NOTES {
-            // A release of fixes alone has no New part (1.1.5, Horizon PE 1.1.4's fix); the
-            // card skips an empty part.
+            // A release of fixes alone has no New part; the card skips an empty part.
             assert!(!notes.fixed.is_empty());
-            assert!(!notes.new.is_empty() || notes.version == "1.1.5");
-            if notes.version != "1.1.2" {
+            assert!(!notes.new.is_empty() || notes.version == "1.1.4");
+            if !matches!(notes.version, "1.1.2" | "1.1.5") {
                 // What the card shows before it is scrolled: a heading costs a line and a half,
                 // and the card is no taller with three of them.
                 let headings = if notes.controls.is_empty() { 2 } else { 3 };

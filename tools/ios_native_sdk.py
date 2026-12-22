@@ -44,8 +44,10 @@ import zipfile
 from pathlib import Path
 
 try:
+    import ios_community
     from ios_native_sdk_ports import adapt_for_ios
 except ImportError:  # pragma: no cover - imported as `tools.ios_native_sdk`
+    from tools import ios_community
     from tools.ios_native_sdk_ports import adapt_for_ios
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -340,6 +342,9 @@ def package_manifest(p: dict) -> str:
     lines = ["[package]", f'name = "hmod-{p["id"]}"', f'version = "0.0.0"', f'edition = "{p["edition"]}"',
              "publish = false", "", "[lib]", f'name = "hmod_{p["id"]}"', 'path = "src/lib.rs"', "",
              "[dependencies]"]
+    if (p["id"], p.get("version")) == ("voicechat_client", "0.4.0"):
+        controller = (ROOT / "crates/horizon-gamecontroller").as_posix()
+        lines.append(f'horizon-gamecontroller = {{ path = "{controller}" }}')
     for name, spec in p["dependencies"]:
         if spec is None:
             package = "" if name == API else f'package = "{API}", '
@@ -369,7 +374,7 @@ def built_mods(plans: list[dict]) -> str:
         f'    mod_platform::__private::native::BuiltMod {{\n        id: "{p["id"]}",\n'
         f'        version: "{p["version"]}",\n        side: mod_platform::Side::{p["side"]},\n    }},\n'
         for p in plans)
-    entries = "".join(f'        hmod_{p["id"]}::horizon_pe_entry::entry(),\n' for p in plans)
+    entries = "".join(f'                "{p["id"]}" => hmod_{p["id"]}::horizon_pe_entry::entry(),\n' for p in plans)
     names = ", ".join(f'{p["id"]} {p["version"]}' for p in plans)
     return f'''//! The code mods this app was built with: {names}. Written by tools/ios_native_sdk.py for this
 //! build; the file in the repository is the one of an app without mods.
@@ -380,8 +385,7 @@ static BUILT: &[mod_platform::__private::native::BuiltMod] = &[
 
 /// The mods' entries and typed listeners in the order they were built in, and their packages (beside
 /// the program, in `horizon-native-mods/`), for `horizon_mod_host::load_code`. A package that does not
-/// read leaves every mod out, with the reason in the log: the engine refuses an entry without its
-/// checked manifest.
+/// read is isolated: no entry runs without its own checked manifest.
 pub fn built() -> (
     Vec<mod_platform::ModEntry>,
     Vec<horizon_mod_host::SlotListener>,
@@ -390,16 +394,32 @@ pub fn built() -> (
     let packages = std::env::current_exe()
         .map_err(|error| error.to_string())
         .and_then(|program| {{
-            horizon_mod_package::runtime::Runtime::load(&program, BUILT)
-                .map_err(|error| error.to_string())
+            use horizon_mod_package::runtime::Runtime;
+            // The signed app inventory is immutable across world changes. Keep the
+            // fast path to one pass; retry only after a package validation error.
+            Runtime::load(&program, BUILT).or_else(|error| {{
+                eprintln!("Horizon: isolating invalid built-in packages: {{error}}");
+                static VALID: std::sync::OnceLock<Vec<mod_platform::__private::native::BuiltMod>> = std::sync::OnceLock::new();
+                let valid = VALID.get_or_init(|| BUILT.iter().filter_map(|expected| {{
+                    Runtime::load(&program, std::slice::from_ref(expected)).ok().map(|_| *expected)
+                }}).collect());
+                if valid.is_empty() {{ return Err(error.to_string()); }}
+                Runtime::load(&program, valid).map_err(|e| e.to_string())
+            }})
         }});
     match packages {{
         Ok(packages) => {{
             // In stderr.log, before the game's own log opens (the Simulator's check reads it).
-            eprintln!("Horizon: mods built into this app: {names}");
+            if packages.built().len() == BUILT.len() {{
+                eprintln!("Horizon: mods built into this app: {names}");
+            }} else {{
+                eprintln!("Horizon: validated subset: {{:?}}", packages.built());
+            }}
+            let entries = packages.built().iter().map(|record| match record.id {{
+{entries}                _ => unreachable!("not in the compiled inventory"),
+            }}).collect();
             (
-                vec![
-{entries}                ],
+                entries,
                 Vec::new(),
                 packages,
             )
@@ -547,6 +567,35 @@ def content(index: Path, report: Path) -> None:
     print(f"{runs} of {len(rows)} content mods are content alone")
 
 
+def package_bytes(index: Path, mod_id: str, version: str) -> bytes:
+    # Only the committed catalog can name a local file, never the remote index.
+    local = ROOT / "mods/horizon"
+    for entry in json.loads((local / "catalog.json").read_text()):
+        if entry["route"] != "sdk" or (entry["id"], entry["version"]) != (mod_id, version):
+            continue
+        if (mod_id, version) in projects(index)[1] or (mod_id, version) in projects(BUNDLED_INDEX)[1]:
+            raise Refused(f"{mod_id} {version}: revoked")
+        data = (local / entry["file"]).read_bytes()
+        if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            raise Refused(f"{mod_id}: local package checksum mismatch")
+        return data
+    return fetch(find(index, mod_id, version))
+
+
+def runtime_manifest(key: str, data: bytes) -> bytes:
+    """Adapt only known metadata differences in the verified iOS packages."""
+    if key == 'musica@1.16.0' and 'mixins' not in tomllib.loads(data.decode())['native']:
+        script = (ROOT / 'packaging/android/native_build.sh').read_text()
+        rev = re.search(r'^MIXINS_REV=([0-9a-f]{40})$', script, re.M)
+        if not rev or data.count(b'[native]') != 1:
+            raise Refused('Missing Starling mixins revision or native section')
+        data = data.replace(b'[native]', b'[native]\nmixins = "' + rev[1].encode() + b'"', 1)
+    if key == 'gliders@0.1.3':
+        # Keep attribution in the shipped file; this engine rejects unknown TOML fields.
+        data = re.sub(rb'(?m)^ported_from\s*=', b'# ported_from =', data)
+    return data
+
+
 def add(index: Path, out: Path, wanted: list[str]) -> None:
     asked = []
     for item in wanted:
@@ -566,14 +615,23 @@ def add(index: Path, out: Path, wanted: list[str]) -> None:
     plans = []
     for mod_id, version in sorted(asked):
         try:
-            raw_files = rebase_manifest_root(members(fetch(find(index, mod_id, version))))
+            key = f"{mod_id}@{version}"
+            if key in ios_community.PINS:
+                if any((mod_id, version) in projects(path)[1] for path in (index, BUNDLED_INDEX)):
+                    raise Refused(f"{key}: revoked")
+                raw_files = ios_community.sdk_files(key, members)
+            else:
+                raw_files = rebase_manifest_root(members(package_bytes(index, mod_id, version)))
             build_files = adapt_for_ios(raw_files)
             p = plan(build_files)
             if (p["id"], p["version"]) != (mod_id, version):
                 raise Refused(f"{mod_id} {version}: the package says it is {p['id']} {p['version']}")
         except Refused as why:
             sys.exit(f"ios_native_sdk: {why}")
-        # The package as it came, for the app: the engine reads a built mod's manifest and content.
+        # The engine parses this separately from the build-time SDK crate.
+        if key in ios_community.PINS:
+            raw_files = dict(raw_files)
+            raw_files['horizon-mod.toml'] = runtime_manifest(key, raw_files['horizon-mod.toml'])
         for name, data in raw_files.items():
             target = out / "horizon-native-mods" / mod_id / name
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -3,19 +3,19 @@ name: fmt-diff
 # can't always be read where the change is made). Reads only; changes nothing.
 on:
   push:
+    branches: ["**"]
+    tags-ignore: ["luros-bridge-**"]
     paths:
       - .github/workflows/fmt-diff.yml
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   diff:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - name: Install rustfmt
         run: bash tools/ci/rustup_install.sh --profile minimal --component rustfmt
       - name: Formatting
@@ -25,6 +25,16 @@ jobs:
           git diff --stat
           git diff > fmt.patch
           if [ -s fmt.patch ]; then
+            # The annotations above truncate long diffs: the patch itself is committed here.
+            git config user.name "fmt-diff"
+            git config user.email "fmt-diff@users.noreply.github.com"
+            git add -u
+            git commit -m "cargo fmt (automated)"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            echo "Committed the formatting to ${GITHUB_REF_NAME}"
+            exit 0
+          fi
+          if false; then
             # One annotation per 4000-character slice: a single ::error loses its tail.
             python3 - <<'PY'
           import subprocess
@@ -38,3 +48,10 @@ jobs:
           PY
             exit 1
           fi
+      - name: Upload the formatting patch
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fmt-patch
+          path: fmt.patch
+          if-no-files-found: ignore

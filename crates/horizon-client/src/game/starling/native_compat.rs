@@ -416,6 +416,20 @@ impl Game<'_> {
             .mods
             .installed
             .retain(|row| !mods.iter().any(|m| m.id == row.id));
+        // Both hooks can ship together, but only one may own the hands.
+        if mods.iter().any(|m| m.id == "punchy")
+            && mods.iter().any(|m| m.id == "ans_beyond")
+            && self.on("punchy")
+            && self.on("ans_beyond")
+        {
+            let off = if self.settings.mods.enabled.contains("ans_beyond") {
+                "punchy"
+            } else {
+                "ans_beyond"
+            };
+            self.settings.mods.enabled.remove(off);
+            self.settings.mods.disabled.insert(off.into());
+        }
         for m in mods {
             let mut settings = self.old_native_settings(&m.id);
             // Horizon PE: and its config files' values, or its On switch (auto_settings.rs).
@@ -574,7 +588,9 @@ fn old_hint(label: &str) -> Option<(String, f64, f64, f64, String)> {
     let max = parts.next()?.parse().ok()?;
     let step = parts.next()?.parse().ok()?;
     let rest = parts.next()?;
-    if key.is_empty() || !(min < max) || !(step > 0.0) {
+    let ordered = min < max;
+    let positive = step > 0.0;
+    if key.is_empty() || !ordered || !positive {
         return None;
     }
     Some((key.to_owned(), min, max, step, rest.to_owned()))

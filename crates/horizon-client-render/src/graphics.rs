@@ -55,6 +55,108 @@ pub fn forget_start_markers_after_panic() {
     }
 }
 
+/// Written beside it while a shader pack is in use for a world (`gfx::Renderer::watch_pack`):
+/// from the moment it starts loading until it has drawn for [`PACK_STABLE`], and removed at once
+/// when the world, the pack or the app is left, or the app goes to the background (the system
+/// may end it there, which is no fault of the pack's). Found at the next start, the game ended
+/// while the pack ran, as it does when a pack keeps the phone's GPU busy until the system
+/// stops it, or fills its memory: wgpu reports neither as a lost device. That start does not
+/// load the pack ([`Graphics::load`]), so it doesn't end every start after it.
+pub const PACK_MARKER: &str = "horizon-shader-pack-pending";
+/// How long a shader pack draws a world's frames before the game trusts it: the system ends an
+/// app that overloads the GPU within seconds, and one that fills its memory as the world loads.
+pub const PACK_STABLE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What the shader pack is doing in the frame just drawn (`PackWatch::step`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackUse {
+    /// None, or the world isn't drawn (a menu, the app in the background).
+    Idle,
+    /// Its programs are being built.
+    Loading,
+    /// It draws the world.
+    Drawing,
+}
+
+/// What `PackWatch::step` asks of the marker file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkerStep {
+    Keep,
+    Write,
+    Remove,
+}
+
+/// When a shader pack's marker ([`PACK_MARKER`]) is on disk, from what each frame says the pack
+/// is doing. Its writes and removals are the caller's.
+#[derive(Clone, Debug, Default)]
+pub struct PackWatch {
+    written: bool,
+    /// When the pack's first frame was drawn, since it last loaded.
+    drawing_since: Option<std::time::Instant>,
+    /// It drew for [`PACK_STABLE`]: no marker until it loads again.
+    proven: bool,
+}
+
+impl PackWatch {
+    pub fn step(&mut self, using: PackUse, now: std::time::Instant) -> MarkerStep {
+        match using {
+            PackUse::Idle => {
+                self.drawing_since = None;
+                self.proven = false;
+                if std::mem::take(&mut self.written) {
+                    MarkerStep::Remove
+                } else {
+                    MarkerStep::Keep
+                }
+            }
+            // A pack loading again (another dimension's) builds its pipelines anew.
+            PackUse::Loading => {
+                self.drawing_since = None;
+                self.proven = false;
+                self.write()
+            }
+            PackUse::Drawing if self.proven => MarkerStep::Keep,
+            PackUse::Drawing => {
+                let since = *self.drawing_since.get_or_insert(now);
+                if now.saturating_duration_since(since) >= PACK_STABLE {
+                    self.proven = true;
+                    self.written = false;
+                    MarkerStep::Remove
+                } else {
+                    self.write()
+                }
+            }
+        }
+    }
+
+    fn write(&mut self) -> MarkerStep {
+        if std::mem::replace(&mut self.written, true) {
+            MarkerStep::Keep
+        } else {
+            MarkerStep::Write
+        }
+    }
+}
+
+/// The shader pack a start found [`PACK_MARKER`] for and turned off, until the game has told the
+/// player ([`take_pack_turned_off`]).
+static PACK_TURNED_OFF: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The pack the start turned off (see [`PACK_MARKER`]), once.
+pub fn take_pack_turned_off() -> Option<String> {
+    PACK_TURNED_OFF
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+}
+
+/// Takes the picked shader pack out of `pack` for a start that found [`PACK_MARKER`], and says
+/// which it was, if any. Only the pick goes: the profile and the pack's own options stay for
+/// when the player picks it again.
+fn pack_turned_off(pack: &mut String) -> Option<String> {
+    Some(std::mem::take(pack)).filter(|name| !name.is_empty())
+}
+
 /// What the system reports for the display HDR output goes to, in nits in HDR output's
 /// scale: where its SDR white sits (the desktop's white) and the peak. Each renderer keeps its
 /// own display's (`gfx::DisplayReading`).
@@ -165,6 +267,100 @@ impl Preset {
             .into_iter()
             .find(|p| p.name() == s)
             .unwrap_or_default()
+    }
+}
+
+/// Performance mode (Performance graphics): a bundle of the speed settings, like a preset.
+/// Picking one applies its frame cap, resolution, distances, particles, clouds and battery
+/// saver; changing any of those by hand afterwards leaves the mode showing the last bundle
+/// picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PerfMode {
+    BatterySaver,
+    #[default]
+    Balanced,
+    Performance,
+}
+impl PerfMode {
+    pub const ALL: [PerfMode; 3] = [
+        PerfMode::BatterySaver,
+        PerfMode::Balanced,
+        PerfMode::Performance,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::BatterySaver => "battery_saver",
+            Self::Balanced => "balanced",
+            Self::Performance => "performance",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BatterySaver => "Battery Saver",
+            Self::Balanced => "Balanced",
+            Self::Performance => "Performance",
+        }
+    }
+    fn parse(s: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.name() == s)
+            .unwrap_or_default()
+    }
+}
+
+/// RAM budget (Performance graphics): what the game's memory caches keep to. Auto reads the
+/// device's RAM (4 GB or less is Low, 6 or less Standard, more High); the budgets set the
+/// texture and upload budgets, the worker threads and the far terrain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RamBudget {
+    #[default]
+    Auto,
+    Low,
+    Standard,
+    High,
+}
+impl RamBudget {
+    pub const ALL: [RamBudget; 4] = [
+        RamBudget::Auto,
+        RamBudget::Low,
+        RamBudget::Standard,
+        RamBudget::High,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Low => "low",
+            Self::Standard => "standard",
+            Self::High => "high",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Low => "Low",
+            Self::Standard => "Standard",
+            Self::High => "High",
+        }
+    }
+    fn parse(s: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|b| b.name() == s)
+            .unwrap_or_default()
+    }
+    /// What Auto means on this device: Low at 4 GB or less, Standard at 6 or less, High
+    /// above; Standard where the RAM is not known.
+    pub fn resolved(self) -> Self {
+        if self != Self::Auto {
+            return self;
+        }
+        match crate::system_stats::device_ram() {
+            Some(ram) if ram <= 4 << 30 => Self::Low,
+            Some(ram) if ram <= 6 << 30 => Self::Standard,
+            Some(_) => Self::High,
+            None => Self::Standard,
+        }
     }
 }
 
@@ -852,6 +1048,25 @@ pub fn lod_distance_capped(distance: u32, info: &wgpu::AdapterInfo, far_detail: 
     }
 }
 impl Graphics {
+    /// Keep the saved VSync preference intact when uncapping the renderer.
+    pub fn presentation(&self, vsync: bool) -> (bool, PresentMode) {
+        if cfg!(target_os = "ios") && vsync {
+            return (true, PresentMode::Fifo);
+        }
+        if cfg!(target_os = "ios") || self.unlock_fps {
+            // FIFO is the saved default. Do not override a specific non-blocking choice.
+            (
+                false,
+                match self.present_mode {
+                    PresentMode::Fifo => PresentMode::Auto,
+                    mode => mode,
+                },
+            )
+        } else {
+            (vsync, self.present_mode)
+        }
+    }
+
     /// `lod_distance` as far terrain uses it on this adapter.
     pub fn lod_distance_on(&self, info: &wgpu::AdapterInfo) -> u32 {
         lod_distance_capped(self.lod_distance, info, self.far_detail)
@@ -963,6 +1178,11 @@ pub struct Graphics {
     /// and no preset sets it.
     pub parallel_tick: ParallelTickMode,
     pub overlay: Overlay,
+    /// Optional Full Stats rows. FPS and frame time always remain visible.
+    pub stats_mask: u8,
+    pub stats_edit: u8,
+    /// FPS, CPU, GPU, device, RAM, world, thermal. Anchor, scale, alpha, foreground, background, X/Y percentages (255 = anchor).
+    pub stats_style: [[u8; 7]; 7],
     /// World resolution as a percentage of the window's (50..=200).
     pub resolution_scale: u32,
     /// Dynamic Resolution: below 100%, `resolution_scale` is the floor, and the scale rises
@@ -1008,6 +1228,22 @@ pub struct Graphics {
     /// or behind other windows, and half the worker threads. Off by default;
     /// it changes when frames are drawn, never what they show or the ticks.
     pub battery: bool,
+    /// Unlock FPS: no software frame cap in game or menus.
+    /// Off by default.
+    pub unlock_fps: bool,
+    /// Performance mode (Performance graphics): Battery Saver, Balanced or Performance.
+    /// Picking one applies its bundle (the frame cap, the resolution, the distances, the
+    /// particles, the clouds, the battery saver); changing one of those by hand afterwards
+    /// leaves the mode showing the last bundle picked. Balanced by default.
+    pub perf_mode: PerfMode,
+    /// RAM budget (Performance graphics): what the game's memory caches keep to. Auto reads
+    /// the device's RAM (4 GB or less is Low, 6 or less Standard, more High); picking one
+    /// applies its texture and upload budgets, its worker threads and its far terrain.
+    pub ram_budget: RamBudget,
+    /// The Jetsam guard (Performance graphics): when memory runs short, the game trims its
+    /// heaps and sheds quality a notch at a time instead of being ended by the system, and
+    /// says so in the chat. On by default; where no platform says the headroom, it rests.
+    pub jetsam_guard: bool,
     /// Reuse the shader pack's last shadow map when sun, view, scene revision and
     /// pack uniforms still match. Off by default: vanilla loaders redraw every frame
     /// (or every `shadowInterval`), and a hit with a stale key shows old shadows.
@@ -1126,6 +1362,9 @@ impl Graphics {
             workers: 0,
             parallel_tick: ParallelTickMode::Off,
             overlay: Overlay::Off,
+            stats_mask: 63,
+            stats_edit: 0,
+            stats_style: [[0, 100, 70, 0, 0, 255, 255]; 7],
             resolution_scale: 100,
             dynamic_resolution: false,
             target_fps: 60,
@@ -1143,6 +1382,10 @@ impl Graphics {
             hdr_lighting: true,
             hdr_failed_start: None,
             battery: false,
+            unlock_fps: cfg!(target_os = "ios"),
+            perf_mode: PerfMode::Balanced,
+            ram_budget: RamBudget::Auto,
+            jetsam_guard: true,
             shadow_cache: false,
             api: GraphicsApi::Auto,
             translucent_batching: true,
@@ -1215,6 +1458,20 @@ impl Graphics {
             log::warn!(
                 "the last start ended before HDR output showed a frame; HDR output stays off with that graphics driver until the HDR mode is changed (graphics option hdrFailedStart, in {FILE})"
             );
+        }
+        // The last start ended while a shader pack ran (`PACK_MARKER`): this one starts without it.
+        // Its pick goes, saved, so the next doesn't load it again either; picking it again turns
+        // it back on.
+        if fs::remove_file(dir.join(PACK_MARKER)).is_ok()
+            && let Some(name) = pack_turned_off(&mut g.shader_pack)
+        {
+            g.save(dir);
+            log::warn!(
+                "the last start ended while the shader pack {name} was running; it is off until it is picked again (pickedShaderPack in {FILE})"
+            );
+            *PACK_TURNED_OFF
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name);
         }
         let driver_died = fs::remove_file(dir.join(RENDERER_MARKER)).is_ok();
         // The pipelines the driver compiled before (`gfx::vulkan_pipeline_cache`) go too: data a
@@ -1382,6 +1639,10 @@ impl Graphics {
                 "hdrBlackLevel" => g.hdr_black_level = number(g.hdr_black_level).min(100),
                 "hdrFailedStart" => g.hdr_failed_start = Some(value.to_owned()),
                 "batteryMode" => g.battery = flag(g.battery),
+                "unlockFps" => g.unlock_fps = cfg!(target_os = "ios") || flag(g.unlock_fps),
+                "perfMode" => g.perf_mode = PerfMode::parse(value),
+                "ramBudget" => g.ram_budget = RamBudget::parse(value),
+                "jetsamGuard" => g.jetsam_guard = flag(g.jetsam_guard),
                 "shadowCache" => g.shadow_cache = flag(g.shadow_cache),
                 "batchTranslucent" => g.translucent_batching = flag(g.translucent_batching),
                 "hdrSmoothGradients" => g.hdr_smooth_gradients = flag(g.hdr_smooth_gradients),
@@ -1393,6 +1654,24 @@ impl Graphics {
                     g.shader_pack = value.to_owned()
                 }
                 "shadersProfile" => g.shader_profile = value.to_owned(),
+                "statsStyle" => {
+                    for (style, row) in g.stats_style.iter_mut().zip(value.split(';')) {
+                        for (field, entry) in style.iter_mut().zip(row.split(',')) {
+                            if let Ok(n) = entry.parse::<u8>() {
+                                *field = n;
+                            }
+                        }
+                        style[0] %= 9;
+                        style[1] = style[1].clamp(60, 200);
+                        style[2] = style[2].min(100);
+                        style[3] %= 8;
+                        style[4] %= 8;
+                        if style[5] > 100 || style[6] > 100 {
+                            style[5..].fill(255);
+                        }
+                    }
+                }
+                "statsMask" => g.stats_mask = value.parse::<u8>().unwrap_or(g.stats_mask) & 63,
                 "overlay" => {
                     g.overlay = match value {
                         "fps" => Overlay::Fps,
@@ -1417,7 +1696,7 @@ impl Graphics {
     }
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "preset:{}\nlodDistance:{}\nfarDetail:{}\ncaveCulling:{}\nentityCulling:{}\nentityCullingPrecheck:{}\nparticleCulling:{}\nleafCulling:{}\nopaqueIce:{}\nblockEntityCacheShulkerBoxes:{}\nblockEntityCacheSigns:{}\nblockEntityCacheDecoratedPots:{}\nblockEntityCacheBells:{}\nblockEntityCacheChests:{}\nblockEntityCacheBanners:{}\nblockEntityCacheCopperGolemStatues:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\ntextureBudgetMiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\nditherCutoutMips:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\ndynamicResolution:{}\ntargetFps:{}\nfxaa:{}\ntaa:{}\nupscaling:{}\nupscalingSharpness:{}\nscreenshotQuality:{}\nframeGeneration:{}\nhdr:{}\nhdrPaperWhite:{}\nhdrPeak:{}\nhdrBlackLevel:{}\nhdrUiNits:{}\nhdrLighting:{}\nbatteryMode:{}\nshadowCache:{}\ngraphicsApi:{}\npickedShaderPack:{}\nshadersProfile:{}\nbatchTranslucent:{}\nhdrSmoothGradients:{}\ngpuCulling:{}\nparallelTick:{}\nrayTracing:{}\n",
+            "preset:{}\nlodDistance:{}\nfarDetail:{}\ncaveCulling:{}\nentityCulling:{}\nentityCullingPrecheck:{}\nparticleCulling:{}\nleafCulling:{}\nopaqueIce:{}\nblockEntityCacheShulkerBoxes:{}\nblockEntityCacheSigns:{}\nblockEntityCacheDecoratedPots:{}\nblockEntityCacheBells:{}\nblockEntityCacheChests:{}\nblockEntityCacheBanners:{}\nblockEntityCacheCopperGolemStatues:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\ntextureBudgetMiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\nditherCutoutMips:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\nstatsMask:{}\noverlay:{}\nresolutionScale:{}\ndynamicResolution:{}\ntargetFps:{}\nfxaa:{}\ntaa:{}\nupscaling:{}\nupscalingSharpness:{}\nscreenshotQuality:{}\nframeGeneration:{}\nhdr:{}\nhdrPaperWhite:{}\nhdrPeak:{}\nhdrBlackLevel:{}\nhdrUiNits:{}\nhdrLighting:{}\nbatteryMode:{}\nunlockFps:{}\nshadowCache:{}\ngraphicsApi:{}\npickedShaderPack:{}\nshadersProfile:{}\nbatchTranslucent:{}\nhdrSmoothGradients:{}\ngpuCulling:{}\nparallelTick:{}\nrayTracing:{}\nperfMode:{}\nramBudget:{}\njetsamGuard:{}\n",
             self.preset.name(),
             self.lod_distance,
             self.far_detail.name(),
@@ -1448,6 +1727,7 @@ impl Graphics {
                 Pacing::Precise => "precise",
             },
             self.workers,
+            self.stats_mask,
             match self.overlay {
                 Overlay::Off => "off",
                 Overlay::Fps => "fps",
@@ -1470,6 +1750,7 @@ impl Graphics {
             self.hdr_ui_nits,
             bool_text(self.hdr_lighting),
             bool_text(self.battery),
+            bool_text(self.unlock_fps),
             bool_text(self.shadow_cache),
             self.api.name(),
             self.shader_pack,
@@ -1479,10 +1760,18 @@ impl Graphics {
             self.gpu_culling.key(),
             self.parallel_tick.name(),
             bool_text(self.ray_tracing),
+            self.perf_mode.name(),
+            self.ram_budget.name(),
+            bool_text(self.jetsam_guard),
         );
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
+        text += "statsStyle:";
+        for [anchor, size, opacity, ink, bg, x, y] in self.stats_style {
+            text += &format!("{anchor},{size},{opacity},{ink},{bg},{x},{y};");
+        }
+        text.push('\n');
         text += &self.blue_map.serialize();
         text
     }
@@ -1565,7 +1854,7 @@ impl Graphics {
 
 #[path = "graphics_preset.rs"]
 mod preset;
-pub use preset::apply_preset;
+pub use preset::{apply_perf_mode, apply_preset, apply_ram_budget};
 
 /// A phone's first start: settings for its tier instead of the desktop's (measured on a
 /// Snapdragon 8 Gen 2 at 3200x1440; slower tiers scaled down from it).
@@ -1856,6 +2145,78 @@ mod tests {
         dir
     }
 
+    /// A shader pack's marker is on disk from its load until it has drawn for `PACK_STABLE`,
+    /// and goes at once when it is left before that.
+    #[test]
+    fn a_pack_is_marked_from_its_load_until_it_has_drawn_long_enough() {
+        use MarkerStep::{Keep, Remove, Write};
+        use PackUse::{Drawing, Idle, Loading};
+        let second = std::time::Duration::from_secs(1);
+        let start = std::time::Instant::now();
+        let at = |s: u32| start + second * s;
+        let mut watch = PackWatch::default();
+        assert_eq!(watch.step(Idle, at(0)), Keep, "no pack, nothing written");
+        // Written once, from the load on.
+        assert_eq!(watch.step(Loading, at(1)), Write);
+        assert_eq!(watch.step(Loading, at(2)), Keep);
+        // Its time counts from its first drawn frame, not from its load.
+        let drawn = at(10);
+        assert_eq!(watch.step(Drawing, drawn), Keep);
+        assert_eq!(watch.step(Drawing, drawn + PACK_STABLE - second), Keep);
+        assert_eq!(watch.step(Drawing, drawn + PACK_STABLE), Remove);
+        // Trusted from then on: not written again while it keeps drawing.
+        assert_eq!(watch.step(Drawing, drawn + PACK_STABLE * 5), Keep);
+        // The world left, then entered again with a pack that is already built: marked anew.
+        assert_eq!(
+            watch.step(Idle, at(1000)),
+            Keep,
+            "nothing left to take back"
+        );
+        assert_eq!(watch.step(Drawing, at(1001)), Write);
+        // Left before it was trusted (a menu, the world, the app in the background): at once.
+        assert_eq!(watch.step(Idle, at(1005)), Remove);
+        assert_eq!(watch.step(Idle, at(1006)), Keep);
+        // Trusted, then built again (another dimension's): marked anew.
+        assert_eq!(watch.step(Loading, at(2000)), Write);
+        assert_eq!(watch.step(Drawing, at(2001)), Keep);
+        assert_eq!(watch.step(Drawing, at(2001) + PACK_STABLE), Remove);
+        assert_eq!(watch.step(Loading, at(3000)), Write);
+        assert_eq!(watch.step(Drawing, at(3001)), Keep);
+    }
+
+    /// A start that finds the marker (a pack ran when the last one ended) starts without the
+    /// pack, saved so the next does not load it either, with its profile kept, and says which.
+    #[test]
+    fn a_pack_marker_turns_the_pack_off_and_keeps_the_rest() {
+        let dir = scratch("pack-marker");
+        let saved = Graphics {
+            shader_pack: "BSL_v10.zip".into(),
+            shader_profile: "LOW".into(),
+            lod_distance: 5,
+            ..Graphics::default()
+        };
+        saved.save(&dir);
+        fs::write(dir.join(PACK_MARKER), "shader pack\n").unwrap();
+        let g = Graphics::load(&dir);
+        assert_eq!(g.shader_pack, "");
+        assert_eq!((g.shader_profile.as_str(), g.lod_distance), ("LOW", 5));
+        assert!(!dir.join(PACK_MARKER).exists());
+        assert_eq!(take_pack_turned_off().as_deref(), Some("BSL_v10.zip"));
+        assert_eq!(take_pack_turned_off(), None, "told once");
+        // Saved: the next start, without a marker, reads the pack off.
+        assert_eq!(Graphics::load(&dir).shader_pack, "");
+        // Without a pick there is nothing to turn off, and nothing to tell.
+        fs::write(dir.join(PACK_MARKER), "shader pack\n").unwrap();
+        let g = Graphics::load(&dir);
+        assert_eq!(g.shader_pack, "");
+        assert!(!dir.join(PACK_MARKER).exists());
+        assert_eq!(take_pack_turned_off(), None);
+        // No marker: the pick stays.
+        saved.save(&dir);
+        assert_eq!(Graphics::load(&dir).shader_pack, "BSL_v10.zip");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// A start that finds the marker (HDR output took the last one down) keeps the mode the
     /// player chose and saves the driver the marker names; HDR Off saves nothing.
     #[test]
@@ -1925,6 +2286,23 @@ mod tests {
     }
 
     #[test]
+    fn unlock_preserves_the_selected_present_mode() {
+        let mut graphics = Graphics {
+            unlock_fps: true,
+            present_mode: PresentMode::Fifo,
+            ..Graphics::default()
+        };
+        assert_eq!(graphics.presentation(true), (false, PresentMode::Auto));
+        for mode in [PresentMode::Immediate, PresentMode::Mailbox] {
+            graphics.present_mode = mode;
+            assert_eq!(graphics.presentation(true), (false, mode));
+        }
+        graphics.present_mode = PresentMode::Fifo;
+        graphics.unlock_fps = false;
+        assert_eq!(graphics.presentation(true), (true, PresentMode::Fifo));
+    }
+
+    #[test]
     fn round_trips() {
         let g = Graphics {
             preset: Preset::Balanced,
@@ -1963,6 +2341,9 @@ mod tests {
             workers: 6,
             parallel_tick: ParallelTickMode::Auto,
             overlay: Overlay::Graph,
+            stats_mask: 21,
+            stats_edit: 0,
+            stats_style: [[5, 125, 40, 2, 6, 32, 81]; 7],
             resolution_scale: 75,
             dynamic_resolution: false,
             target_fps: 60,
@@ -1982,6 +2363,7 @@ mod tests {
                 "Vulkan 10de:2684 NVIDIA GeForce RTX 4090; NVIDIA; 581.57".into(),
             ),
             battery: true,
+            unlock_fps: true,
             shadow_cache: true,
             api: GraphicsApi::Dx12,
             translucent_batching: false,
@@ -1989,6 +2371,9 @@ mod tests {
             ray_tracing: true,
             shader_pack: "Golden Hour".into(),
             shader_profile: "LOW".into(),
+            perf_mode: PerfMode::Balanced,
+            ram_budget: RamBudget::Auto,
+            jetsam_guard: true,
         };
         assert_eq!(Graphics::parse(&g.serialize()), g);
         // A legacy marker's hold, which names no driver, round-trips too; none writes no line.

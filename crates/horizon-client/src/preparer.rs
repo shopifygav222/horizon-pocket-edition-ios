@@ -214,6 +214,7 @@ fn assemble(resources: &Path) -> Result<(), String> {
     if !engine.is_file() {
         return Err("The game tables are missing from the app: install it again.".into());
     }
+    horizon_ios_prepare::require_version(&engine, horizon_core::version::VERSION_ID)?;
     horizon_ios_prepare::assemble(
         &engine,
         &crate::accounts::files_root(),
@@ -262,8 +263,10 @@ pub fn retire_other_tables(resources: &Path) -> bool {
     if !manifest.is_file() {
         return false;
     }
-    let Some(carried) = engine_tables().and_then(|engine| horizon_ios_prepare::engine_id(&engine))
-    else {
+    let Some(carried) = engine_tables().and_then(|engine| {
+        horizon_ios_prepare::require_version(&engine, horizon_core::version::VERSION_ID).ok()?;
+        horizon_ios_prepare::engine_id(&engine)
+    }) else {
         // An app without its tables can lay nothing out: what is there stays.
         return false;
     };
@@ -411,6 +414,35 @@ pub fn put_shader_pack(game_folder: &Path) {
         Ok(()) => log::info!("Horizon: Starling Visuals put in {}", dir.display()),
         Err(e) => log::warn!(
             "Horizon: Starling Visuals could not be put in {}: {e}",
+            dir.display()
+        ),
+    }
+}
+
+/// Actions & Beyond's animation resources, carried in the app (`assets/ans-animation.zip`, the
+/// upstream package's `assets/ans/` and `assets/ans_ui/` as one pack) and laid in the resource
+/// packs folder once, like Starling Visuals: the pack ships selected (game.rs), and its models
+/// and textures are what the compiled runtime reads. A pack the player deleted stays deleted
+/// until an update brings a new one.
+pub fn put_ans_pack() {
+    let Some(bytes) = crate::platform::asset("ans-animation.zip") else {
+        return;
+    };
+    let stamp = format!("{}-{:08x}", bytes.len(), crc32(&bytes));
+    let marker = crate::logging::private_home().join(".ans-animation");
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(&stamp) {
+        return;
+    }
+    let dir = std::env::current_dir()
+        .unwrap_or_default()
+        .join("resourcepacks");
+    match std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join("AnsAnimation.zip"), &bytes))
+        .and_then(|()| std::fs::write(&marker, &stamp))
+    {
+        Ok(()) => log::info!("Horizon: Actions & Beyond's pack put in {}", dir.display()),
+        Err(e) => log::warn!(
+            "Horizon: Actions & Beyond's pack could not be put in {}: {e}",
             dir.display()
         ),
     }

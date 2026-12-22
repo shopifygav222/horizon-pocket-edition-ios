@@ -94,4 +94,8 @@ pub trait EffectsClientBackend {
     /// end. While the game is paused the fade waits, and an interface or music sound keeps playing.
     #[access(ClientSetup)]
     fn sound_fade(&self, sound: SoundRef, volume: f32, ticks: u32) -> bool;
+    /// Side: client.
+    /// Move a live or queued positional sound without restarting its loop.
+    #[access(ClientSetup)]
+    fn sound_set_position(&self, sound: SoundRef, at: [f64; 3]) -> bool;
 }

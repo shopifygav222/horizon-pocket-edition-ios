@@ -757,7 +757,21 @@ impl Backend for MixerBackend {
         }
         let (namespace, path) = sound.path();
         let downmix_mono = namespace == "orbital";
-        let file = Resource::file(self.root.clone(), format!("assets/{namespace}/{path}"));
+        // A sound in another codec (a song Show The Lyrics imported from the phone): its file
+        // sits beside the .ogg the event's name says, so play opens that one.
+        let mut location = format!("assets/{namespace}/{path}");
+        if let Some(base) = location.strip_suffix(".ogg").map(str::to_owned)
+            && !self.root.contains(&location)
+        {
+            for ext in ["mp3", "m4a", "wav", "flac", "opus", "aac"] {
+                let alt = format!("{base}.{ext}");
+                if self.root.contains(&alt) {
+                    location = alt;
+                    break;
+                }
+            }
+        }
+        let file = Resource::file(self.root.clone(), location);
         // A looping sound follows its entity in one client's tracking only: each keeps its own.
         if !looping && self.duplicate(channel, (namespace, &path)) {
             return;
@@ -2128,6 +2142,14 @@ impl Audio {
     /// Where a client mod's sound (`SoundRef`) is.
     pub fn mod_sound_state(&self, id: InstanceId) -> mod_api::SoundState {
         self.engine.mod_sound_state(id)
+    }
+    /// The tickable instance sends the new coordinates on its next channel update.
+    pub fn move_mod_sound(&mut self, id: InstanceId, at: [f64; 3]) {
+        if let Some(instance) = self.engine.instance_mut(id)
+            && !instance.relative
+        {
+            instance.position = at;
+        }
     }
     /// A client mod's `SoundRef::stop`.
     pub fn stop_mod_sound(&mut self, id: InstanceId) {

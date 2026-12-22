@@ -556,6 +556,7 @@ impl Game<'_> {
     /// `native_client_level_load`. Not told when the game itself quits.
     /// Client-side.
     pub(in crate::game) fn native_client_level_unload(&mut self, dimension: &str) {
+        self.pending_mod_action = None;
         self.fire_client_level_unload(dimension);
     }
     /// Before an eligible targeted block's selection outline is built.
@@ -4472,6 +4473,19 @@ impl Game<'_> {
         let [x, y, w, h] = rect;
         let [a, r, g, b] = argb.to_be_bytes();
         batch.fill(&self.gui.atlas, x, y, w, h, rgba(r, g, b, a));
+    }
+    pub(in crate::game) fn native_fill_gradient(
+        &self,
+        batch: &mut HudBatch,
+        [x, y, w, h]: [f32; 4],
+        top: u32,
+        bottom: u32,
+    ) {
+        let color = |argb: u32| {
+            let [a, r, g, b] = argb.to_be_bytes();
+            rgba(r, g, b, a)
+        };
+        batch.fill_gradient(&self.gui.atlas, (x, y, w, h), color(top), color(bottom));
     }
     /// A mod's own RGBA image, uploaded into the HUD atlas slot
     /// `MOD_IMAGE_SPRITE` and drawn with

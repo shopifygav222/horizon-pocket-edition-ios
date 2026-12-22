@@ -23,6 +23,33 @@ What differs from Android, because iOS does not allow it or does it another way:
   app, since iOS lets no app install another by itself. An app built in a fork, or with native
   mods, is told how to update there instead. There is no separate recovery window before the
   game starts.
+- **Memory:** the project asks iOS for a higher memory ceiling (`HorizonPE.entitlements`:
+  `increased-memory-limit` and `extended-virtual-addressing`), but an unsigned IPA carries no
+  entitlements: they take effect only if the tool that signs the app for the device includes
+  them. A direct `ios` dispatch with `deliver` also produces a separate ad-hoc signed
+  `HorizonPE-iOS-TrollStore.ipa`. The workflow reads back both entitlements from its signature.
+  The installer may re-sign it, and the OS still decides its real limit. Check the app's
+  remaining headroom in Full Stats. Do not infer a memory limit from physical RAM alone.
+
+### Performance and diagnostics
+
+On iOS select Video Settings > Performance > Performance Mode > Performance for uncapped
+rendering and dynamic internal resolution. The 60/120 target is a resolution scaling goal,
+not a frame limit. The display and Metal may still pace presentation. In Advanced > Overlay,
+select Full Stats. Its six switches control the Metal adapter name, CPU and GPU frame times,
+memory, world workload, and thermal readings. Missing hardware counters are not estimates.
+
+### Local mod packages
+
+`mods/horizon/catalog.json` tracks each archived package, including historical versions and
+internal fixtures that are not installable mods. Run `python3 tools/check_ios_local_mods.py`
+(Python 3.11+) to check the mirror and manifests without compiling or executing mod code.
+For a direct `ios` dispatch use `mods` for bundle IDs (e.g. `fast_trading`) and `catalog_mods`
+for SDK IDs and versions (e.g. `navis_camera@0.1.0`). The native stage prefers the existing
+`native-mods/punchy` source over the older source-layout ZIP. Do not supply the filename as an ID.
+A package passing validation says nothing about whether its Rust hooks compile together.
+The in-game Build action uses a deployed Worker and a published tag, not a working branch.
+Update the release and the allowlists on main before requesting new IDs through the Worker.
 
 ## Catalog mods
 
@@ -81,8 +108,8 @@ both refuse a mod that is not among them (`packaging/ios/catalog-buildable.json`
 is listed only if its package is content alone (`packaging/ios/catalog-content.json`, from the
 `catalog-content-check` workflow): one that carries WebAssembly can't run in an iPhone app. So:
 the catalog's mods are written for Horizon's newest version, and this port is on Starling 0.9.0's.
-The Shared Worlds + Mods edition's 26 built-in mods are in the older format and are part of
-that edition's source (`native-mods/`): every build of it has them. Punchy PE, Actions & Stuff PE
+The Shared Worlds + Mods edition's 27 built-in mods are in the older format and are part of
+that edition's source (`native-mods/`): every build of it has them. Punchy PE
 and Lively Hands are optional Catalog entries and are not built into the default app.
 
 **What the build does.** It checks the request first (`tools/mod_build_key.py`: every mod is a
@@ -163,6 +190,42 @@ question before removing it says so, and if you'd rather not rebuild, turn it of
 instead. One compiled in with no file left has **Turn off** instead of Remove. Each row shows the
 project's icon (a resource pack added by hand shows its own `pack.png`).
 
+## Moving the HUD (Raised)
+
+**Raised** (Options > Controls > Touch > Raised) moves the HUD to where you want it. It lists your
+**profiles**: tap one to use it, and what you move, resize or hide afterwards is kept in it.
+**New** makes a profile that starts with the *default* layout (whatever the profile you were in had
+changed stays in that profile), **Rename** and **Delete** work on the one in use, and **...** opens
+the settings. **Move On Screen** (in a world) opens the editor over the game: drag the hotbar, chat,
+scoreboard and the rest where you want them, or tap one and nudge it a pixel with the arrows.
+
+Eight overlays can also be made smaller or bigger, or hidden: the scoreboard, boss bars, effects,
+action bar, titles, subtitles, toasts and player list. Tap one in the editor and a row appears under
+the arrows: **-** and **+** change its size from 30% to 150% in steps of 10, **Hide** takes it off the
+screen (a hidden one shows dimmed in the editor, marked "(hidden)", so you can pick it and press
+**Show**), and **Reset** puts its size and showing back. **Undo** takes back moves, sizes and hiding
+alike. An overlay is made bigger or smaller about the edge or corner it sits at (the scoreboard
+about its right edge, the boss bars about the middle of their top), so it stays where it was.
+
+The profiles are in `raised-profiles.json`, with each profile's sizes and hidden overlays; the
+mod's own file, `raised.json`, is as the mod writes it, and is not changed by sizes or hiding. A
+player who never uses them has the same files as before. **Reset Raised** on the Touch page puts
+everything back as the mod has it, with one profile: it asks for a second tap first.
+
+## Button modes
+
+Each button in the controls editor (Control Hub > pick a button > **Mode**) has a mode, and the
+Mode button steps through them: **Hold** (the button is down for as long as the finger is on it),
+**Toggle** (a tap turns it on, the next tap turns it off) and **Single** (a touch activates it
+once, however long the finger stays; it activates again only after the finger has left the button
+and come back onto it, or in a new touch). Single is for what should happen once per touch: one
+click, one jump, one placed block. With **Swipe** on, a finger that slides onto a button presses
+it: a Hold button so pressed is held only while the finger is over it and let go when the finger
+leaves (a button pressed by touching it directly is held until the finger lifts, as before); a
+Single or Toggle button acts once on arriving, and again when the finger comes back to it. The
+layout files keep it as `single` beside `toggleable`; a file from before has neither and plays as
+Hold.
+
 ## Device checklist
 
 Install the IPA beside any other build, then, in order:
@@ -185,6 +248,24 @@ Install the IPA beside any other build, then, in order:
 10. **Diagnostics:** Options > Diagnostics, export a ZIP and share it: the Files sheet opens.
 11. **Hardware:** a controller, and a keyboard and mouse if you have them.
 12. **Endurance:** play 15 minutes in one world, send the app to the background and bring it back.
+13. **Raised:** in a world open Options > Controls > Touch > Raised, tap **New**, name a profile
+    and check the HUD is the default; tap **Move On Screen**, drag the hotbar, tap the scoreboard
+    and make it smaller with **-**, hide the boss bars, press **Done**, and check both stay as set
+    after leaving and re-entering the world. Switch back to the first profile: its layout is as you
+    left it.
+14. **Start and update:** tap the icon: the screen is black for an instant, then the title appears
+    on its own with its background, before the game has finished loading (a tap on **Singleplayer**
+    or **Multiplayer** meanwhile waits and then opens it). Install the next build over this one:
+    its first start goes straight to the title, with no "laying out the game files" screen (only an
+    update that changes the game's tables lays them out again). `Horizon PE/logs/latest.log` has
+    the lines `Horizon: startup: ... ms after the app began` that say where the time went; if a
+    start ever ends while the title is up, the next one shows the plain black screen first (the
+    marker `horizon-early-title-pending` beside `options.txt`) and the one after is as usual.
+15. **Button modes:** in the controls editor set a button to **Single** (tap **Mode** twice from
+    Hold): in a world, keep a finger on it and see it act once; slide the finger off and back on
+    and see it act again. Turn on **Swipe** for a Hold button, hold Attack or walk with one finger,
+    slide another finger across the button: it holds while the finger is on it and lets go when
+    the finger leaves.
 
 If anything fails, send the diagnostic ZIP (step 10) or `Horizon PE/logs` from the Files app.
 

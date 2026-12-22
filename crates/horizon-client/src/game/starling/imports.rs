@@ -455,6 +455,7 @@ fn done_title(kind: Kind) -> &'static str {
         Kind::Mod | Kind::NativeMod => "Mod imported",
         Kind::GpuDriver => "GPU driver imported",
         Kind::Skin => "Skin imported",
+        Kind::Music => "Song imported",
         Kind::Resources => "Minecraft resources imported",
         Kind::Bedrock | Kind::Unknown => "Imported",
     }
@@ -600,6 +601,8 @@ fn icon(kind: Kind) -> &'static [&'static str] {
         Kind::ResourcePack | Kind::DataPack | Kind::ShaderPack => PACK,
         Kind::Mod | Kind::NativeMod | Kind::GpuDriver => GEAR,
         Kind::Skin => FACE,
+        // A song lands in the mod's pack, like a resource pack does.
+        Kind::Music => PACK,
         Kind::Resources | Kind::Bedrock | Kind::Unknown => BOX,
     }
 }
@@ -656,6 +659,21 @@ impl super::Game<'_> {
                     "Restart the game to use them".into(),
                 ),
                 Some(Kind::ResourcePack) => self.refresh_pack_lists(),
+                // A song for Show The Lyrics: its pack is selected and the resources reload,
+                // so the slot's event finds the file and the loader reads the new name.
+                Some(Kind::Music) => {
+                    if !self
+                        .settings
+                        .resource_packs
+                        .iter()
+                        .any(|p| p == "file/MiMusica")
+                    {
+                        self.settings.resource_packs.push("file/MiMusica".into());
+                        self.settings.save(&Self::options_path());
+                    }
+                    self.reload_packs();
+                    self.refresh_pack_lists();
+                }
                 // The Mods page lists it at once; a mod with code runs as soon as it is turned on.
                 Some(Kind::Mod | Kind::NativeMod) => self.start_mods(),
                 // A skin is worn at once (Skin Customization's Choose a File...).

@@ -70,6 +70,8 @@ fn pack_files(world_tables: &Option<WorldTables>) -> horizon_world::loot::PackOv
     }
 }
 include!(concat!(env!("OUT_DIR"), "/game_modules.rs"));
+#[cfg(target_os = "ios")]
+pub(crate) use native_builds_ios::built_mods as ios_bundled_mods;
 /// Installs the dispatcher of each injection point a mod listens at as its function's entry,
 /// once the points are sealed. The prebuilt game's staging pass writes the call; a build without
 /// points has none to arm.
@@ -232,6 +234,7 @@ const AUTO_UPLOADS_AT_ONCE: usize = 8;
 /// In-game AI control panel state (iOS).
 #[derive(Clone, Debug, Default)]
 pub(super) struct AiPanelState {
+    pub answer_page: usize,
     pub open: bool,
     pub collapsed: bool,
     pub goal: String,
@@ -239,6 +242,7 @@ pub(super) struct AiPanelState {
     pub focus_goal: bool,
     pub focus_json: bool,
     pub status: String,
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub log: String,
 }
 
@@ -1050,6 +1054,10 @@ struct Game<'a> {
     /// while the device runs hot, and gives back when it cools. The player's settings are never
     /// touched, so nothing of this reaches `options.txt` or `horizon-graphics.txt`.
     thermal: horizon_client::thermal_relief::ThermalRelief,
+    /// The Jetsam guard's watch: the shed level reached and when it last shed. Unlike the
+    /// thermal relief, a shed changes the settings (the sliders show what the game runs),
+    /// applied at once; nothing is saved, so a calmer start restores the player's file.
+    jetsam: horizon_client_render::jetsam::Watch,
     /// `LocalPlayer.itemActivation`: the totem flying up to the screen.
     item_activation: horizon_client::item_activation::ItemActivation,
     weather_parameters: horizon_client::weather::ParameterCache,
@@ -1809,6 +1817,9 @@ struct Game<'a> {
     /// Horizon's own shader pack, while one is picked (`game/modding/native_shaders.rs`).
     native_shaders: native_shaders::NativeShaders,
     /// Native client mods' claimed items, unpolled events and key mappings (game/modding/native_claimed_items.rs).
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    ans_download: Option<std::sync::mpsc::Receiver<std::result::Result<String, String>>>,
+    pending_mod_action: Option<(String, String)>,
     native_input: native_claimed_items::ModInput,
     /// The native lifecycle bookkeeping.
     native_lifecycle: native_lifecycle::NativeLifecycle,
@@ -1983,6 +1994,8 @@ struct Game<'a> {
     /// The last world frame reached the swap chain. A window the compositor
     /// stops showing gets no frames, and the event loop must not spin on it.
     frame_drawn: bool,
+    #[cfg(target_os = "ios")]
+    ios_next_frame: Option<Instant>,
     /// The world list's icon in progress (`GameRenderer.tryTakeScreenshotIfNeeded`):
     /// `None` without a local world, or once the save has its icon.png.
     world_icon: Option<WorldIcon>,
@@ -4417,6 +4430,8 @@ impl Game<'_> {
             return Ok(());
         }
         if self.mining.as_ref().is_none_or(|m| m.pos != hit.pos) {
+            #[cfg(target_os = "ios")]
+            self.local_auto_tool(hit.pos);
             self.attack_block(hit.pos)?;
             self.mining = Some(Mining {
                 pos: hit.pos,
@@ -4642,6 +4657,31 @@ impl Game<'_> {
         // picks: the attribute carries creative's and a server's modifiers.
         self.entity_reach = self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0);
         self.block_reach = self.interaction_range("minecraft:block_interaction_range", 4.5, 5.0);
+        if self.pending_mod_action.is_some()
+            && self.playing()
+            && self.player.is_some()
+            && self.lan_acting.is_none()
+            && !self.mod_screen_blocked()
+            && let Some((id, action)) = self.pending_mod_action.take()
+        {
+            // Never forward an unhandled shortcut to chat or the server.
+            let handled = self.native_on(&id)
+                && if id == "ans_beyond" {
+                    self.native_mod_screen_open(&id)
+                } else {
+                    self.client_mod_command(&action)
+                };
+            if !handled {
+                let reason = if horizon_client::lang::code().starts_with("vi") {
+                    "Mod đã tắt hoặc không nhận thao tác"
+                } else {
+                    "Mod disabled or action not handled"
+                };
+                self.chat_line(horizon_client::text::Text::literal(format!(
+                    "[{id}] {reason}: {action}"
+                )));
+            }
+        }
         self.tick_debug_keys()?;
         self.tick_debug_charts();
         self.tick_tutorial();
@@ -5088,10 +5128,7 @@ impl Game<'_> {
                 self.draw_debug_options(&mut batch);
             }
             self.draw_screen_with_post_hook(&mut batch);
-            self.draw_toasts(&mut batch, false);
-            self.draw_tutorial_toasts(&mut batch, false);
-            self.draw_pack_toasts(&mut batch, false);
-            self.draw_music_toast(&mut batch, false);
+            self.draw_toast_stack(&mut batch, false);
             menus.finish(&mut batch);
             return batch;
         }
@@ -5122,10 +5159,7 @@ impl Game<'_> {
             // over them here (a pack browser over Create New World, say), and the
             // toasts still come after, as over any screen.
             self.draw_title_screen_with_post_hook(&mut batch);
-            self.draw_toasts(&mut batch, false);
-            self.draw_tutorial_toasts(&mut batch, false);
-            self.draw_pack_toasts(&mut batch, false);
-            self.draw_music_toast(&mut batch, false);
+            self.draw_toast_stack(&mut batch, false);
             menus.finish(&mut batch);
             return batch;
         }
@@ -5134,8 +5168,10 @@ impl Game<'_> {
         // The ToastManager draws over every screen: a server's packs
         // download while the connection screen shows.
         if self.remote_overlay(&mut batch) {
-            self.draw_pack_toasts(&mut batch, false);
-            self.draw_music_toast(&mut batch, false);
+            self.raised_layer(horizon_client::raised::TOASTS, &mut batch, |g, batch| {
+                g.draw_pack_toasts(batch, false);
+                g.draw_music_toast(batch, false);
+            });
             menus.finish(&mut batch);
             return batch;
         }
@@ -5195,6 +5231,8 @@ impl Game<'_> {
         let hotbar_lift = hud_room::hotbar_lift(hotbar_zoom);
         batch.height -= hotbar_lift;
         let (w, h) = (batch.width, batch.height);
+        // Horizon PE: Raised's editor measures what each layer draws in this area.
+        self.raised_note_area(margins, [w, h]);
         let (wi, hi) = (w as i32, h as i32);
         self.ui.room = self.hud_room(w, h, show_hud);
         if show_hud {
@@ -5218,12 +5256,14 @@ impl Game<'_> {
                         offhand_pop: (f32::from(g.hotbar_pop[9]) - partial).max(0.0),
                         attack: (indicator == 2).then_some(strength),
                     };
-                    let draws = hud_layout::hotbar_with_attack_side(
+                    let mut draws = hud_layout::hotbar_with_attack_side(
                         wi,
                         hi,
                         &inputs,
                         MOBILE_PLATFORM.then_some(g.settings.touch.attack_indicator_left),
                     );
+                    // Horizon PE: Raised's selection indicator.
+                    g.raised_mend_hotbar(&mut draws);
                     hud_layout::paint(batch, &g.gui.atlas, &draws);
                     for d in &draws {
                         if let hud_layout::GuiDraw::Item { slot, x, y, .. } = *d {
@@ -5421,6 +5461,7 @@ impl Game<'_> {
             batch.text(atlas, text, (w - tw) / 2.0, h - 59.0, u32::MAX, true);
         }
         // The chat screen draws the focused chat itself; F1 hides the rest.
+        let mut tab_list_drawn = false;
         if self.screen == Screen::Chat {
             // The mod layers under the chat stay under the focused chat.
             self.draw_mod_gui_layers(Some("minecraft:chat"), &mut batch);
@@ -5428,9 +5469,16 @@ impl Game<'_> {
             if !self.overlay_holds_view() {
                 self.gui_layer("minecraft:chat", &mut batch, |g, batch| g.draw_chat(batch));
             }
-            self.gui_layer("minecraft:tab_list", &mut batch, |g, batch| {
-                g.draw_tab_list(batch);
-            });
+            tab_list_drawn = self
+                .gui_layer("minecraft:tab_list", &mut batch, |g, batch| {
+                    g.draw_tab_list(batch);
+                })
+                .is_some();
+        }
+        // The player list's layer polls the skins as it draws. A frame without it (the chat
+        // screen, F1, a mod hiding the layer) polls them here, so skins keep coming.
+        if !tab_list_drawn {
+            self.poll_skins_without_tab_list();
         }
         // The mod layers above the last vanilla layer drawn.
         self.draw_mod_gui_layers(None, &mut batch);
@@ -8428,10 +8476,20 @@ impl Game<'_> {
                     [renderer.config.width, renderer.config.height],
                     self.settings.gui_scale_inputs(),
                 );
+                let line = reload.progress.line();
+                #[cfg(target_os = "ios")]
+                let line = {
+                    let free = horizon_client::system_stats::available_now()
+                        .map_or_else(|| "--".to_owned(), |b| (b >> 20).to_string());
+                    format!(
+                        "{line} · {:.0}% · {free} MiB free",
+                        reload.progress.fraction() * 100.
+                    )
+                };
                 horizon_client::level_loading::draw_loading_overlay(
                     &mut hud,
                     &self.gui.atlas,
-                    &reload.progress.line(),
+                    &line,
                     reload.progress.fraction(),
                     self.settings.file.bool("darkMojangStudiosBackground"),
                 );
@@ -9191,12 +9249,25 @@ impl Game<'_> {
         // Renderer encoding and GPU waiting belong to render, not prepare.
         drop(prepare);
         let debug_passes = self.debug_lists_gpu_passes();
+        let measure = self.measuring_frames();
+        let gpu_required = measure
+            || self.settings.horizon.dynamic_resolution
+            || self
+                .debug_entries
+                .enabled("gpu_utilization", self.debug, self.reduced_debug_info())
+            || (self.settings.horizon.gpu_culling
+                == horizon_client::graphics::GpuCullingMode::Auto
+                && horizon_client::graphics::gpu_culling_offer()
+                    .reason()
+                    .is_none());
         let mut prepared_draws = std::mem::take(&mut *self.prepared_model_draws.borrow_mut());
         let result = match self.renderer.as_mut() {
             Some(renderer) => {
                 use horizon_client::client_perf::request::GpuSwitch;
                 let capture_gpu = self.profile.gpu();
                 let recording = capture_gpu != GpuSwitch::Off;
+                renderer.count_presents = measure;
+                renderer.sample_gpu = gpu_required || recording || self.gpu_passes || debug_passes;
                 renderer.set_pass_timing(
                     debug_passes
                         || self.gpu_passes
@@ -10601,6 +10672,13 @@ impl Game<'_> {
                     self.mapped_key_event(key, event.state == ElementState::Pressed, event.repeat)?;
                 }
                 WindowEvent::RedrawRequested => {
+                    #[cfg(target_os = "ios")]
+                    if self
+                        .ios_next_frame
+                        .is_some_and(|deadline| Instant::now() < deadline)
+                    {
+                        return Ok(());
+                    }
                     horizon_client::spans::time("recover_device", || self.recover_device())?;
                     self.observe_fullscreen();
                     self.sync_ime();
@@ -10652,6 +10730,14 @@ impl Game<'_> {
                     self.advance_flight();
                     self.tick_world_icon();
                     let ticked = Instant::now();
+                    #[cfg(target_os = "ios")]
+                    let unlock_scene = !self.settings.vsync && self.gameplay_view();
+                    #[cfg(target_os = "ios")]
+                    if let Some(renderer) = &mut self.renderer {
+                        // Do not allocate a full-size intermediate target while the
+                        // old and staged texture arrays coexist.
+                        renderer.unlock_render = unlock_scene;
+                    }
                     let rendered = self.render_and_flip(elapsed)?;
                     self.native_frame_end()?;
                     // The frame's spans, taken every frame they are recorded so they never
@@ -10665,18 +10751,27 @@ impl Game<'_> {
                     let mut diagnostic_sample = None;
                     // Starling: the frame for the performance test's averages (perf_lab.rs).
                     let mut lab_sample = None;
+                    let measure = self.measuring_frames();
+                    let count_fps = measure
+                        || self.settings.extras.pvp.hud.fps
+                        || self
+                            .debug_entries
+                            .enabled("fps", self.debug, self.reduced_debug_info());
                     if let Some(r) = self.renderer.as_mut() {
                         let cpu = now.elapsed().saturating_sub(r.last_wait);
                         horizon_threads::work::tick_end(cpu.as_nanos() as u64);
                         if rendered {
                             let ms = |d: Duration| d.as_secs_f32() * 1000.0;
-                            lab_sample = Some((ms(elapsed), ms(cpu), r.gpu_times.last().copied()));
-                            perf_times = Some((ms(cpu), r.gpu_times.last().copied()));
-                            self.frame_graph.record(
-                                ms(elapsed),
-                                ms(cpu),
-                                r.gpu_times.last().copied(),
-                            );
+                            if measure {
+                                lab_sample =
+                                    Some((ms(elapsed), ms(cpu), r.gpu_times.last().copied()));
+                                perf_times = Some((ms(cpu), r.gpu_times.last().copied()));
+                                self.frame_graph.record(
+                                    ms(elapsed),
+                                    ms(cpu),
+                                    r.gpu_times.last().copied(),
+                                );
+                            }
                             if let Some(&gpu) = r.gpu_times.last() {
                                 self.gpu_utilization =
                                     f64::from(gpu) * 100.0 / f64::from(ms(cpu).max(0.001));
@@ -10691,18 +10786,22 @@ impl Game<'_> {
                                 r,
                                 (ms(cpu), ms(elapsed)),
                             );
-                            self.frame_stats.record_cpu(ms(cpu));
-                            let render = r.last_encode;
-                            self.frame_stats.record_phases([
-                                ms(updated - now),
-                                ms(ticked - updated),
-                                ms(ticked.elapsed().saturating_sub(r.last_wait + render)),
-                                ms(render),
-                            ]);
-                            self.frame_stats
-                                .record_block_entities(r.static_block_entity_frame_stats());
+                            if measure {
+                                self.frame_stats.record_cpu(ms(cpu));
+                                let render = r.last_encode;
+                                self.frame_stats.record_phases([
+                                    ms(updated - now),
+                                    ms(ticked - updated),
+                                    ms(ticked.elapsed().saturating_sub(r.last_wait + render)),
+                                    ms(render),
+                                ]);
+                                self.frame_stats
+                                    .record_block_entities(r.static_block_entity_frame_stats());
+                            }
                         }
-                        self.frame_stats.record_gpu(&r.gpu_times);
+                        if measure {
+                            self.frame_stats.record_gpu(&r.gpu_times);
+                        }
                         if rendered && crate::performance::active() {
                             let ms = |d: Duration| d.as_secs_f32() * 1000.0;
                             crate::performance::slow_frame(ms(cpu), &frame_spans);
@@ -10722,6 +10821,11 @@ impl Game<'_> {
                             if let Some(row) = diagnostic_sample.as_mut() {
                                 row["gpu_passes"] = r.diagnostic_pass_times();
                             }
+                        }
+                        #[cfg(target_os = "ios")]
+                        if crate::ha_launcher::METAL_HUD.load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            self.stats_overlay.metal_gpu_samples(&r.gpu_times);
                         }
                         r.gpu_times.clear();
                         self.platform_frame_hint(rendered, cpu);
@@ -10808,7 +10912,9 @@ impl Game<'_> {
                         log::warn!("Horizon: couldn't save the world icon: {error}");
                     }
                     if rendered {
-                        self.frame_stats.record(elapsed.as_secs_f32() * 1000.0);
+                        if measure {
+                            self.frame_stats.record(elapsed.as_secs_f32() * 1000.0);
+                        }
                         if let Some((cpu, gpu)) = perf_times {
                             self.record_perf_frame(
                                 elapsed.as_secs_f32() * 1000.0,
@@ -10820,7 +10926,9 @@ impl Game<'_> {
                         if horizon_threads::alloc_count::ON {
                             self.record_frame_allocs();
                         }
-                        self.debug_charts.frame_times.log(elapsed.as_nanos() as i64);
+                        if self.debug || !cfg!(target_os = "ios") {
+                            self.debug_charts.frame_times.log(elapsed.as_nanos() as i64);
+                        }
                         if self.frames == 0 {
                             // The launcher times Play to this line (launcher/src/perf.rs).
                             log::info!(
@@ -10859,12 +10967,21 @@ impl Game<'_> {
                             self.world_frames += 1;
                         }
                         self.frames += 1;
-                        self.fps_frames += 1;
                         horizon_client::crash::debug_crash_tick();
-                        if self.fps_at.elapsed() >= Duration::from_secs(1) {
-                            self.fps = self.fps_frames as f32 / self.fps_at.elapsed().as_secs_f32();
+                        if count_fps {
+                            if self.fps_frames == 0 {
+                                self.fps_at = now;
+                            }
+                            self.fps_frames += 1;
+                            let sample_end = Instant::now();
+                            let sample = sample_end.duration_since(self.fps_at);
+                            if sample >= Duration::from_secs(1) {
+                                self.fps = self.fps_frames as f32 / sample.as_secs_f32();
+                                self.fps_frames = 0;
+                            }
+                        } else {
                             self.fps_frames = 0;
-                            self.fps_at = Instant::now();
+                            self.fps = 0.0;
                         }
                         if self.options.frames.is_some_and(|f| self.frames >= f)
                             || self
@@ -11020,6 +11137,7 @@ impl<'a> Game<'a> {
             fog: Default::default(),
             screen_fx: Default::default(),
             thermal: Default::default(),
+            jetsam: Default::default(),
             item_activation: Default::default(),
             weather_parameters: Default::default(),
             panorama_rotation: Default::default(),
@@ -11466,6 +11584,8 @@ impl<'a> Game<'a> {
             recipe_tables: Default::default(),
             panel: Default::default(),
             native_shaders: Default::default(),
+            ans_download: None,
+            pending_mod_action: None,
             native_input: Default::default(),
             native_lifecycle: Default::default(),
             resident_entities: Default::default(),
@@ -11539,6 +11659,8 @@ impl<'a> Game<'a> {
             pending_save: None,
             server_tick_deadline: None,
             frame_drawn: true,
+            #[cfg(target_os = "ios")]
+            ios_next_frame: None,
             world_icon: None,
             forced_hit: None,
             tick_hit: Default::default(),
@@ -11729,6 +11851,10 @@ pub(crate) fn run_with(
     // (preparer.rs), before anything below reads them.
     #[cfg(target_os = "ios")]
     horizon_client::preparer::retire_other_tables(&vanilla_root);
+    // Actions & Beyond's animation resources, in the resource packs folder before the pack
+    // list below reads it (the app carries the pack, preparer.rs).
+    #[cfg(target_os = "ios")]
+    horizon_client::preparer::put_ans_pack();
     // Android has no launcher to start from: the setup screen asks for the game files instead
     // (iOS's too).
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -11747,11 +11873,8 @@ pub(crate) fn run_with(
     // came without them (prepared on a computer, or no network then): drawn from the next start,
     // or this one's if they come before its GUI atlas.
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    if options.execution_role.is_client()
-        && vanilla_root.join("horizon-resources.json").is_file()
-        && let Err(e) = horizon_client::android_control_assets::fetch(&vanilla_root, |_, _| {})
-    {
-        log::warn!("Original Android control textures: {e}");
+    if options.execution_role.is_client() && vanilla_root.join("horizon-resources.json").is_file() {
+        horizon_client::android_control_assets::fetch_at_start(&vanilla_root);
     }
     if options.execution_role.is_client() && !horizon_client::bedrock_touch::present(&vanilla_root)
     {
@@ -11765,6 +11888,46 @@ pub(crate) fn run_with(
     let first_start = !options_txt.exists();
     #[allow(unused_mut)]
     let mut early_settings = Settings::load(&options_txt);
+    #[cfg(target_os = "ios")]
+    horizon_client::mobs::cem_anim::start_trace(&Game::game_dir());
+    #[cfg(target_os = "ios")]
+    horizon_client::mobs::spa::load(&Game::game_dir());
+    #[cfg(target_os = "ios")]
+    horizon_client::mobs::punchy_motion::load(&Game::game_dir());
+    #[cfg(target_os = "ios")]
+    if packs::recover_loading(
+        &mut early_settings.resource_packs,
+        &mut early_settings.horizon.shader_pack,
+    ) {
+        early_settings.save(&options_txt);
+    }
+    // Actions & Beyond's pack, selected once: its models and textures are what the compiled
+    // runtime reads, so a build carrying the pack has its animations on the first game
+    // (preparer.rs put it there). A marker keeps this to that first game: a pack the player
+    // later turns off stays off, and a pack they deleted comes back only with an update that
+    // carries a new one (and a new marker-less first start).
+    #[cfg(target_os = "ios")]
+    if !horizon_client::logging::private_home()
+        .join(".ans-selected")
+        .exists()
+        && !early_settings
+            .resource_packs
+            .iter()
+            .any(|p| p == "file/AnsAnimation.zip")
+        && std::env::current_dir()
+            .unwrap_or_default()
+            .join("resourcepacks/AnsAnimation.zip")
+            .is_file()
+    {
+        early_settings
+            .resource_packs
+            .push("file/AnsAnimation.zip".into());
+        early_settings.save(&options_txt);
+        let _ = std::fs::write(
+            horizon_client::logging::private_home().join(".ans-selected"),
+            "1",
+        );
+    }
     // A phone's first start: settings for what it can take, saved before anything reads them.
     #[cfg(any(target_os = "android", target_os = "ios"))]
     if first_start && let Some(tier) = horizon_client::system_stats::Tier::here() {
@@ -11800,7 +11963,7 @@ pub(crate) fn run_with(
     // slider's Unlimited (260), once. A player who wants 60 sets it back, or locks it with
     // the launcher's Battery mode; the marker in the app's own files keeps this from asking
     // again, so a cap picked later stays.
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(target_os = "android")]
     {
         let marker = options_txt.with_file_name("frame-cap-unlocked");
         if !marker.exists() {

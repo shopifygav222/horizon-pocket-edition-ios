@@ -129,7 +129,26 @@ steady 5 to 12 times a second instead of waiting for the bar (Casual is 5 to 7, 
 the bar. 10 to 12 a second is risky: a server can treat it as an auto-clicker and ban you.
 
 **Your own music keeps playing:** start it in another app, then open the game. The
-game's sliders in Options > Music & Sounds set how loud the game is beside it.
+game's sliders in Options > Music & Sounds set how loud the game is beside it. **Play sound on
+silent** (top of Options > Music & Sounds) plays the game with the iPhone's silent switch on.
+
+**Raised** (Options > Controls > Touch > Raised) is the [Raised](https://github.com/yurisuika/Raised)
+mod's way of moving the HUD, as profiles: a list of them (tap one and the HUD takes its layout at once;
+**New** starts a profile at the default layout, **Rename** and **Delete** change the one in use, **...**
+is the mod's settings). **Move On Screen** opens a drag editor like the controls editor's: drag the hotbar,
+chat, action bar, boss bars, scoreboard, effects, player list, subtitles or toasts where you want them (a
+mod's layers too), with arrows for fine steps and **Undo**. The scoreboard, boss bars, effects, action bar,
+titles, subtitles, toasts and player list can also be made smaller or bigger (30% to 150%) or hidden: pick
+one and use the **Size** row under the arrows. Each profile keeps its own sizes in `raised-profiles.json`;
+`raised.json` stays in the mod's format, and **Reset Raised** on the Touch page puts everything back as the
+mod has it. It works on phones, and the hotbar stays tappable where it is moved to. In the controls editor, **Menu buttons** is the game's **H** and **...** buttons as one item: move
+it, size it, fade it, and choose whether it shows in play or on screens.
+
+**Button modes:** each button in the controls editor has a **Mode**: **Hold** (down while the finger is on
+it), **Toggle** (a tap turns it on, the next turns it off) or **Single** (one activation per touch, however
+long the finger stays; it acts again once the finger has left the button and come back). With **Swipe** on,
+a finger that slides onto a button presses it, and a Hold button pressed that way is let go as soon as the
+finger leaves it.
 
 A controller, keyboard or mouse works as soon as you use it; the touch controls step aside.
 
@@ -146,12 +165,12 @@ Every mod is one of two kinds:
 | **NATIVE** | A mod with its own code | Tap **Install**, then **Build** (below) |
 | **OLDER** | A mod made in Horizon's older format, in the Catalog's **Older** tab | Tap **Install**, then **Build** (below) |
 
-**Older mods.** The **Older** tab has 36 of them, such as minimaps, JEI, Distant Horizons and
+**Older mods.** The **Older** tab has 35 of them, such as minimaps, Distant Horizons and
 HUDs. A row marked **OLDER · 30-60 MIN** needs the whole game built, so a build with it takes 30
 to 60 minutes; the Mods page names that mod before you tap **Build**. A mod's page says when its
 author calls it unfinished.
 
-**Servers of older versions.** **ViaHorizon**, in the **Older** tab, lets you join servers of
+**Servers of older versions.** **ViaHorizon 0.8.8-dev** is included in Shared Worlds + Mods. Select the server version under **Options > Mods > ViaHorizon > Configure** or leave automatic detection on. It lets you join servers of
 Minecraft 1.8 up to 1.21. Your character still moves by today's rules, so a server with strict
 anti-cheat, such as Hypixel, may pull you back now and then; Hypixel takes today's version itself,
 so join it without ViaHorizon.
@@ -251,6 +270,7 @@ Voice chat and your microphone are both off until you turn them on.
 | --- | --- |
 | The `.ipa` is "corrupt" | Download it again in Safari. If its name ends in `.zip`, rename it to `.ipa`; don't unzip it |
 | The app stops opening after a week | Refresh it in your sideloading app. A free Apple ID lasts 7 days |
+| There is no sound | The iPhone's silent switch (or its Action button's Silent Mode) mutes the game: that is how your own music can play beside it. Turn silent mode off, or turn on **Options > Music & Sounds > Play sound on silent** to hear the game with it on |
 | Low frame rate, or the device gets hot | Lower the render distance and turn the shader pack off |
 | The touch buttons are a mess | Control Hub > Controls > presets > **Default** |
 | A build of mods failed | One mod did not fit this version. Turn it off and build again |

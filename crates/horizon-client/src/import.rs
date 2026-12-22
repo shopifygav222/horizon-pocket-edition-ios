@@ -33,6 +33,9 @@ pub enum Kind {
     Bedrock,
     /// A PNG: a player skin for `skins/` (`own_skin`).
     Skin,
+    /// A song for Show The Lyrics (audio): into the mod's pack (`assets/musica/...`), where its
+    /// loader names slots in `canciones/nombres.txt` and its events play `sounds/canciones/`.
+    Music,
     Unknown,
 }
 
@@ -48,6 +51,15 @@ pub fn classify(path: &Path) -> (Kind, String) {
         "mcpack" | "mcaddon" | "mcworld" | "mctemplate"
     ) {
         return (Kind::Bedrock, String::new());
+    }
+    // A song for Show The Lyrics: into the mod's pack, where its loader and events look
+    // (the mod plays the file itself never reads; the engine opens it by the slot's name).
+    // The song's synced lyrics ride the same way: `letras/<n>.lrc` beside it.
+    if matches!(
+        ext.as_str(),
+        "mp3" | "m4a" | "wav" | "flac" | "ogg" | "opus" | "aac" | "mp4" | "lrc"
+    ) {
+        return (Kind::Music, String::new());
     }
     // A picked image may have lost its extension on the way: its first bytes tell.
     let mut head = [0u8; 8];
@@ -166,8 +178,37 @@ pub struct Installed {
     pub path: Option<PathBuf>,
 }
 
+// The launcher belongs to horizon-client, not this shared library.
+#[cfg(target_os = "ios")]
+pub type ModImporter = fn(&Path, &Path, &str) -> Result<&'static str, String>;
+#[cfg(target_os = "ios")]
+static MOD_IMPORTER: std::sync::OnceLock<ModImporter> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "ios")]
+pub fn set_mod_importer(importer: ModImporter) {
+    let _ = MOD_IMPORTER.set(importer);
+}
+
 /// Put the file `name` (at `path`) where the game finds it.
 pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, String> {
+    #[cfg(target_os = "ios")]
+    if Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            ["hmod", "hnmod", "dmod"]
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+        })
+    {
+        let importer = MOD_IMPORTER.get().ok_or("iOS mod importer unavailable")?;
+        let message = importer(&places.game, path, name)?;
+        return Ok(Installed {
+            kind: Kind::Mod,
+            message: message.into(),
+            path: None,
+        });
+    }
     let (kind, prefix) = classify(path);
     let stem = Path::new(name)
         .file_stem()
@@ -185,7 +226,7 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
         Kind::ResourcePack | Kind::DataPack | Kind::ShaderPack => {
             let (folder, what) = match kind {
                 Kind::ResourcePack => ("resourcepacks", "Resource pack"),
-                Kind::DataPack => ("datapacks", "Data pack"),
+                Kind::DataPack => (crate::datapack::IMPORTED_PACKS, "Data pack"),
                 _ => ("shaderpacks", "Shader pack"),
             };
             let dir = places.game.join(folder);
@@ -203,6 +244,93 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
                 _ => "pick it in Video Settings > Shader Pack",
             };
             format!("{what} \"{title}\" added: {turn_on}")
+        }
+        Kind::Music => {
+            // Show The Lyrics reads its songs from a selected pack: this is the mod's own pack,
+            // made on the first song and added to (slots named in `canciones/nombres.txt`, the
+            // file the mod's loader reads; the engine plays `sounds/canciones/<n>.<ext>`).
+            let dir = places.game.join("resourcepacks").join("MiMusica");
+            let songs = dir.join("assets/musica/sounds/canciones");
+            let names = dir.join("assets/musica/canciones");
+            fs::create_dir_all(&songs).map_err(fail)?;
+            fs::create_dir_all(&names).map_err(fail)?;
+            let mcmeta = dir.join("pack.mcmeta");
+            if !mcmeta.is_file() {
+                fs::write(
+                    &mcmeta,
+                    r#"{"pack":{"pack_format":97,"description":"Mi Música"}}"#,
+                )
+                .map_err(fail)?;
+            }
+            let list = names.join("nombres.txt");
+            let mut used = Vec::new();
+            let mut titled: Vec<(u32, String)> = Vec::new();
+            if let Ok(text) = fs::read_to_string(&list) {
+                for line in text.lines() {
+                    if let Some((n, name)) = line.split_once('=')
+                        && let Ok(n) = n.trim().parse::<u32>()
+                    {
+                        used.push(n);
+                        titled.push((n, name.trim().to_owned()));
+                    }
+                }
+            }
+            // The lyrics a song already in the pack names: its slot, else they wait for
+            // the song (the picker hands over one file at a time, in either order).
+            if Path::new(name)
+                .extension()
+                .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("lrc"))
+            {
+                let lyrics = dir.join("assets/musica/letras");
+                fs::create_dir_all(&lyrics).map_err(fail)?;
+                if let Some((slot, _)) = titled.iter().find(|(_, n)| n.eq_ignore_ascii_case(&title))
+                {
+                    fs::copy(path, lyrics.join(format!("{slot}.lrc"))).map_err(fail)?;
+                    return Ok(Installed {
+                        kind: Kind::Music,
+                        message: format!("Lyrics for \"{title}\" added (slot {slot})"),
+                        path: None,
+                    });
+                }
+                let waiting = dir.join("lyrics-pending");
+                fs::create_dir_all(&waiting).map_err(fail)?;
+                copy_file(path, &waiting.join(format!("{title}.lrc"))).map_err(fail)?;
+                return Ok(Installed {
+                    kind: Kind::Music,
+                    message: format!(
+                        "Lyrics for \"{title}\" saved: they attach when the song is imported"
+                    ),
+                    path: None,
+                });
+            }
+            let slot = (1..=100u32)
+                .find(|n| !used.contains(n))
+                .ok_or_else(|| "Show The Lyrics already has 100 songs".to_string())?;
+            let file_ext = Path::new(name)
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .filter(|e| {
+                    matches!(
+                        e.as_str(),
+                        "mp3" | "m4a" | "wav" | "flac" | "ogg" | "opus" | "aac" | "mp4"
+                    )
+                })
+                .unwrap_or_else(|| "ogg".to_owned());
+            copy_file(path, &songs.join(format!("{slot}.{file_ext}"))).map_err(fail)?;
+            let mut text = fs::read_to_string(&list).unwrap_or_default();
+            if !text.ends_with('\n') && !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&format!("{slot}={title}\n"));
+            fs::write(&list, text).map_err(fail)?;
+            // Lyrics that arrived before their song are waiting in the pack for it.
+            let waiting = dir.join("lyrics-pending").join(format!("{title}.lrc"));
+            if waiting.is_file() {
+                let lyrics = dir.join("assets/musica/letras");
+                fs::create_dir_all(&lyrics).map_err(fail)?;
+                let _ = fs::rename(&waiting, lyrics.join(format!("{slot}.lrc")));
+            }
+            format!("Song \"{title}\" added to Mi Música (slot {slot})")
         }
         Kind::World => {
             let dir = places.game.join("saves");

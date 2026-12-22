@@ -13,6 +13,8 @@ const SKIN_LAYERS_KEY: &str = "threeDSkinLayers";
 /// The emote wheel's key, here and in the `key_key.emote` line #10092 wrote to `options.txt`.
 const EMOTE_KEY: &str = "emoteKey";
 const OLD_EMOTE_LINE: &str = "key_key.emote";
+/// The line that turns Bedrock Inventory off (`java_creative_inventory`).
+const JAVA_CREATIVE_KEY: &str = "javaCreativeInventory";
 
 /// The minimap's sizes in GUI pixels, and its zooms in blocks per pixel.
 pub const MINIMAP_SIZES: [(u8, &str); 3] = [(64, "Small"), (96, "Medium"), (128, "Large")];
@@ -85,6 +87,12 @@ pub struct Extras {
     pub hide_block_particles: bool,
     /// Mouse Tweaks-style drags in the inventory and storage containers.
     pub mouse_tweaks: bool,
+    /// Optional Diamond Mouse Tweaks adapter: one flag per manifest toggle.
+    pub diamond_mouse: Option<u8>,
+    /// Local equivalents selected from the mobile launcher, off by default.
+    pub local_tools: u32,
+    /// Disabled adapters stay installed. Absence migrates profiles created before build 312.
+    pub installed_tools: u32,
     /// With them, the wheel over a slot moves its items one at a time.
     pub mouse_tweaks_wheel: bool,
     /// Sort buttons on the inventory and chest-like containers.
@@ -133,6 +141,10 @@ pub struct Extras {
     /// painted texel of a player's outer layer drawn as a slab
     /// (`horizon_client::mobs::skin_layers`).
     pub three_d_skin_layers: bool,
+    /// The creative screen as Java's, without the inventory and crafting grid beside it
+    /// (`javaCreativeInventory`). Saved by what turns Bedrock Inventory off, so a file from
+    /// before it has it on.
+    pub java_creative_inventory: bool,
     /// The PvP & HUD page's options (`pvp`).
     pub pvp: crate::pvp::Pvp,
 }
@@ -170,6 +182,9 @@ impl Default for Extras {
             skip_modded_splashes_if_vanilla_modified: true,
             hide_block_particles: false,
             mouse_tweaks: true,
+            diamond_mouse: None,
+            local_tools: 0,
+            installed_tools: 0,
             mouse_tweaks_wheel: true,
             sort: true,
             sort_key: "key.keyboard.unknown".into(),
@@ -187,6 +202,7 @@ impl Default for Extras {
             music_off: Vec::new(),
             music_page: false,
             three_d_skin_layers: false,
+            java_creative_inventory: false,
             pvp: Default::default(),
         }
     }
@@ -266,6 +282,9 @@ impl Extras {
                         flag(e.skip_modded_splashes_if_vanilla_modified)
                 }
                 "hideBlockParticles" => e.hide_block_particles = flag(e.hide_block_particles),
+                "iosInstalledTools" => e.installed_tools = value.parse().unwrap_or_default(),
+                "iosLocalTools" => e.local_tools = value.parse().unwrap_or_default(),
+                "diamondMouse" => e.diamond_mouse = value.parse().ok(),
                 "mouseTweaks" => e.mouse_tweaks = flag(e.mouse_tweaks),
                 "mouseTweaksWheel" => e.mouse_tweaks_wheel = flag(e.mouse_tweaks_wheel),
                 "sort" => e.sort = flag(e.sort),
@@ -295,6 +314,7 @@ impl Extras {
                 }
                 "musicPage" => e.music_page = flag(e.music_page),
                 SKIN_LAYERS_KEY => e.three_d_skin_layers = flag(e.three_d_skin_layers),
+                JAVA_CREATIVE_KEY => e.java_creative_inventory = flag(e.java_creative_inventory),
                 key => {
                     e.pvp.parse_line(key, value);
                 }
@@ -358,6 +378,19 @@ impl Extras {
             bool_text(self.three_d_skin_layers),
         );
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
+        if self.installed_tools != 0 {
+            text.push_str(&format!("iosInstalledTools:{}\n", self.installed_tools));
+        }
+        if self.local_tools != 0 {
+            text.push_str(&format!("iosLocalTools:{}\n", self.local_tools));
+        }
+        if let Some(bits) = self.diamond_mouse {
+            text.push_str(&format!("diamondMouse:{bits}\n"));
+        }
+        text.push_str(&format!(
+            "{JAVA_CREATIVE_KEY}:{}\n",
+            bool_text(self.java_creative_inventory)
+        ));
         self.pvp.serialize(&mut text);
         text
     }
@@ -832,6 +865,42 @@ impl Item {
     }
 }
 
+/// Persisted iOS adapter bits. Never renumber when changing launcher row order.
+pub mod local {
+    // Bit 21 reserved for the paused Actions adapter; never reuse saved bits.
+    pub const FOOTSTEPS: u32 = 1 << 23;
+    pub const SOUND_PHYSICS: u32 = 1 << 24;
+    pub const SPEEDOMETER: u32 = 1 << 26;
+    pub const COMPASS_HUD: u32 = 1 << 27;
+    pub const CHUNK_HUD: u32 = 1 << 28;
+    pub const PORTAL_COORDS: u32 = 1 << 29;
+    pub const HEALTH_HUD: u32 = 1 << 30;
+    pub const MOON_CLOCK: u32 = 1 << 31;
+    pub const SMART_F3: u32 = 1 << 25;
+    pub const LIVELY: u32 = 1 << 22;
+    pub const COORDS_HUD: u32 = 1 << 0;
+    pub const DAY_CLOCK: u32 = 1 << 1;
+    pub const FPS_HUD: u32 = 1 << 2;
+    pub const WAYMAP: u32 = 1 << 3;
+    pub const ZOOM: u32 = 1 << 4;
+    pub const ARMOR_STATUS: u32 = 1 << 5;
+    pub const STATUS_EFFECT_HUD: u32 = 1 << 6;
+    pub const LOW_HEALTH_ALERT: u32 = 1 << 7;
+    pub const DURABILITY_NOTIFIER: u32 = 1 << 8;
+    pub const APPLESKIN: u32 = 1 << 9;
+    pub const DYNAMICLIGHTS: u32 = 1 << 10;
+    pub const AUTO_TOOL: u32 = 1 << 11;
+    pub const BLOCK_COUNTER: u32 = 1 << 12;
+    pub const JADE: u32 = 1 << 13;
+    pub const TOGGLE_SPRINT: u32 = 1 << 14;
+    pub const SHULKER_PEEK: u32 = 1 << 15;
+    pub const ENCHANTMENTHINTS: u32 = 1 << 16;
+    pub const DEATH_COORDS: u32 = 1 << 17;
+    pub const BIOMECOMPASS: u32 = 1 << 18;
+    pub const LIGHT_OVERLAY: u32 = 1 << 19;
+    // Bit 20 retired (compact F3). Never reuse saved profile bits.
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -844,6 +913,39 @@ mod tests {
             ..Extras::default()
         };
         assert!(Extras::parse(&on.serialize()).wheel_cycles_settings);
+    }
+
+    #[test]
+    fn local_tools_preserve_old_and_new_bits() {
+        for bits in [0, 31, 2047, 1025, 131071, u32::MAX] {
+            let e = Extras {
+                local_tools: bits,
+                ..Extras::default()
+            };
+            assert_eq!(Extras::parse(&e.serialize()).local_tools, bits);
+        }
+        assert_eq!(Extras::parse("iosLocalTools:-1\n").local_tools, 0);
+    }
+
+    #[test]
+    fn diamond_mouse_persists_without_changing_legacy_defaults() {
+        assert_eq!(Extras::parse("").diamond_mouse, None);
+        for bits in [0, 31, 255] {
+            let e = Extras {
+                diamond_mouse: Some(bits),
+                ..Extras::default()
+            };
+            assert_eq!(Extras::parse(&e.serialize()).diamond_mouse, Some(bits));
+        }
+    }
+
+    #[test]
+    fn bedrock_inventory_stays_on_until_its_line_turns_it_off() {
+        assert!(!Extras::default().java_creative_inventory);
+        assert!(!Extras::parse("javaCreativeInventory:maybe\n").java_creative_inventory);
+        let off = Extras::parse("javaCreativeInventory:true\n");
+        assert!(off.java_creative_inventory);
+        assert!(Extras::parse(&off.serialize()).java_creative_inventory);
     }
 
     #[test]

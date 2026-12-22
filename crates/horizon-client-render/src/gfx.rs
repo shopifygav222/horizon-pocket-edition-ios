@@ -404,6 +404,15 @@ fn packed_layout_wanted(flat: bool, pack: bool, pack_flat: bool, native: bool, o
     flat && (!pack || pack_flat) && !native && on
 }
 
+/// Whether far tiles keep their plain vertices rather than `lod::packed`'s records
+/// (`Renderer::follow_packed_layout`): sections are laid out compactly (`sections_packed`) and a
+/// shader pack's terrain program draws the tiles (`pack_terrain`). Its vertex stage unpacks a
+/// section's records (`pack_atlas::PULL_FLAT`) but not a far tile's, which it would read from
+/// past the arena page.
+fn far_tiles_plain(sections_packed: bool, pack_terrain: bool) -> bool {
+    sections_packed && pack_terrain
+}
+
 mod adreno;
 pub(crate) mod animate;
 mod arena;
@@ -466,6 +475,7 @@ mod pack_entities;
 mod pack_hand;
 mod pack_images;
 mod pack_lines;
+mod pack_marker;
 mod pack_post;
 mod pack_shadow;
 mod pack_sky;
@@ -1298,6 +1308,8 @@ pub struct Renderer {
     /// Which steps of the first frame on this device still go to the log
     /// (see `startup_step`).
     first_frame: FirstFrame,
+    pub sample_gpu: bool,
+    pub count_presents: bool,
     gpu_timer: Option<timing::GpuTimer>,
     /// GPU frame times (ms) read back since the caller last drained them.
     pub gpu_times: Vec<f32>,
@@ -1706,6 +1718,10 @@ pub struct Renderer {
     /// The marker file of a renderer start that has not presented a frame yet
     /// (`graphics::RENDERER_MARKER`), removed with the first frame.
     start_marker: Option<std::path::PathBuf>,
+    /// Where the marker of a shader pack in use goes (`graphics::PACK_MARKER`), and when it is
+    /// on disk (`pack_marker`).
+    pack_marker: Option<std::path::PathBuf>,
+    pack_watch: crate::graphics::PackWatch,
     /// The shader pack's post-processing, and the dimension (legacy id) it was loaded for.
     pack_post: Option<(i32, Option<pack_post::PackPost>)>,
     /// A `shaders/` pack whose pipelines build on a thread of their own (`load_shader_pack`).
@@ -1823,6 +1839,10 @@ pub struct Renderer {
     /// Advance animated block textures (Horizon setting; vanilla always does).
     pub animated_textures: bool,
     present_modes: Vec<wgpu::PresentMode>,
+    pub unlock_render: bool,
+    render_scratch: Option<wgpu::Texture>,
+    next_present: Option<Instant>,
+    refresh_interval: std::time::Duration,
     /// CPU copies of the section and far tile meshes uploaded while `render-capture` is on
     /// (`keep_capture_copies`, or `HORIZON_RENDER_CAPTURE` at creation); `None` otherwise.
     capture_copies: Option<capture::Copies>,
@@ -2035,6 +2055,15 @@ fn box_mip_chain(pixels: &[u8], size: u32, layers: u32) -> Vec<u8> {
     out
 }
 impl PreparedTextures {
+    /// CPU upload payload sizes, not GPU allocation estimates.
+    #[cfg(target_os = "ios")]
+    pub fn upload_bytes(&self) -> (usize, usize) {
+        (
+            self.sprites.iter().map(|(bytes, _)| bytes.len()).sum(),
+            self.pbr.as_ref().map_or(0, |(n, s, ..)| n.len() + s.len()),
+        )
+    }
+
     pub fn new(
         pixels: &[u8],
         size: u32,
@@ -2092,17 +2121,27 @@ impl PreparedTextures {
             return self;
         }
         let levels = self.sprites[0].1;
-        let all: Vec<u8> = self
-            .sprites
-            .drain(..)
-            .flat_map(|(bytes, _)| bytes)
-            .collect();
-        // Every layer's mip levels are contiguous (layer major).
-        let layer_bytes = all.len() / layers as usize;
-        self.sprites = all
-            .chunks(layer_bytes * split as usize)
-            .map(|chunk| (chunk.to_vec(), levels))
-            .collect();
+        // Drain complete source arrays as we go. A flattened copy of a large
+        // CTM atlas alongside the new arrays can exhaust iOS memory on reload.
+        let layer_bytes =
+            self.sprites.iter().map(|(v, _)| v.len()).sum::<usize>() / layers as usize;
+        let mut input = std::mem::take(&mut self.sprites).into_iter();
+        let mut source = Vec::new();
+        let mut offset = 0;
+        for first in (0..layers).step_by(split as usize) {
+            let target = layer_bytes * (layers - first).min(split) as usize;
+            let mut bytes = Vec::with_capacity(target);
+            while bytes.len() < target {
+                if offset == source.len() {
+                    source = input.next().expect("prepared sprite layers").0;
+                    offset = 0;
+                }
+                let n = (target - bytes.len()).min(source.len() - offset);
+                bytes.extend_from_slice(&source[offset..offset + n]);
+                offset += n;
+            }
+            self.sprites.push((bytes, levels));
+        }
         self.split = split;
         self
     }
@@ -3817,10 +3856,16 @@ impl Renderer {
                         [("LabPBR normals", &normals), ("LabPBR specular", &specular)].map(
                             |(label, data)| {
                                 let start = first as usize * layer_bytes;
-                                let mut data =
-                                    data[start..start + used as usize * layer_bytes].to_vec();
-                                data.resize(layer_bytes * count as usize, 0);
-                                device.create_texture_with_data(
+                                let slice = &data[start..start + used as usize * layer_bytes];
+                                let mut padded;
+                                let pixels = if count == used {
+                                    slice
+                                } else {
+                                    padded = slice.to_vec();
+                                    padded.resize(layer_bytes * count as usize, 0);
+                                    padded.as_slice()
+                                };
+                                let texture = device.create_texture_with_data(
                                     &queue,
                                     &wgpu::TextureDescriptor {
                                         label: Some(label),
@@ -3839,8 +3884,13 @@ impl Renderer {
                                         view_formats: &[],
                                     },
                                     wgpu::util::TextureDataOrder::LayerMajor,
-                                    &data,
-                                )
+                                    pixels,
+                                );
+                                #[cfg(target_os = "ios")]
+                                if map_layers > 2048 {
+                                    queue.submit([]);
+                                }
+                                texture
                             },
                         )
                     })
@@ -3857,7 +3907,7 @@ impl Renderer {
                 // The extra layers are empty.
                 mips.resize(mips.len() / used as usize * count as usize, 0);
                 mip_levels = levels;
-                device.create_texture_with_data(
+                let texture = device.create_texture_with_data(
                     &queue,
                     &wgpu::TextureDescriptor {
                         label: Some("Block sprites"),
@@ -3879,7 +3929,17 @@ impl Renderer {
                     },
                     wgpu::util::TextureDataOrder::LayerMajor,
                     &mips,
-                )
+                );
+                #[cfg(target_os = "ios")]
+                if layers > 2048 {
+                    queue.submit([]);
+                    log::info!(
+                        "Metal: submitted sprite array {}/{}",
+                        array + 1,
+                        sprite_arrays
+                    );
+                }
+                texture
             })
             .collect();
         let material_animations = animations
@@ -5427,6 +5487,8 @@ impl Renderer {
             } else {
                 FirstFrame::Drawn
             },
+            sample_gpu: !cfg!(target_os = "ios"),
+            count_presents: false,
             gpu_timer,
             gpu_times: Vec::new(),
             lightmap_pixels: [0; 16 * 16 * 4],
@@ -5681,6 +5743,8 @@ impl Renderer {
             // world's before it presents a frame when the game opens a world at once
             // (`--world`), and its marker would stay behind, every next start in OpenGL ES.
             start_marker: previous.and_then(|p| p.start_marker.clone()),
+            pack_marker: previous.and_then(|p| p.pack_marker.clone()),
+            pack_watch: previous.map(|p| p.pack_watch.clone()).unwrap_or_default(),
             pack_post: None,
             pack_loading: None,
             native: None,
@@ -5735,6 +5799,10 @@ impl Renderer {
             fullbright: false,
             animated_textures: true,
             present_modes,
+            unlock_render: settings.unlock_fps,
+            render_scratch: None,
+            next_present: None,
+            refresh_interval: std::time::Duration::ZERO,
             capture_copies: std::env::var_os("HORIZON_RENDER_CAPTURE")
                 .is_some()
                 .then(capture::Copies::default),
@@ -5856,9 +5924,19 @@ impl Renderer {
     pub fn set_lines_shader(&mut self, program: Option<&crate::core_shader::CoreProgram>) {
         let format = self.output.frame.format;
         // A pack's GLSL writes vanilla's gamma: a frame of linear light keeps the built-in one.
+        if program.is_some() && self.output.frame.linear_light {
+            log::warn!("[BlockOutline] linear output: using native lines instead of gamma shader");
+        }
         let program = program.filter(|_| !self.output.frame.linear_light);
         self.core_lines =
             program.and_then(|program| core_lines::CoreLines::new(&self.device, format, program));
+        log::info!(
+            "[BlockOutline] shader={} output={}x{} width_px={:.2} format={format:?}",
+            self.core_lines.is_some(),
+            self.config.width,
+            self.config.height,
+            outline_width(self.config.width)
+        );
     }
     /// The resource packs' `core/sky` and `core/stars` (`HudAtlas::sky_shader`,
     /// `stars_shader`), or the built-in sky and stars.
@@ -5934,6 +6012,17 @@ impl Renderer {
     /// as the spare (`release_surface`): `resume` would take it back, on a window that is gone,
     /// and draw to nothing (a black screen on the way back from the browser or the file picker).
     pub fn suspend(&mut self) {
+        #[cfg(target_os = "ios")]
+        self.release_idle_frame_target();
+        // The system may end the app in the background, which is no fault of a shader pack's.
+        self.drop_pack_marker();
+        // As `release_surface` does first: frame generation's present thread holds the surface
+        // too (dropping it below would not let go of it, nor of the window on Android) and may
+        // be showing a frame on it, and the last frame may still be on its way to it. Neither
+        // calls the window on iOS (`frame_gen::WINDOW_ON_MAIN_THREAD`), so waiting for them on
+        // the window's thread is what `resume` does already (`recreate_surface`).
+        self.frame_gen.stop();
+        self.queue.wait();
         self.surface = None;
         *self
             .spare_surface
@@ -6035,6 +6124,69 @@ impl Renderer {
             })
             .create_view(&Default::default())
     }
+
+    #[cfg(target_os = "ios")]
+    pub fn release_idle_frame_target(&mut self) {
+        self.render_scratch = None;
+        self.next_present = None;
+    }
+
+    /// A FIFO drawable may block until the next refresh. Between display slots,
+    /// render the complete scene into one reusable texture, not a duplicate FPS tick.
+    fn intermediate_frame(&mut self, eligible: bool) -> Option<wgpu::Texture> {
+        if !cfg!(target_os = "ios")
+            || !self.unlock_render
+            || self.surface.is_none()
+            || self.config.present_mode != wgpu::PresentMode::Fifo
+            || !eligible
+        {
+            self.next_present = None;
+            self.render_scratch = None;
+            return None;
+        }
+        let now = Instant::now();
+        if self.next_present.is_none() {
+            let mhz = self
+                .window
+                .current_monitor()
+                .and_then(|m| m.refresh_rate_millihertz())
+                .unwrap_or(60000)
+                .clamp(30000, 240000);
+            self.refresh_interval =
+                std::time::Duration::from_nanos(1_000_000_000_000 / u64::from(mhz));
+        }
+        let deadline = self.next_present.unwrap_or(now);
+        if now >= deadline {
+            // Preserve phase on small overruns; never catch up after a pause.
+            self.next_present = Some(if now - deadline >= self.refresh_interval {
+                now + self.refresh_interval
+            } else {
+                deadline + self.refresh_interval
+            });
+            return None;
+        }
+        let config = &self.config;
+        if self.render_scratch.as_ref().is_none_or(|t| {
+            t.width() != config.width
+                || t.height() != config.height
+                || t.format() != config.format
+                || t.usage() != config.usage
+        }) {
+            self.render_scratch = Some(Self::offscreen_target(&self.device, config));
+        }
+        self.render_scratch.clone()
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn supports_non_fifo(&self) -> bool {
+        self.present_modes.iter().any(|mode| {
+            matches!(
+                mode,
+                wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate
+            )
+        })
+    }
+
     /// VSync on presents with Fifo, capped to the display's refresh rate in a
     /// window and in fullscreen alike; Horizon's present-mode setting applies
     /// only with VSync off (`window::chosen_present_mode`).
@@ -6595,8 +6747,13 @@ impl Renderer {
         // The solid quads, and the translucent ones after them unless they have
         // an arena of their own. With video and system memory both full, the
         // section is not drawn. The solid ones in the compact layout where the
-        // mesher made it and the passes read it (`packed_quads`).
-        let packed = self.packed_quads && !mesh.packed.is_empty() && solid > 0;
+        // mesher made it and the passes read it (`packed_quads`). A far tile's records meshed
+        // before a pack's terrain program took over go up as the plain vertices they came from
+        // (`far_tiles_plain`).
+        let packed = self.packed_quads
+            && !mesh.packed.is_empty()
+            && solid > 0
+            && !(mesh.packed_far && crate::lod::packed::tiles_plain());
         let solid_slots = if packed {
             mesh.packed.len() as u64
         } else {
@@ -7223,9 +7380,13 @@ impl Renderer {
     /// arena's vertices as `TerrainVertex`es: Horizon's own packs' stages, and a `shaders/`
     /// pack's terrain and shadow programs outside flat draws (flat ones unpack the records,
     /// `pack_atlas::PULL_FLAT`). Leaving it drops every section and far tile for the game to
-    /// mesh again, as `follow_translucent_layout` does.
+    /// mesh again, as `follow_translucent_layout` does. Far tiles go back to plain vertices while
+    /// a pack's terrain program draws them, and to records when it no longer does
+    /// (`far_tiles_plain`): the same drop for the tiles that hold the other layout.
     fn follow_packed_layout(&mut self) {
-        let pack = self.pack_post.as_ref().and_then(|p| p.1.as_ref()).is_some();
+        let post = self.pack_post.as_ref().and_then(|p| p.1.as_ref());
+        let pack = post.is_some();
+        let pack_terrain = post.is_some_and(pack_post::PackPost::has_terrain);
         let want = packed_layout_wanted(
             self.flat.is_some(),
             pack,
@@ -7233,20 +7394,37 @@ impl Renderer {
             self.native.is_some(),
             self.packed_on,
         );
-        if want == self.packed_quads {
-            return;
+        if want != self.packed_quads {
+            log::info!(
+                "Horizon: compact solid terrain {}",
+                if want { "on" } else { "off" }
+            );
+            self.packed_quads = want;
+            packed::pack_quads(want);
+            let laid_out = self.sections.values().any(|s| s.packed)
+                || self.lods.values().any(|t| t.drawn().packed);
+            if !want && laid_out {
+                self.sections_dropped = true;
+                self.clear_sections(self.layout);
+            }
         }
-        log::info!(
-            "Horizon: compact solid terrain {}",
-            if want { "on" } else { "off" }
-        );
-        self.packed_quads = want;
-        packed::pack_quads(want);
-        let laid_out = self.sections.values().any(|s| s.packed)
-            || self.lods.values().any(|t| t.drawn().packed);
-        if !want && laid_out {
-            self.sections_dropped = true;
-            self.clear_sections(self.layout);
+        let plain = far_tiles_plain(want, pack_terrain);
+        if plain != crate::lod::packed::tiles_plain() {
+            crate::lod::packed::plain_tiles(plain);
+            // Tiles in the layout no longer wanted: records a pack would misread, or plain
+            // vertices that take four times the room once the pack is gone.
+            let stale = self
+                .lods
+                .values()
+                .any(|t| t.drawn().packed_far == plain && (plain || want));
+            if stale {
+                log::info!(
+                    "Horizon: far tiles meshed again as {}",
+                    if plain { "plain vertices" } else { "records" }
+                );
+                self.sections_dropped = true;
+                self.clear_sections(self.layout);
+            }
         }
     }
     /// Allows the compact layout of solid quads or not, for A/B checks: every section and far
@@ -7933,6 +8111,8 @@ impl Renderer {
                     started,
                     _cancel: CancelOnDrop(cancel),
                 });
+                // Marked from here on: building its programs can end the app too.
+                self.watch_pack(true);
             }
             Err(e) => {
                 log::error!("shader pack {label}: no thread to build it on: {e}");
@@ -8663,6 +8843,7 @@ impl Renderer {
             self.follow_translucent_layout();
             self.follow_packed_layout();
         }
+        self.watch_pack(!frame.title);
         let released = self.arena.trim();
         self.graveyard.add(released);
         let left = self.compact_arena();
@@ -8745,7 +8926,43 @@ impl Renderer {
         // The present thread failed: this frame acquires as without frame generation.
         let fg = fg_frames.is_some();
         let mut fg_made = false;
-        let acquired = if fg {
+        let eligible = !fg && !self.frame_gen.on && self.hdr.is_none()
+            && self.screenshot.is_none() && checks.is_none() && frame.menu_blur.is_none()
+            && self.first_frame == FirstFrame::Drawn && self.start_marker.is_none()
+            // A shader can render RGBA16F even on an SDR display. Readback::target
+            // and finish/present already resolve it into the 8-bit scratch image,
+            // exactly as for a drawable. Only frame generation needs equal formats.
+            && (self.output.frame.format == self.config.format.remove_srgb_suffix()
+                || self.output.frame.format == LINEAR_FRAME);
+        #[cfg(target_os = "ios")]
+        {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static MODE: AtomicU32 = AtomicU32::new(u32::MAX);
+            let flags = [
+                self.unlock_render,
+                self.config.present_mode == wgpu::PresentMode::Fifo,
+                self.frame_gen.on,
+                self.hdr.is_some(),
+                frame.menu_blur.is_some(),
+                eligible,
+                self.output.frame.format == LINEAR_FRAME,
+            ];
+            let state = flags.iter().fold(0u32, |n, &flag| n * 2 + u32::from(flag));
+            if MODE.swap(state, Ordering::Relaxed) != state {
+                log::info!(
+                    "Metal pacing: unlock={} fifo={} frameGen={} hdr={} blur={} intermediateEligible={} linear16={}",
+                    flags[0],
+                    flags[1],
+                    flags[2],
+                    flags[3],
+                    flags[4],
+                    flags[5],
+                    flags[6]
+                );
+            }
+        }
+        let intermediate = self.intermediate_frame(eligible);
+        let acquired = if fg || intermediate.is_some() {
             None
         } else {
             self.surface.as_ref().map(|s| s.get_current_texture())
@@ -8800,7 +9017,10 @@ impl Renderer {
             (f, None) => {
                 let image = match f {
                     Some(f) => f.texture.clone(),
-                    None => self.offscreen.clone().ok_or("no offscreen target")?,
+                    None => intermediate
+                        .clone()
+                        .or_else(|| self.offscreen.clone())
+                        .ok_or("no offscreen target")?,
                 };
                 self.readback
                     .target(
@@ -9380,6 +9600,12 @@ impl Renderer {
                     .filter_map(|(&key, tile)| tile.visible(key, camera, &view, now)),
             );
             visible_lods.sort_unstable_by_key(|v| (v.distance, v.key));
+            // A pack's fog takes everything past its `far` (the render distance), so far tiles
+            // wholly out there would be shaded for nothing.
+            if pack_terrain {
+                visible_lods
+                    .retain(|v| !lod::beyond_reach(v.origin, v.key.size(), frame.detail_distance));
+            }
         }
         let mut shadow_visible = std::mem::take(&mut self.shadow_visible);
         shadow_visible.clear();
@@ -10117,7 +10343,11 @@ impl Renderer {
                 }
             };
             // A custom outline (PvP & HUD) takes the bright stroke's colour, scales both widths.
-            let (custom, scale) = frame.pvp.outline.map_or((None, 1.0), |(c, s)| (Some(c), s));
+            let (custom, scale) = if self.core_lines.is_some() {
+                (None, 1.0)
+            } else {
+                frame.pvp.outline.map_or((None, 1.0), |(c, s)| (Some(c), s))
+            };
             if frame.outline_high_contrast {
                 stroke(0xff00_0000, 7.0 * scale, lines);
                 stroke(custom.unwrap_or(0xff57_ffe1), width * scale, lines);
@@ -10762,7 +10992,9 @@ impl Renderer {
             format: Some(self.output.frame.format),
             ..Default::default()
         });
-        if let Some(timer) = &mut self.gpu_timer {
+        if self.sample_gpu
+            && let Some(timer) = &mut self.gpu_timer
+        {
             timer.begin(&mut encoder);
         }
         // The frame's statistics (`show_stats`): a CPU frame's at once; a GPU frame's when the
@@ -10832,6 +11064,7 @@ impl Renderer {
                 .and_then(|p| p.1.as_ref())
                 .is_some_and(|p| p.has_clouds());
         let pack_draws_outline = pack_post
+            && self.core_lines.is_none()
             && self
                 .pack_post
                 .as_ref()
@@ -12834,7 +13067,7 @@ impl Renderer {
         let finished = (self.output.frame.overlay_format != self.output.frame.format)
             .then(|| {
                 let image = surface_frame.as_ref().map(|f| &f.texture);
-                image.or(self.offscreen.as_ref())
+                image.or(intermediate.as_ref()).or(self.offscreen.as_ref())
             })
             .flatten()
             .and_then(|image| {
@@ -12871,7 +13104,9 @@ impl Renderer {
         if gpu_frame && let Some(gpu) = &mut self.gpu_culling {
             gpu.copy_stats(&mut encoder, serial, cpu);
         }
-        if let Some(timer) = &mut self.gpu_timer {
+        if self.sample_gpu
+            && let Some(timer) = &mut self.gpu_timer
+        {
             timer.end(&self.device, &mut encoder, (&view_target, overlay_format));
         }
         laps.lap("r_passes");
@@ -12901,6 +13136,7 @@ impl Renderer {
         if let Some(image) = surface_frame
             .as_ref()
             .map(|f| &f.texture)
+            .or(intermediate.as_ref())
             .or(self.offscreen.as_ref())
         {
             self.readback.present(&self.device, &mut encoder, image);
@@ -13010,7 +13246,9 @@ impl Renderer {
         if let Some(read) = after.or_else(|| self.after_submit()) {
             read();
         }
-        if let Some(timer) = &mut self.gpu_timer {
+        if self.sample_gpu
+            && let Some(timer) = &mut self.gpu_timer
+        {
             timer.submitted(&self.queue);
             timer.collect(&self.device, &mut self.gpu_times);
         }
@@ -13075,6 +13313,10 @@ impl Renderer {
                 startup_step(format_args!("presenting the first frame"));
             }
             self.queue.present(surface_frame);
+            #[cfg(target_os = "ios")]
+            if self.count_presents {
+                SURFACE_PRESENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             if self.hdr.is_some()
                 && let Some(marker) = self.hdr_marker.take()
             {
@@ -13090,7 +13332,7 @@ impl Renderer {
         } else if let Some((real, generated)) = fg_frames {
             self.frame_gen.present(real, generated, fg_made);
         }
-        if self.surface.is_none() {
+        if self.surface.is_none() || intermediate.is_some() {
             // No swapchain paces offscreen frames: keep two on the GPU at most.
             self.in_flight.push_back(submission);
             if !self.paced_elsewhere {
@@ -13172,6 +13414,10 @@ impl Renderer {
                 self.window.pre_present_notify();
             }
             self.queue.present(surface_frame);
+            #[cfg(target_os = "ios")]
+            if self.count_presents {
+                SURFACE_PRESENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             if reconfigure {
                 self.configure_surface();
             }
@@ -14110,6 +14356,17 @@ mod tests {
         assert!(!wanted(false, false, false, false, true), "not flat");
         assert!(!wanted(true, false, false, true, true), "native");
         assert!(!wanted(true, false, false, false, false), "off");
+    }
+    /// A pack's terrain program unpacks a section's records and not a far tile's, so tiles keep
+    /// their plain vertices exactly while both it and the compact layout are on.
+    #[test]
+    fn far_tiles_go_plain_only_under_a_packs_terrain() {
+        use super::far_tiles_plain as plain;
+        assert!(plain(true, true), "a pack's terrain draws them");
+        assert!(!plain(true, false), "no pack, or one that draws no terrain");
+        // Without the compact layout nothing is laid out as records, so nothing to keep plain.
+        assert!(!plain(false, true), "not compact");
+        assert!(!plain(false, false), "neither");
     }
     #[test]
     fn drawable_size_skips_minimized_and_oversized_windows() {
@@ -16371,3 +16628,7 @@ impl Drop for CancelOnDrop {
         self.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+/// Surface submissions, not compositor callbacks. Offscreen frames don't count.
+#[cfg(target_os = "ios")]
+pub static SURFACE_PRESENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

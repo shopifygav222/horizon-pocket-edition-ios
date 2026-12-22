@@ -486,9 +486,14 @@ mod ios {
 
     pub fn end_recording() {
         if let Some(session) = session() {
-            // What the game has without the microphone (`audio_session`): playing only,
-            // silenced by the ring switch, beside other apps' sound.
-            set_category(&session, "AVAudioSessionCategoryAmbient", 0);
+            // Back to the app's own baseline (`audio_session`): record-capable, other apps'
+            // sound mixed in, output on the speaker — so a native voice mod's cpal microphone
+            // still has an input to open after this game's own voice chat lets go.
+            set_category(
+                &session,
+                "AVAudioSessionCategoryPlayAndRecord",
+                MIX_WITH_OTHERS | DEFAULT_TO_SPEAKER | ALLOW_BLUETOOTH_A2DP,
+            );
         }
     }
 
