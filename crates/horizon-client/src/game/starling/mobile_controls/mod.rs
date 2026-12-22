@@ -655,6 +655,13 @@ impl Game<'_> {
                     self.reload_packs();
                 }
             }
+            // The launcher's Mod page asked for a mod's settings page: the game is in
+            // front now (the launcher has no game of its own to open it on).
+            if !crate::ha_launcher::launcher_next()
+                && let Some(id) = crate::ha_launcher::take_open_mod_settings()
+            {
+                let _ = self.open_native_mod_settings(&id);
+            }
             // GameController reports wired and wireless HID through the same API.
             // Recover touch controls after an adapter is removed, even without a key-up.
             let now = Instant::now();

@@ -124,6 +124,8 @@ enum Act {
     RemoveLocal(usize),
     /// Turns off the Installed view's row: a native mod compiled into the app.
     ToggleLocalMod(usize),
+    /// Horizon PE: opens the mod's own settings page (its menu).
+    ModSettings(String),
     /// Horizon PE: lists the Mods shelf's mods of one kind, or all of them.
     Kinds(Kinds),
     /// Horizon PE: opens the row's own page, and leaves it.
@@ -587,6 +589,14 @@ fn draw_page_head(
         // Horizon PE: compiled into the app, with no file here to remove.
         RowState::BuiltIn => {
             let off = card.disabled_built.contains(&project.id);
+            button(
+                ui,
+                [rect[0] - 114.0, rect[1], 106.0, rect[3]],
+                "Settings",
+                false,
+                Act::ModSettings(project.id.clone()),
+                drawn,
+            );
             button(
                 ui,
                 rect,
@@ -1097,6 +1107,7 @@ fn catalog_text(text: &str) -> &str {
         "Remove" => "Gỡ",
         "Cancel" => "Hủy",
         "Install" => "Cài đặt",
+        "Settings" => "Tuỳ chọn",
         "Clear" => "Xóa",
         "Close" => "Đóng",
         "Catalog" => "Kho nội dung",
@@ -1562,8 +1573,25 @@ fn draw_local_list(
         } else {
             ("Remove", Act::RemoveLocal(index))
         };
-        plate(ui, rect, word, false);
-        if let Some(part) = list::shown_part(rect, top, bottom) {
+        // A native mod's own settings page, beside its switch.
+        let (main_rect, settings_rect) = if item.mod_id.is_some() && item.native {
+            (
+                [rect[0] + 96.0, rect[1], rect[2] - 96.0, rect[3]],
+                Some([rect[0], rect[1], 90.0, rect[3]]),
+            )
+        } else {
+            (rect, None)
+        };
+        if let Some(settings) = settings_rect {
+            plate(ui, settings, "Settings", false);
+            if let Some(part) = list::shown_part(settings, top, bottom)
+                && let Some(id) = item.mod_id.clone()
+            {
+                drawn.push((part, Act::ModSettings(id)));
+            }
+        }
+        plate(ui, main_rect, word, false);
+        if let Some(part) = list::shown_part(main_rect, top, bottom) {
             drawn.push((part, act));
         }
     }
@@ -2804,6 +2832,18 @@ impl Game<'_> {
             Act::ToggleLocalMod(index) => {
                 if let Some(item) = card.local.get(index).cloned() {
                     self.toggle_local_mod(&item);
+                }
+            }
+            Act::ModSettings(id) => {
+                if !self.open_native_mod_settings(&id) {
+                    self.catalog.notice = Some((
+                        if horizon_client::lang::code().starts_with("vi") {
+                            format!("{id}: mod này không có trang cài đặt")
+                        } else {
+                            format!("{id}: no settings page")
+                        },
+                        true,
+                    ));
                 }
             }
             Act::Kinds(kinds) => {

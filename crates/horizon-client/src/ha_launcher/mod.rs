@@ -430,6 +430,26 @@ pub fn consume_launcher(private: &Path) {
 #[cfg(target_os = "ios")]
 pub static RETURNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// A mod whose settings page the launcher's Mod page asked for. The launcher has no
+/// game to open it on, so it waits here and the game opens it once it is in front.
+#[cfg(target_os = "ios")]
+static OPEN_MOD_SETTINGS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Remembers `id` for the game to open, replacing any ask still waiting.
+#[cfg(target_os = "ios")]
+pub fn ask_open_mod_settings(id: String) {
+    *OPEN_MOD_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
+}
+
+/// The waiting ask, taken once.
+#[cfg(target_os = "ios")]
+pub fn take_open_mod_settings() -> Option<String> {
+    OPEN_MOD_SETTINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+}
+
 /// Whether the game's end starts the launcher.
 pub fn launcher_next() -> bool {
     LAUNCHER_NEXT.load(std::sync::atomic::Ordering::Relaxed)

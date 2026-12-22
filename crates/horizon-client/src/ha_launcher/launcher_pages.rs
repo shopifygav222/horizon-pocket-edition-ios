@@ -616,6 +616,8 @@ pub(super) enum Action {
     ToggleVsync,
     ToggleUnlockFps,
     ToggleVietnamese,
+    #[cfg(target_os = "ios")]
+    OpenModSettings(&'static str),
     DesktopShell,
     #[cfg(target_os = "ios")]
     AiProvider,
@@ -2334,7 +2336,11 @@ impl Launcher {
                     );
                 }
 
-                // Badge chip ("Built-in • Tap for info")
+                // Badge chip ("Built-in • Tap for info"); room for the Settings button
+                // an iOS row carries left of its switch.
+                #[cfg(target_os = "ios")]
+                let text_max = (content_w - 306.0).max(80.0);
+                #[cfg(not(target_os = "ios"))]
                 let text_max = (content_w - 190.0).max(80.0);
                 let fitted_title = ui.fit_text(Face::SemiBold, 15.0, title, text_max);
                 let rich_desc = self
@@ -2390,6 +2396,15 @@ impl Launcher {
                 if let Some(c) = ui.clip_rect(card_rect) {
                     self.targets.push((c, Action::OpenBundledProject(id)));
                 }
+                #[cfg(target_os = "ios")]
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [btn_rect[0] - 106.0, btn_rect[1], 98.0, btn_rect[3]],
+                    if vi { "Tuỳ chọn" } else { "Settings" },
+                    Action::OpenModSettings(id),
+                    false,
+                );
                 button(
                     &mut ui,
                     &mut self.targets,
@@ -7469,6 +7484,10 @@ impl Launcher {
                     }
                     .into();
                 });
+            }
+            #[cfg(target_os = "ios")]
+            Some(Action::OpenModSettings(id)) => {
+                crate::ha_launcher::ask_open_mod_settings(id.to_owned());
             }
             Some(Action::ToggleUnlockFps) => {
                 let home = self.catalog.config.game_home(&self.home);
