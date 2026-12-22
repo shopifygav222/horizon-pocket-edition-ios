@@ -288,7 +288,7 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
                     fs::copy(path, lyrics.join(format!("{slot}.lrc"))).map_err(fail)?;
                     return Ok(Installed {
                         kind: Kind::Music,
-                        message: format!("Lyrics for \"{title}\" added (slot {slot})").into(),
+                        message: format!("Lyrics for \"{title}\" added (slot {slot})"),
                         path: None,
                     });
                 }
@@ -299,8 +299,7 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
                     kind: Kind::Music,
                     message: format!(
                         "Lyrics for \"{title}\" saved: they attach when the song is imported"
-                    )
-                    .into(),
+                    ),
                     path: None,
                 });
             }
