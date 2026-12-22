@@ -54,9 +54,10 @@ pub fn classify(path: &Path) -> (Kind, String) {
     }
     // A song for Show The Lyrics: into the mod's pack, where its loader and events look
     // (the mod plays the file itself never reads; the engine opens it by the slot's name).
+    // The song's synced lyrics ride the same way: `letras/<n>.lrc` beside it.
     if matches!(
         ext.as_str(),
-        "mp3" | "m4a" | "wav" | "flac" | "ogg" | "opus" | "aac" | "mp4"
+        "mp3" | "m4a" | "wav" | "flac" | "ogg" | "opus" | "aac" | "mp4" | "lrc"
     ) {
         return (Kind::Music, String::new());
     }
@@ -263,14 +264,45 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
             }
             let list = names.join("nombres.txt");
             let mut used = Vec::new();
+            let mut titled: Vec<(u32, String)> = Vec::new();
             if let Ok(text) = fs::read_to_string(&list) {
                 for line in text.lines() {
-                    if let Some((n, _)) = line.split_once('=')
+                    if let Some((n, name)) = line.split_once('=')
                         && let Ok(n) = n.trim().parse::<u32>()
                     {
                         used.push(n);
+                        titled.push((n, name.trim().to_owned()));
                     }
                 }
+            }
+            // The lyrics a song already in the pack names: its slot, else they wait for
+            // the song (the picker hands over one file at a time, in either order).
+            if Path::new(name)
+                .extension()
+                .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("lrc"))
+            {
+                let lyrics = dir.join("assets/musica/letras");
+                fs::create_dir_all(&lyrics).map_err(fail)?;
+                if let Some((slot, _)) = titled.iter().find(|(_, n)| n.eq_ignore_ascii_case(&title))
+                {
+                    fs::copy(path, lyrics.join(format!("{slot}.lrc"))).map_err(fail)?;
+                    return Ok(Installed {
+                        kind: Kind::Music,
+                        message: format!("Lyrics for \"{title}\" added (slot {slot})").into(),
+                        path: None,
+                    });
+                }
+                let waiting = dir.join("lyrics-pending");
+                fs::create_dir_all(&waiting).map_err(fail)?;
+                copy_file(path, &waiting.join(format!("{title}.lrc"))).map_err(fail)?;
+                return Ok(Installed {
+                    kind: Kind::Music,
+                    message: format!(
+                        "Lyrics for \"{title}\" saved: they attach when the song is imported"
+                    )
+                    .into(),
+                    path: None,
+                });
             }
             let slot = (1..=100u32)
                 .find(|n| !used.contains(n))
@@ -292,6 +324,13 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
             }
             text.push_str(&format!("{slot}={title}\n"));
             fs::write(&list, text).map_err(fail)?;
+            // Lyrics that arrived before their song are waiting in the pack for it.
+            let waiting = dir.join("lyrics-pending").join(format!("{title}.lrc"));
+            if waiting.is_file() {
+                let lyrics = dir.join("assets/musica/letras");
+                fs::create_dir_all(&lyrics).map_err(fail)?;
+                let _ = fs::rename(&waiting, lyrics.join(format!("{slot}.lrc")));
+            }
             format!("Song \"{title}\" added to Mi Música (slot {slot})")
         }
         Kind::World => {
