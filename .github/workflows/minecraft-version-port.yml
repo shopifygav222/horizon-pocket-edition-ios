@@ -19,8 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      HORIZON_VERSIONS: ${{ runner.temp }}/horizon-versions
-      HORIZON_PORTS: ${{ runner.temp }}/horizon-ports
+      HORIZON_VERSIONS: ${{ github.workspace }}/.local/port-audit/versions
+      HORIZON_PORTS: ${{ github.workspace }}/.local/port-audit/ports
       HORIZON_SHARED_LOCAL: ${{ github.workspace }}/.local
       CARGO_TERM_COLOR: never
     steps:
@@ -89,7 +89,7 @@ jobs:
         with:
           name: minecraft-26.4.1-port-audit
           path: |
-            ${{ runner.temp }}/horizon-versions/diff-26.3-26.4.1/
-            ${{ runner.temp }}/horizon-ports/26.4.1/
+            ${{ github.workspace }}/.local/port-audit/versions/diff-26.3-26.4.1/
+            ${{ github.workspace }}/.local/port-audit/ports/26.4.1/
           if-no-files-found: warn
           retention-days: 14
