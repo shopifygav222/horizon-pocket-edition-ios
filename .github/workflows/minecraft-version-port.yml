@@ -1,0 +1,95 @@
+name: Minecraft version port
+
+on:
+  push:
+    branches:
+      - port/minecraft-26.4
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minecraft-version-port-26.4
+  cancel-in-progress: false
+
+jobs:
+  port:
+    name: Compare and port Minecraft 26.4.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      HORIZON_VERSIONS: ${{ runner.temp }}/horizon-versions
+      HORIZON_PORTS: ${{ runner.temp }}/horizon-ports
+      HORIZON_SHARED_LOCAL: ${{ github.workspace }}/.local
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Check out the working branch and full history
+        uses: actions/checkout@v4
+        with:
+          ref: port/minecraft-26.4
+          fetch-depth: 0
+
+      - name: Install Python and Java 25
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Install the repository's pinned Rust toolchain
+        run: bash tools/ci/rustup_install.sh --profile minimal
+
+      - name: Prepare the pinned 26.3 baseline
+        run: |
+          set -euo pipefail
+          python3 tools/version_port.py prepare 26.3 --download
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, "tools")
+          import port_regen
+          store = Path(os.environ["HORIZON_VERSIONS"]) / "26.3"
+          manifest = json.loads((store / "version.json").read_text())
+          port_regen.launcher_tree(store, manifest)
+          PY
+          python3 tools/lab.py prepare \
+            --minecraft-dir "$HORIZON_VERSIONS/26.3/launcher" \
+            --server-jar "$HORIZON_VERSIONS/26.3/jars/server.jar"
+          mkdir -p .local/datagen/out
+          ln -s "$HORIZON_VERSIONS/26.3/datagen/reports" .local/datagen/out/reports
+          python3 tools/version_port.py prepare 26.3
+
+      - name: Prepare Minecraft 26.4.1 and compare it with 26.3
+        run: |
+          set -euo pipefail
+          python3 tools/version_port.py prepare 26.4.1
+          python3 tools/version_port.py diff 26.3 26.4.1
+
+      - name: Regenerate version-derived code on an isolated candidate branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 tools/version_port.py regen 26.4.1 --base HEAD
+
+      - name: Run iOS-port preparation and parity harnesses against 26.4.1
+        run: python3 tools/version_port.py harnesses 26.4.1
+
+      - name: Produce the ranked compatibility report
+        if: always()
+        run: python3 tools/version_port.py report 26.3 26.4.1
+
+      - name: Upload the version diff, generated candidate, and test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-26.4.1-port-audit
+          path: |
+            ${{ runner.temp }}/horizon-versions/diff-26.3-26.4.1/
+            ${{ runner.temp }}/horizon-ports/26.4.1/
+          if-no-files-found: warn
+          retention-days: 14
